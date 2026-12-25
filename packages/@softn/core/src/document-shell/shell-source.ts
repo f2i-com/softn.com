@@ -3549,6 +3549,10 @@ var __softnShell = (function (win) {
     Object.defineProperty(HTMLAnchorElement.prototype, part, {
       configurable: true,
       get: function () { var href = this.href; try { return href ? new URL(href)[part] : ''; } catch (e) { return ''; } },
+      set: function (v) {
+        if (part === 'origin') return;
+        try { var url = new URL(this.href); url[part] = v; setAttr(this, 'href', url.href); } catch (e) { /* no address to change a part of */ }
+      },
     });
   });
   // <template>: what it holds is not on the page but in its content, a

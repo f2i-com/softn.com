@@ -11,7 +11,8 @@
  *   - `currentTime`. The page says what its clock reads and this side counts on from it, a
  *     little ahead (LEAD): a sound asked for "now" reaches the page before that moment, so its
  *     attack is heard whole and on time, not cut by however long the way took.
- *   - The value of a parameter, worked out from what was scheduled.
+ *   - The value of a parameter, worked out from what was scheduled. As in a browser, what is
+ *     taken back does not change the value there is now, which a script reads to go on from.
  *   - The samples of a buffer. The app's own lie here and go to the page as they are used;
  *     those of a sound file or a rendering stay in the Worker outside this engine, and only
  *     for an app that names what reads them.
@@ -177,6 +178,9 @@ const SOURCE = String.raw`
         throw fail('NotSupportedError', 'What is scheduled overlaps a curve of values from ' + (other.k === 'curve' ? other.t : e.t) + ' on.');
     }
     // What is over is one value from then on: a parameter moved in every frame keeps a short list.
+    if (e.k === 'set' && e.t <= t) s.still = undefined;
+    // A ramp with nothing before it goes from what there is when it is asked for.
+    if (s.events.length === 0 && s.from.first && (e.k === 'line' || e.k === 'power')) s.from = { t: t, v: s.from.v };
     if (s.events.length > 32) {
       var last = -1;
       while (last + 1 < s.events.length && s.events[last + 1].t <= t) last++;
@@ -192,19 +196,21 @@ const SOURCE = String.raw`
   class AudioParam {
     constructor(key, owner, name, bounds) {
       if (key !== S) throw new TypeError('Illegal constructor');
-      this[S] = { owner: owner, id: owner[S].id, c: owner[S].c, name: name, first: Math.fround(bounds[0]), least: bounds.length > 1 ? bounds[1] : -FAR, most: bounds.length > 2 ? bounds[2] : FAR, from: { t: 0, v: Math.fround(bounds[0]) }, events: [], rate: 'a-rate' };
+      this[S] = { still: undefined, owner: owner, id: owner[S].id, c: owner[S].c, name: name, first: Math.fround(bounds[0]), least: bounds.length > 1 ? bounds[1] : -FAR, most: bounds.length > 2 ? bounds[2] : FAR, from: { t: 0, v: Math.fround(bounds[0]), first: true }, events: [], rate: 'a-rate' };
     }
     get defaultValue() { return this[S].first; }
     get minValue() { return this[S].least; }
     get maxValue() { return this[S].most; }
     get automationRate() { return this[S].rate; }
     set automationRate(rate) { if (rate === 'a-rate' || rate === 'k-rate') { this[S].rate = rate; send('rate', this[S].id, this[S].name, rate); } }
-    get value() { var s = this[S]; return Math.fround(Math.max(s.least, Math.min(s.most, valueAt(s, now(s.c))))); }
+    get value() { var s = this[S]; return Math.fround(Math.max(s.least, Math.min(s.most, s.still === undefined ? valueAt(s, now(s.c)) : s.still))); }
     set value(value) {
       var s = this[S], v = Math.fround(real(value, 'The value')), t = now(s.c);
-      if (s.events.length === 0) s.from = { t: t, v: v };
-      else schedule(s, { k: 'set', t: t, v: v }, t);
-      send('param', s.id, s.name, 'value', v);
+      s.still = undefined;
+      if (s.events.length === 0) { s.from = { t: t, v: v }; send('param', s.id, s.name, 'value', v); return; }
+      // After what was scheduled for "now", which is a little ahead of the page's: set there at once, it would be before that.
+      schedule(s, { k: 'set', t: t, v: v }, t);
+      send('param', s.id, s.name, 'setValueAtTime', v, t);
     }
     setValueAtTime(value, time) {
       needs(arguments, 2, 'setValueAtTime');
@@ -235,8 +241,12 @@ const SOURCE = String.raw`
     }
     cancelScheduledValues(time) {
       needs(arguments, 1, 'cancelScheduledValues');
-      var s = this[S], t = Math.max(moment(time), now(s.c));
+      var s = this[S], t = moment(time), v = this.value;
       s.events = s.events.filter(function (e) { return e.k === 'curve' ? e.t + e.d < t : e.t < t; });
+      // With nothing left of what was scheduled, it stays at what it has come to.
+      if (s.from.t >= t) s.from = { t: now(s.c), v: v };
+      s.still = v;
+      Promise.resolve().then(function () { s.still = undefined; });
       send('param', s.id, s.name, 'cancelScheduledValues', t);
       return this;
     }
@@ -329,11 +339,17 @@ const SOURCE = String.raw`
     return (b.data[at] = all);
   };
   var bytesOf = function (floats, from, many) { return g.__softnBytesTo64(new Uint8Array(floats.buffer, floats.byteOffset + from * 4, many * 4)); };
-  /** A buffer to be played: what the page has not of it is sent. One the app has the samples of is looked through each time, as it may have changed them. */
-  var give = function (buffer) {
+  /** A buffer the page hears of, and its number there. */
+  var offer = function (buffer) {
     var b = buffer[S];
     if (!b.given) toWorker('buffer', b.id, b.n, b.length, b.rate);
     b.given = true;
+    return b.id;
+  };
+  /** A buffer to be played: what the page has not of it is sent. One the app has the samples of is looked through each time, as it may have changed them. */
+  var give = function (buffer) {
+    var b = buffer[S];
+    offer(buffer);
     for (var ch = 0; ch < b.n; ch++) {
       if (!b.data[ch] || (b.sent[ch] && !b.shown[ch])) continue;
       for (var from = 0; from < b.length; from += PIECE) toWorker('samples', b.id, ch, from, bytesOf(b.data[ch], from, Math.min(PIECE, b.length - from)));
@@ -359,7 +375,7 @@ const SOURCE = String.raw`
       if (key !== S) throw new TypeError('Illegal constructor');
       var c = contextOf(ctx, kind + 'Node'), spec = NODES[kind] || { io: [1, kind === 'AudioDestination' ? 0 : 1] }, o = options || {}, mix = spec.mix || [2, 'max', 'speakers'];
       var s = this[S] = { id: (inner && inner.id) || ++count, ctx: ctx, c: c, kind: kind, spec: spec, inputs: spec.io[0], outputs: spec.io[1], params: Object.create(null), attrs: Object.create(null), mix: mix.slice(), on: null };
-      var how = inner ? inner.how : howMade(kind, o, s);
+      var how = inner ? inner.how : howMade(kind, o, s, this);
       Object.keys(spec.attrs || {}).forEach(function (name) { s.attrs[name] = spec.attrs[name][1]; });
       if (kind !== 'AudioDestination') {
         send('node', c.id, s.id, kind, how);
@@ -423,7 +439,7 @@ const SOURCE = String.raw`
   }
   named('AudioNode', AudioNode);
   /** What a node is made with that cannot be changed on it after. */
-  var howMade = function (kind, o, s) {
+  var howMade = function (kind, o, s, node) {
     var many;
     if (kind === 'Delay') {
       s.most = o.maxDelayTime === undefined ? 1 : real(o.maxDelayTime, 'The longest delay');
@@ -459,7 +475,7 @@ const SOURCE = String.raw`
       var el = o.mediaElement;
       if (!el || !(typeof el._playGen === 'number' || /^(?:audio|video)$/.test(el.localName))) throw new TypeError("Failed to construct 'MediaElementAudioSourceNode': the media element is not of type 'HTMLMediaElement'.");
       if (heard.has(el)) throw fail('InvalidStateError', 'HTMLMediaElement already connected previously to a different MediaElementSourceNode.');
-      heard.add(el);
+      heard.set(el, node);
       s.element = el;
       if (typeof el._playGen !== 'number') { if (g.__softnMediaHere) g.__softnMediaHere(el); return [el.__softnNode]; }
       el._into = s.id;
@@ -467,7 +483,8 @@ const SOURCE = String.raw`
     }
     return undefined;
   };
-  var heard = new WeakSet();
+  /** The node an element plays through is there as long as the element, whether the app keeps it or not. */
+  var heard = new WeakMap();
 
   class AudioScheduledSourceNode extends AudioNode {
     start(when) { begin(this, when); }
@@ -486,6 +503,7 @@ const SOURCE = String.raw`
     if (offset !== undefined) offset = moment(offset, 'The offset');
     if (duration !== undefined) duration = moment(duration, 'The duration');
     s.started = true;
+    if (s.buffer) give(s.buffer);
     playing.set(s.id, node);
     if (duration !== undefined) send('start', s.id, t, offset || 0, duration);
     else send('start', s.id, t, offset);
@@ -537,7 +555,8 @@ const SOURCE = String.raw`
         if (buffer && s.kind === 'AudioBufferSource' && s.buffer) throw fail('InvalidStateError', 'Cannot set buffer to non-null after it has been already been set to a non-null buffer');
         if (buffer && s.kind === 'Convolver' && buffer.sampleRate !== s.c.rate) throw fail('NotSupportedError', 'The buffer sample rate of ' + buffer.sampleRate + ' does not match the context rate of ' + s.c.rate + ' Hz.');
         s.buffer = buffer || null;
-        send('buffer', s.id, buffer ? give(buffer) : 0);
+        // What a source plays is what the buffer holds as it starts: an app may give it first and fill it then.
+        send('buffer', s.id, !buffer ? 0 : s.kind === 'Convolver' || s.started ? give(buffer) : offer(buffer));
       },
     });
   });

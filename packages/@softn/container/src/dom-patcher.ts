@@ -481,7 +481,7 @@ export class HostDomPatcher {
     runtimeUrl?: string;
     /** Whether the app's fields may be filled with the logins saved for the site. Not, unless said. */
     savedLogins?: boolean;
-    /** False where nobody is at the app (a headless session): it is given no mouse to hold and no gamepad. */
+    /** False where nobody is at the app (a headless session): it is given no mouse to hold and no gamepad, and is not heard. */
     attended?: boolean;
     /** The app's place on the page, the mount's: the person is on this page if they were on the one before. One of its own when none is given. */
     place?: AppPlace;
@@ -517,7 +517,7 @@ export class HostDomPatcher {
       tell: (type, props, answered) => this.callbacks.onEvent(-1, type, props, [], answered),
     });
 
-    this.media = new PageMedia({ nodeById: (id) => this.nodes.get(id), tell: (type, props) => { if (!this.disposed) this.tellApp(type, props); } });
+    this.media = new PageMedia({ silent: params.attended === false, nodeById: (id) => this.nodes.get(id), tell: (type, props) => { if (!this.disposed) this.tellApp(type, props); } });
     this.cleanupFns.push(() => this.media.dispose());
 
     this.typedAhead = new TypedAhead(this.docRootEl, (e) => this.originOf(e));
@@ -1309,7 +1309,7 @@ export class HostDomPatcher {
               for (const attr of Array.from(told.attributes)) if (attr.name !== NODE_ID_ATTR && !(attr.name in given)) told.removeAttribute(attr.name);
               for (const [k, v] of Object.entries(given)) {
                 // The same address set again would have it begin anew.
-                if (k === 'src' && this.media.has(told)?.src === v) continue;
+                if (k === 'src' && typeof v === 'string' && told.hasAttribute('src') && told.getAttribute('src') === this.hostValue(told, lower, k, v)) continue;
                 this.applySafeAttribute(told, lower, k, typeof v === 'string' ? v : null);
               }
               break;
@@ -1731,9 +1731,23 @@ export class HostDomPatcher {
     }
   }
 
+  /** What the page gives an attribute for what the app wrote. */
+  private hostValue(el: Element, lowerTag: string, name: string, val: string): string | null {
+    return hostAttributeValue(lowerTag, name, val, {
+      entryPath: this.entryPath,
+      archive: this.archive,
+      permissions: this.permissions,
+      netGranted: this.netGranted,
+      ns: el.namespaceURI === MATH_NS ? 'math' : el.namespaceURI === SVG_NS ? 'svg' : undefined,
+      fontScope: this.fontScope,
+      hasArtifact: this.hasArtifact,
+      savedLogins: this.savedLogins,
+    });
+  }
+
   /** Set or remove an attribute the app asked for, by the host's rule (host-policy.ts). */
   private applySafeAttribute(el: Element, lowerTag: string, name: string, val: string | null): void {
-    if (name === 'src' && el instanceof HTMLMediaElement) this.media.given(el, val);
+    if (name.toLowerCase() === 'src' && el instanceof HTMLMediaElement) this.media.given(el, val);
     const lowerName = name.toLowerCase();
     if (lowerName === NODE_ID_ATTR) return;
 
@@ -1829,16 +1843,7 @@ export class HostDomPatcher {
     const clean =
       lowerName === 'style'
         ? this.sanitizeInlineStyleCached(val)
-        : hostAttributeValue(lowerTag, name, val, {
-            entryPath: this.entryPath,
-            archive: this.archive,
-            permissions: this.permissions,
-            netGranted: this.netGranted,
-            ns: el.namespaceURI === MATH_NS ? 'math' : el.namespaceURI === SVG_NS ? 'svg' : undefined,
-            fontScope: this.fontScope,
-            hasArtifact: this.hasArtifact,
-            savedLogins: this.savedLogins,
-          });
+        : this.hostValue(el, lowerTag, name, val);
     // An address of another site's refused (or a part of the value taken out) before the app
     // was allowed the network: kept, to be read again when it is (applyRefusedForNet).
     if (!this.netGranted && clean !== val && /(?:https?:)?\/\//i.test(val)) {

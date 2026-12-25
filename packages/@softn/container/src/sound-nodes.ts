@@ -102,7 +102,7 @@ export type SoundBytes =
   | { what: 'buffer'; id: number; channels: number; length: number; rate: number }
   /** Samples of one of its channels, from one place on. */
   | { what: 'samples'; id: number; channel: number; at: number; samples: Float32Array<ArrayBuffer> }
-  /** A sound file to read into buffer `id`; `keep`: the app reads the samples itself. */
-  | { what: 'decode'; id: number; rate: number; keep: boolean; bytes: Uint8Array<ArrayBuffer> }
+  /** A sound file to read into buffer `id`; `keep`: the app reads the samples itself; `samples`: how many it holds at most, none for what is no sound. */
+  | { what: 'decode'; id: number; rate: number; keep: boolean; bytes: Uint8Array<ArrayBuffer>; samples: number | null }
   /** What the app's script made of the next block of its ScriptProcessor. */
   | { what: 'block'; id: number; channels: Array<Float32Array<ArrayBuffer>> };

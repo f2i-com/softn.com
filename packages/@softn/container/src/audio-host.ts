@@ -162,6 +162,8 @@ export class HostAudioController {
   /** The app's Web Audio. */
   readonly graph: SoundGraph;
   private masterVolume = 1;
+  /** Nobody listens: everything plays, and nothing is heard. */
+  private readonly silent: boolean;
   private seq = 0;
   private paused = false;
   private disposed = false;
@@ -170,6 +172,7 @@ export class HostAudioController {
     this.resolveVfsBlobUrl = options.resolveVfsBlobUrl ?? (() => null);
     this.resolveRuntimeBlobUrl = options.resolveRuntimeBlobUrl ?? (() => null);
     this.checkExternalUrl = options.checkExternalUrl ?? (() => ({ allowed: false, reason: 'Network audio blocked' }));
+    this.silent = options.graph?.silent === true;
     this.graph = new SoundGraph({
       tell: () => undefined,
       ...options.graph,
@@ -265,6 +268,7 @@ export class HostAudioController {
         ? Math.max(0, Math.min(1, opts.volume))
         : 1;
     el.volume = own * this.masterVolume;
+    el.muted = this.silent;
     el.loop = opts.loop === true;
     if (typeof opts.rate === 'number' && Number.isFinite(opts.rate) && opts.rate > 0) {
       el.playbackRate = Math.max(0.25, Math.min(4, opts.rate));
@@ -654,7 +658,7 @@ export class HostAudioController {
   }
 
   private applyStreamGain(st: ActiveAudioStream): void {
-    const v = st.muted ? 0 : st.volume * this.masterVolume;
+    const v = st.muted || this.silent ? 0 : st.volume * this.masterVolume;
     try {
       st.gain.gain.setValueAtTime(v, st.ctx.currentTime);
     } catch {

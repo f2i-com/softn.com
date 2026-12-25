@@ -17,7 +17,8 @@ export const MEDIA_SOURCE = String.raw`
   var states = new WeakMap();
   var byId = new Map();
   var asked = Object.create(null);
-  var count = 0;
+  /** What plays goes on, as in a browser, whether the app keeps it or not. */
+  var playing = new Set();
   var forgotten = typeof g.FinalizationRegistry === 'function' ? new g.FinalizationRegistry(function (id) { byId.delete(id); push(['media', id, 'gone']); }) : null;
   var weak = typeof g.WeakRef === 'function' ? function (one) { return new g.WeakRef(one); } : function (one) { return { deref: function () { return one; } }; };
 
@@ -62,6 +63,7 @@ export const MEDIA_SOURCE = String.raw`
     var s = of(this), el = this;
     s.paused = false;
     s.ended = false;
+    playing.add(el);
     s = send(el, 'play');
     return new Promise(function (resolve, reject) { asked[el.__softnNode + ':' + s.sent] = { resolve: resolve, reject: reject }; });
   });
@@ -71,10 +73,12 @@ export const MEDIA_SOURCE = String.raw`
     s.time = time(this);
     s.paused = true;
     s.moves = false;
+    playing.delete(this);
     send(this, 'pause');
   });
   x.method(TAGS, 'load', function load() {
     var s = of(this);
+    playing.delete(this);
     s.time = 0; s.paused = true; s.moves = false; s.ended = false; s.duration = NaN; s.ready = 0; s.error = null;
     send(this, 'load');
   });
@@ -150,16 +154,30 @@ export const MEDIA_SOURCE = String.raw`
     if (props.play) {
       var ask = asked[props.id + ':' + props.play];
       delete asked[props.id + ':' + props.play];
+      if (s.paused || props.no) playing.delete(el);
       if (ask && props.no) { if (props.no !== 'AbortError' || s.sent === props.play) s.paused = true; ask.reject(x.failure(props.why, props.no)); }
       else if (ask) ask.resolve();
       return 0;
     }
+    if (s.paused || s.ended || s.error) playing.delete(el); else playing.add(el);
     var event = new g.Event(props.type);
     event.isTrusted = true;
     el.dispatchEvent(event);
     return 0;
   };
+  /** new Audio() as such an element, for an app that asks more of one than softn.audio does for it (PLAYER_SOURCE). */
+  g.__softnAudioElement = function Audio(src) {
+    var el = g.document.createElement('audio');
+    el.setAttribute('preload', 'auto');
+    if (src !== undefined) el.setAttribute('src', String(src));
+    return el;
+  };
+  Object.defineProperty(g.__softnAudioElement, Symbol.hasInstance, { value: function (el) { return !!el && el.localName === 'audio'; } });
+
   // From now on the page says what becomes of the app's elements.
   push(['media', 0, 'watch', 0, null]);
 })();
 `;
+
+/** For an app that asks of `new Audio()` what only an element tells: what it can play, how long that is, when it is there. */
+export const PLAYER_SOURCE = `if (globalThis.__softnAudioElement) { globalThis.Audio = globalThis.__softnAudioElement; if (globalThis.window) globalThis.window.Audio = globalThis.Audio; }`;

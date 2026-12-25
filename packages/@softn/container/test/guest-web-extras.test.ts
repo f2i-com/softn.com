@@ -48,11 +48,12 @@ describe('the parts of a browser an app is given', () => {
       channel: 'new BroadcastChannel("a").close()', range: 'document.createRange().comparePoint(document.body, 0)', path: 'new Path2D("M0 0")',
       xml: 'new DOMParser().parseFromString("<a/>", "text/xml").documentElement.nodeName', styles: 'getComputedStyle(document.body).display',
       pointer: 'document.exitPointerLock()', gamepad: 'navigator.getGamepads().length.toFixed()',
-      media: '"video"; document.createElement("audio").pause()', sound: 'new AudioContext().createGain().gain.value.toFixed()', samples: 'String(window.getChannelData)',
+      media: '"video"; document.createElement("audio").pause()', player: 'new Audio().canPlayType("audio/wav").trim()', sound: 'new AudioContext().createGain().gain.value.toFixed()', samples: 'String(window.getChannelData)',
     };
     expect(Object.keys(asks).sort()).toEqual(Object.keys(WEB_EXTRA_NAMES).sort());
     for (const [name, code] of Object.entries(asks)) {
-      expect(webExtrasNamed([code]), name).toEqual([name]);
+      // new Audio() as an element is made of the elements' own part.
+      expect(webExtrasNamed([code]), name).toEqual(name === 'player' ? ['media', name] : [name]);
       const app = await open('', `try { ${code}; say('ok'); } catch (error) { say(error.message); }`);
       expect(app.out(), name).toBe('ok');
       app.handle.dispose();

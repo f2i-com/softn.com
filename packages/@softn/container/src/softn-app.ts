@@ -2392,8 +2392,8 @@ export async function mountSoftNContainer(
             tell: (news) => currentPatcher?.tellApp('softn:sound', news),
             keep: (id, channels) => currentTransport?.post({ type: 'sound-samples', id, channels }, channels.map((one) => one.buffer)),
             warn: (text) => options.onConsole?.('warn', text),
-            // Nobody is there to hear an app that an agent tries.
-            silent: Boolean(agent),
+            // Nobody is there to hear an app that an agent tries by itself.
+            silent: agent?.mode === 'headless',
           },
         });
         if (disposed) audioHost.dispose();
@@ -3208,6 +3208,7 @@ export async function mountSoftNContainer(
       clearRaf();
       clearInitWatchdog();
       audioHost?.silence();
+      currentPatcher?.media.dispose();
       stopWasm();
       if (answerNestedSave) {
         const dismissNested = answerNestedSave;
@@ -3918,7 +3919,10 @@ export async function mountSoftNContainer(
       },
     });
     currentPatcher = patcher;
-    if (paused) patcher.input.setActive(false);
+    if (paused) {
+      patcher.input.setActive(false);
+      patcher.media.setPaused(true);
+    }
 
     // The page's own stylesheets are sanitized according to whether `net` is currently granted;
     // re-sanitize in either direction whenever `net` is granted or revoked.
@@ -3934,6 +3938,7 @@ export async function mountSoftNContainer(
     };
 
     const initialTags = prepared.mountInitialDom(viewportEl, patcher.nodes, docRootEl);
+    patcher.media.adoptAll(patcher.nodes);
     patcher.adoptReadableImages(viewportEl);
     patcher.adoptEmbeds();
     patcher.adoptUiExtensions(viewportEl);

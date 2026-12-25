@@ -21,12 +21,12 @@ beforeEach(() => {
 afterEach(() => { vi.restoreAllMocks(); });
 const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
 
-function page() {
+function page(more: { silent?: boolean } = {}) {
   const el = document.createElement('audio');
   document.body.append(el);
   const nodes = new Map<number, Node>([[4, el], [5, document.createElement('p')]]);
   const told: Array<Record<string, unknown>> = [];
-  const media = new PageMedia({ nodeById: (id) => nodes.get(id), tell: (_type, props) => told.push(props) });
+  const media = new PageMedia({ nodeById: (id) => nodes.get(id), tell: (_type, props) => told.push(props), ...more });
   const ask = (...op: unknown[]): void => media.take(['media', ...op] as unknown as MediaOp, nodes);
   return { el, nodes, media, told, ask, types: () => told.map((one) => one.type ?? (one.no ? `no ${String(one.no)}` : 'yes')) };
 }
@@ -37,6 +37,51 @@ describe('an element of the app\'s', () => {
     p.media.adopt(4, p.el);
     p.el.dispatchEvent(new Event('ended'));
     expect(p.told).toEqual([]);
+  });
+
+  it('waits with the app and ends with it whether the app\'s script has a use for it or not', async () => {
+    const p = page();
+    // On the page as it was written, and it begins by itself once it has come, though the app is not on screen by then.
+    p.media.adoptAll(p.nodes);
+    p.media.setPaused(true);
+    p.el.loop = p.el.autoplay = true;
+    await p.el.play();
+    expect(playing.size).toBe(0);
+    p.media.setPaused(false);
+    await settle();
+    expect([playing.size, p.told]).toEqual([1, []]);
+    p.media.dispose();
+    expect([playing.size, p.el.autoplay]).toEqual([0, false]);
+    // Opened while the app is not on screen, one that plays already.
+    const later = page();
+    await later.el.play();
+    later.media.setPaused(true);
+    later.media.adopt(4, later.el);
+    expect(playing.size).toBe(0);
+    later.media.dispose();
+  });
+
+  it('that is made anew for the app is as loud as the one before it', () => {
+    const p = page();
+    p.ask(0, 'watch', 0, null); p.ask(4, 'volume', 1, 0.2); p.ask(4, 'rate', 2, 1.5); p.ask(4, 'muted', 3, true);
+    p.media.release(p.el);
+    const again = document.createElement('audio');
+    p.media.adopt(4, again);
+    expect([again.volume, again.playbackRate, again.muted]).toEqual([0.2, 1.5, true]);
+    // Not another's.
+    const other = document.createElement('audio');
+    p.media.adopt(9, other);
+    expect([other.volume, other.muted]).toEqual([1, false]);
+    p.media.dispose();
+  });
+
+  it('is not heard where nobody listens, and the app reads what it set', () => {
+    const p = page({ silent: true });
+    p.ask(0, 'watch', 0, null); p.ask(4, 'muted', 1, false);
+    expect(p.el.muted).toBe(true);
+    p.el.dispatchEvent(new Event('timeupdate'));
+    expect(p.told.at(-1)).toMatchObject({ state: { muted: false } });
+    p.media.dispose();
   });
 
   it('plays when asked, and says how it went', async () => {

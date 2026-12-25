@@ -98,9 +98,10 @@ An app has `new Audio()`, `<audio>` and `<video>` elements it can play, and Web 
 | File | What it does |
 |---|---|
 | `guest-sound.ts` | Web Audio in the app: groups `sound` and `samples` |
-| `guest-media.ts` | `play()`, `pause()`, the time, the volume and the events of an element: group `media` |
+| `guest-media.ts` | `play()`, `pause()`, the time, the volume and the events of an element: groups `media` and `player` |
 | `sound-nodes.ts` | The nodes, parameters and attributes there are, for both sides |
 | `worker-sound.ts` | Carries samples and files between the two |
+| `sound-length.ts` | Counts how much sound a file holds, before the browser reads it |
 | `sound-graph.ts` | The real contexts and nodes, on the page |
 | `page-media.ts` | The real elements, on the page |
 
@@ -108,11 +109,20 @@ A context, a node or a parameter in the app is a stand-in. What the app asks of 
 
 - **Time.** `currentTime` runs in the app, from what the page last said of its clock, 20 ms ahead of it. A sound asked for "now" is on the page before that moment, and is heard whole.
 - **Values.** What a parameter reads during a ramp is worked out in the app.
-- **Samples.** A buffer the app makes lies in the app, and is sent when it is played and has changed. What `decodeAudioData` and `startRendering` give stays on the page. Its samples come to the app only if its files name `getChannelData`, `copyFromChannel` or `copyToChannel`.
+- **Samples.** A buffer the app makes lies in the app, and is sent when a source of it starts and it has changed. What `decodeAudioData` and `startRendering` give stays on the page. Its samples come to the app only if its files name `getChannelData`, `copyFromChannel` or `copyToChannel`.
 - **An analyser** answers with what it saw when it was last asked, which in a picture of the sound is one frame ago.
 - **A ScriptProcessor** plays the blocks it fills, about 80 ms ahead. Its input is silent. There is no `AudioWorklet`, as no code of the app's runs on the page, and nothing that records.
+- **`new Audio()`** plays through `softn.audio`, as it always has. In an app whose files name `canPlayType`, `canplaythrough`, `loadedmetadata` or `HTMLAudioElement`, as a library that plays sound does, it is an `<audio>` element, with a length, a time and all of its events.
 
-The page has the last word. An app's sound begins with the person's first click or key, as the browser wants it. It is silent while the app is not on screen (`setActive`), which the app is not told, follows `softn.audio.setVolume()`, and ends with the app's page. An app has at most 6 contexts, 16,384 nodes and half a gigabyte of samples at a time.
+The page has the last word. An app's sound begins with the person's first click or key, as the browser wants it. It is silent while the app is not on screen (`setActive`), which the app is not told, follows `softn.audio.setVolume()`, and ends with the app's page. That holds for every `<audio>` and `<video>`, whether the app's script has a use for it or not.
+
+An app has at most 6 contexts, 16,384 nodes and 65,536 connections, and room for half a gigabyte of samples at a time.
+
+- What a node takes in the browser counts too: an analyser as 160,000 samples, a convolver as 40 for each sample of its buffer. The figures were measured in Chromium.
+- A number stands for one context, node, buffer or wave. A second one with the same number is refused: the first could no longer be stopped.
+- What the app lets go of counts until nothing plays through it. A sound it forgets while it plays is stopped. (The app's side keeps such a sound, so an app that calls the API never meets this.)
+- A sound file is counted before it is read, because `decodeAudioData` cannot be stopped and a hundred kilobytes of FLAC can hold three hours of silence. `sound-length.ts` walks the frames of WAV, MP3, AAC, FLAC, Ogg, WebM and MP4 and believes no header. A file of another kind is refused with `EncodingError`.
+- A long rendering is held every few seconds of its sound, and given up there once its page is gone. Firefox has no `OfflineAudioContext.suspend()`, so there it runs to its end, and nobody waits for it.
 
 `e2e/tests/web-audio.spec.ts` runs one program in the browser itself and in an app, and both must say the same.
 

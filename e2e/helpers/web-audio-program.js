@@ -123,6 +123,71 @@ check('what is heard at a point, and blocks a script fills', async () => {
   p.disconnect(); await c.close();
   return heard;
 });
+check('what is taken back, set now, and filled late', async () => {
+  const c = new AudioContext(), gains = Array.from({ length: 4 }, () => c.createGain()), [p, q, r, s] = gains.map((one) => one.gain);
+  await c.resume();
+  for (const one of gains) { const k = c.createConstantSource(); k.connect(one).connect(c.createGain()).connect(c.destination); k.start(); }
+  const from = c.currentTime;
+  for (const one of [p, q]) { one.setValueAtTime(0, from); one.linearRampToValueAtTime(1, from + 0.8); }
+  // A ramp with nothing before it goes from where it is when it is asked for.
+  s.linearRampToValueAtTime(0, from + 0.8);
+  r.setValueAtTime(0.75, c.currentTime); r.value = 0.25;
+  await wait(400);
+  const near = (x) => x > 0.2 && x < 0.85, seen = [near(p.value), near(s.value), r.value];
+  p.cancelScheduledValues(c.currentTime); p.setValueAtTime(p.value, c.currentTime); p.linearRampToValueAtTime(0, c.currentTime + 4);
+  q.cancelScheduledValues(0);
+  seen.push(near(p.value), near(q.value));
+  await wait(300);
+  seen.push(near(p.value), near(q.value));
+  await c.close();
+  const o = offline(1, 1000), late = o.createBuffer(1, 1000, 48000), src = o.createBufferSource();
+  src.buffer = late; late.getChannelData(0).fill(0.5); src.connect(o.destination); src.start();
+  return seen.join() + sound(await o.startRendering());
+});
+check('contexts closed twice, and many of them', async () => {
+  const all = Array.from({ length: 5 }, () => new AudioContext()), name = (promise) => promise.then(() => 'done', (error) => error.name);
+  const said = await Promise.all(all.flatMap((c) => [name(c.close()), name(c.close()), name(c.resume())]));
+  const c = new AudioContext();
+  await c.resume();
+  const seen = [...new Set(said.filter((_, at) => at % 3 > 0)), said[0], c.state];
+  await c.close();
+  return seen.join();
+});
+check('new Audio(), as a library that plays sound uses it', async () => {
+  const el = new Audio(), log = [];
+  el.src = URL.createObjectURL(new Blob([wav(0.5)], { type: 'audio/wav' }));
+  const there = new Promise((resolve) => el.addEventListener('canplaythrough', resolve, { once: true }));
+  el.preload = 'auto'; el.load(); await there;
+  log.push(el instanceof HTMLAudioElement, el instanceof Audio, el.canPlayType('audio/wav') !== '', el.canPlayType('audio/nothing'), el.duration, el.paused, typeof el.oncanplaythrough);
+  el.currentTime = 0.2; el.volume = 0.1;
+  const over = new Promise((resolve) => el.addEventListener('ended', resolve, { once: true }));
+  await el.play(); log.push(el.paused, el.currentTime >= 0.19); await over; log.push(el.ended, el.volume);
+  return log.join();
+});
+check('the parts of a link, set', () => {
+  const a = document.createElement('a');
+  a.href = 'https://a.example/x y/b.mp3?q=1#top';
+  a.pathname = (a.pathname + a.hash).split('/').map(encodeURIComponent).join('/');
+  a.hash = ''; a.search = '?z'; a.port = '81';
+  return a.href;
+});
+check('an element that is moved plays on, one that nobody keeps too', async () => {
+  const box = document.createElement('div'), address = URL.createObjectURL(new Blob([wav(3)], { type: 'audio/wav' }));
+  document.body.insertAdjacentHTML('beforeend', '<div id="from"><audio id="moved" loop></audio></div>');
+  const el = document.getElementById('moved'), log = [];
+  el.src = address; el.volume = 0.1; el.addEventListener('emptied', () => log.push('emptied'));
+  await el.play(); await wait(200);
+  const c = new AudioContext(), a = c.createAnalyser(), data = new Float32Array(2048);
+  await c.resume();
+  (() => { const kept = new Audio(address), g = c.createGain(); g.gain.value = 0.5; c.createMediaElementSource(kept).connect(g).connect(a).connect(c.destination); void kept.play(); })();
+  for (let i = 0; i < 30; i++) { await wait(20); log.length < 1000 && Array.from({ length: 2000 }, () => ({ i })); }
+  let top = 0;
+  for (let i = 0; i < 40 && top < 0.25; i++) { await wait(20); a.getFloatTimeDomainData(data); top = Math.max(top, ...data); }
+  document.body.append(box); const { currentTime } = el;
+  const seen = [Math.round(top * 10) / 10, currentTime > 0.1, el.paused];
+  el.pause(); await c.close();
+  return [...seen, ...log].join();
+});
 check('elements, by themselves and through a context', async () => {
   const c = new AudioContext(), address = URL.createObjectURL(new Blob([wav(1)], { type: 'audio/wav' })), data = new Float32Array(2048);
   await c.resume();

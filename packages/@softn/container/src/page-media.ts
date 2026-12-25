@@ -4,7 +4,8 @@
  *
  * What an element plays is set as any attribute of the app's is, by the host's rule
  * (host-policy.ts). A browser lets one sound only once the person has used the page, and says
- * so to the script. While the app is not on screen what plays waits, and it ends with the page.
+ * so to the script. While the app is not on screen what plays waits, and it ends with the page:
+ * that holds for every element there is, whether the app's script has a use for it or not.
  */
 import type { MediaOp } from './types';
 
@@ -24,41 +25,65 @@ interface Followed {
   gone: boolean;
   /** Paused by the page while the app is not on screen, which is not the app's to hear of. */
   held: boolean;
+  /** As the app has it: where nobody listens, the element is silent all the same. */
+  muted: boolean;
   stop: () => void;
 }
 
 export interface PageMediaParams {
   nodeById: (id: number) => Node | undefined;
   tell: (type: string, props: Record<string, unknown>) => void;
+  /** Nobody listens. */
+  silent?: boolean;
 }
+/** What an element was set to that is no attribute, for the one that takes its place. */
+interface Left { volume: number; muted: boolean; rate: number }
+const MAX_LEFT = 1024;
 
 export class PageMedia {
   private readonly followed = new Map<HTMLMediaElement, Followed>();
   /** The app's script has a use for its elements: it is told of them. */
   private watching = false;
   private paused = false;
+  private readonly left = new Map<number, Left>();
 
   constructor(private readonly p: PageMediaParams) {}
 
+  /** Those of the page as it was written. */
+  adoptAll(nodes: Iterable<[number, Node]>): void {
+    for (const [at, node] of nodes) if (node instanceof HTMLMediaElement) this.adopt(at, node);
+  }
+
   /** An element of the app's is on the page, or is told of apart from it. */
   adopt(id: number, el: HTMLMediaElement): void {
-    if (!this.watching || this.followed.has(el)) return;
-    const one: Followed = { id, seen: 0, apart: false, gone: false, held: false, stop: () => undefined };
+    if (this.followed.has(el)) return;
+    const one: Followed = { id, seen: 0, apart: false, gone: false, held: false, muted: el.muted || el.hasAttribute('muted'), stop: () => undefined };
+    const before = this.left.get(id);
+    this.left.delete(id);
+    if (before) {
+      el.volume = before.volume;
+      el.playbackRate = before.rate;
+      one.muted = before.muted;
+    }
+    el.muted = this.p.silent ? true : one.muted;
     const say = (event: Event): void => {
       if (one.gone) {
         if (el.paused || el.ended) this.release(el);
         return;
       }
       if (one.held && (event.type === 'pause' || event.type === 'play' || event.type === 'playing')) {
-        if (event.type === 'playing') one.held = false;
+        // One that was held as it began still says that it plays.
+        if (event.type === 'playing' && !this.paused) one.held = false;
         return;
       }
       if (this.paused && event.type === 'play') this.hold(el, one);
-      this.p.tell('softn:media', { id: one.id, type: event.type, state: stateOf(el, one) });
+      if (!this.p.silent) one.muted = el.muted;
+      if (this.watching) this.p.tell('softn:media', { id: one.id, type: event.type, state: stateOf(el, one) });
     };
     for (const type of HEARD) el.addEventListener(type, say);
     one.stop = () => { for (const type of HEARD) el.removeEventListener(type, say); };
     this.followed.set(el, one);
+    if (this.paused && !el.paused) this.hold(el, one);
   }
 
   /** What the app gave an element to play, in its own words: the address it has is the page's. */
@@ -67,8 +92,8 @@ export class PageMedia {
     this.sources.set(el, src);
   }
 
-  has(el: HTMLMediaElement): { src: string | null } | null {
-    return this.followed.has(el) ? { src: this.sources.get(el) ?? null } : null;
+  has(el: HTMLMediaElement): boolean {
+    return this.followed.has(el);
   }
 
   /** One that is on no page, and which plays or which the app plays there: what else is on none is let go of. */
@@ -82,6 +107,12 @@ export class PageMedia {
     if (!one) return;
     one.stop();
     this.followed.delete(el);
+    if (!one.gone && (el.volume !== 1 || el.playbackRate !== 1 || one.muted)) {
+      if (this.left.size >= MAX_LEFT) this.left.delete(this.left.keys().next().value as number);
+      this.left.set(one.id, { volume: el.volume, muted: one.muted, rate: el.playbackRate });
+    }
+    // One that would begin by itself once it has come does not.
+    el.autoplay = false;
     if (!el.paused) el.pause();
   }
 
@@ -89,7 +120,7 @@ export class PageMedia {
     const [, id, what, seen, value] = op;
     if (what === 'watch') {
       this.watching = true;
-      for (const [at, node] of nodes) if (node instanceof HTMLMediaElement) this.adopt(at, node);
+      this.adoptAll(nodes);
       return;
     }
     const el = this.p.nodeById(id);
@@ -99,6 +130,7 @@ export class PageMedia {
       return;
     }
     if (what === 'gone') {
+      this.left.delete(id);
       const left = this.followed.get(el);
       if (!left) return;
       // Nobody can stop it any more. It plays to its end, as in a browser, and goes round no more.
@@ -118,7 +150,7 @@ export class PageMedia {
       else if (what === 'load') el.load();
       else if (what === 'time') el.currentTime = Math.max(0, number);
       else if (what === 'volume') el.volume = Math.max(0, Math.min(1, number));
-      else if (what === 'muted') el.muted = value === true;
+      else if (what === 'muted') { one.muted = value === true; if (!this.p.silent) el.muted = one.muted; }
       else if (what === 'rate') el.playbackRate = Math.max(0, Math.min(16, number));
     } catch {
       // A rate this browser does not play at: it goes on as it was.
@@ -156,8 +188,10 @@ export class PageMedia {
     }
   }
 
+  /** All of them fall silent for good: the app is stopped, or its page is gone. */
   dispose(): void {
     for (const el of [...this.followed.keys()]) this.release(el);
+    this.left.clear();
   }
 }
 
@@ -166,7 +200,7 @@ function stateOf(el: HTMLMediaElement, one: Followed): Record<string, unknown> {
   return {
     seen: one.seen, paused: el.paused && !one.held, ended: el.ended, time: el.currentTime, moves: !el.paused && el.readyState > 2 && !el.seeking, seeking: el.seeking,
     duration: Number.isFinite(duration) ? duration : null, endless: duration === Infinity, ready: el.readyState, error: el.error?.code ?? 0,
-    volume: el.volume, muted: el.muted, rate: el.playbackRate,
+    volume: el.volume, muted: one.muted, rate: el.playbackRate,
     width: el instanceof HTMLVideoElement ? el.videoWidth : 0, height: el instanceof HTMLVideoElement ? el.videoHeight : 0,
   };
 }

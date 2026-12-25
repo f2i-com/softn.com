@@ -4,6 +4,7 @@
  * (sound-graph.ts), which is given them as they are and before the turn that uses them.
  */
 import { base64ToBytes, bytesToBase64 } from './archive';
+import { samplesIn } from './sound-length';
 import type { SoundBytes } from './sound-nodes';
 
 /** The largest sound file read. */
@@ -17,7 +18,8 @@ export class WorkerSound {
   private size = 0;
   /** What was last sent of each piece of the app's own buffers, as a number that stands for it. */
   private readonly sent = new Map<number, Map<string, string>>();
-  private file: { id: number; bytes: Uint8Array<ArrayBuffer> } | null = null;
+  /** The file that comes, and how much of it has. */
+  private file: { id: number; come: number; parts: Array<Uint8Array<ArrayBuffer>> } | null = null;
 
   constructor(private readonly post: (data: SoundBytes, transfer: Transferable[]) => void) {}
 
@@ -68,15 +70,20 @@ export class WorkerSound {
       case 'decode': {
         // id, rate, keep, bytes in all, from, this piece.
         const [total, from] = [fourth, Number(rest[4])];
-        if (from === 0) this.file = { id, bytes: new Uint8Array(total > 0 && total <= MAX_FILE_BYTES ? total : 0) };
+        if (from === 0) this.file = { id, come: 0, parts: [] };
         const { file } = this;
-        if (file?.id !== id) return null;
-        const piece = bytesOf(String(rest[5] ?? ''));
-        const whole = from + piece.length >= total;
-        if (file.bytes.length === total && from + piece.length <= total) file.bytes.set(piece, from);
-        if (!whole) return true;
+        // One piece after another: room is made for what has come, not for what is said to come.
+        if (file?.id !== id || from !== file.come) return null;
+        const large = !(total > 0 && total <= MAX_FILE_BYTES);
+        const piece = bytesOf(large ? '' : String(rest[5] ?? ''));
+        file.come += piece.length;
+        file.parts.push(piece);
+        if (!large && piece.length > 0 && file.come < total) return true;
         this.file = null;
-        this.post({ what, id, rate: second, keep: third === 1, bytes: file.bytes }, [file.bytes.buffer]);
+        const bytes = new Uint8Array(!large && file.come === total ? total : 0);
+        let at = 0;
+        for (const part of bytes.length > 0 ? file.parts : []) { bytes.set(part, at); at += part.length; }
+        this.post({ what, id, rate: second, keep: third === 1, bytes, samples: samplesIn(bytes, second) }, [bytes.buffer]);
         return true;
       }
 

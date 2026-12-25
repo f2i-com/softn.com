@@ -16,16 +16,19 @@ export class FakeNode {
   type = '';
   gain = new FakeParam();
   frequency = new FakeParam();
+  delayTime = new FakeParam();
   constructor(readonly kind: string, readonly how: unknown[] = []) {}
   connect(...a: unknown[]) { this.asked.push(['connect', ...a]); }
   disconnect(...a: unknown[]) { this.asked.push(['disconnect', ...a]); }
   start(...a: unknown[]) { this.asked.push(['start', ...a]); }
   stop(...a: unknown[]) { this.asked.push(['stop', ...a]); }
 }
+export const buffers = { count: 0 };
 export class FakeBuffer {
   readonly length: number; readonly numberOfChannels: number; readonly sampleRate: number;
   private readonly data: Float32Array<ArrayBuffer>[];
   constructor(o: { length: number; numberOfChannels: number; sampleRate: number }) {
+    buffers.count++;
     ({ length: this.length, numberOfChannels: this.numberOfChannels, sampleRate: this.sampleRate } = o);
     this.data = Array.from({ length: o.numberOfChannels }, () => new Float32Array(o.length));
   }
@@ -33,6 +36,7 @@ export class FakeBuffer {
   copyToChannel(from: Float32Array, ch: number, at = 0) { this.data[ch].set(from, at); }
 }
 
+export const waves = { count: 0 };
 /** `lets`: whether the browser lets a context sound yet. */
 export const browser = { lets: true };
 export const contexts: FakeContext[] = [];
@@ -54,17 +58,25 @@ export class FakeContext {
   createOscillator() { return this.make('oscillator'); }
   createBufferSource() { return this.make('source'); }
   createDelay(most: number) { return this.make('delay', most); }
+  createConvolver() { return this.make('convolver'); }
+  createAnalyser() { return this.make('analyser'); }
+  createPeriodicWave() { waves.count++; return {}; }
   createMediaElementSource(el: unknown) { return this.make('element', el); }
 }
+/** Renderings that are held at a place, as one that takes long is met: let go of by hand. */
+export const held = { on: false, places: [] as Array<() => void>, resumed: 0 };
 export class FakeOffline extends FakeContext {
+  suspend(): Promise<void> { return held.on ? new Promise((resolve) => held.places.push(resolve)) : new Promise(() => undefined); }
+  resume(): Promise<void> { held.resumed++; return Promise.resolve(); }
   constructor(readonly channels: number, readonly length: number, rate: number) { super({ sampleRate: rate }); }
-  startRendering() { return Promise.resolve(new FakeBuffer({ length: this.length, numberOfChannels: this.channels, sampleRate: this.sampleRate })); }
+  startRendering() { return held.on ? new Promise<FakeBuffer>(() => undefined) : Promise.resolve(new FakeBuffer({ length: this.length, numberOfChannels: this.channels, sampleRate: this.sampleRate })); }
   decodeAudioData(data: ArrayBuffer) { return data.byteLength > 8 ? Promise.resolve(new FakeBuffer({ length: 4, numberOfChannels: 1, sampleRate: this.sampleRate })) : Promise.reject(new DOMException('no', 'EncodingError')); }
 }
 
 export function useSound(): void {
   browser.lets = true;
-  contexts.length = 0;
+  contexts.length = waves.count = held.places.length = held.resumed = 0;
+  held.on = false;
   vi.stubGlobal('AudioContext', FakeContext);
   vi.stubGlobal('OfflineAudioContext', FakeOffline);
   vi.stubGlobal('AudioBuffer', FakeBuffer);
