@@ -62,6 +62,11 @@ export function BackendEditor({ project, change, showScript }: {
     return () => narrow.removeEventListener('change', resize);
   }, [testing]);
 
+  if (project.manifest?.backend) return <section className="game-backend backend-intro" aria-labelledby="backend-heading">
+    <div className="backend-title"><Server/><div><h1 id="backend-heading">This game has a backend of its own</h1>
+      <p>It is kept as it came. Edit <code>{String((project.manifest.backend as { entry?: string }).entry ?? 'its handler')}</code> among the files of the game.</p></div></div>
+    <button className="play" onClick={showScript}>Show the files</button>
+  </section>;
   if (!backend) return <section className="game-backend backend-intro" aria-labelledby="backend-heading">
     <form onSubmit={event => {
       event.preventDefault();

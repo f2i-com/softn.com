@@ -17,14 +17,14 @@ export class PlayLog {
   private frame?: number;
   private next = 1;
 
-  add(level: string, { text, line }: ScriptFault) {
+  add(level: string, { text, line, file }: ScriptFault) {
     const kind = level === 'error' || level === 'warn' ? level : 'log';
     if (text.length > maxText) text = text.slice(0, maxText) + '…';
     const previous = this.last[this.last.length - 1];
-    if (previous && previous.text === text && previous.level === kind && previous.line === line) {
+    if (previous && previous.text === text && previous.level === kind && previous.line === line && previous.file === file) {
       this.last[this.last.length - 1] = { ...previous, count: previous.count + 1 };
     } else {
-      this.last.push({ id: this.next++, level: kind, text, line, count: 1 });
+      this.last.push({ id: this.next++, level: kind, text, line, file, count: 1 });
       if (this.last.length > maxEntries) this.last.shift();
     }
     this.changed();

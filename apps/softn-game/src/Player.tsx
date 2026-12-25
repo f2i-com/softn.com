@@ -9,6 +9,8 @@ import { PlayConsole, type ConsoleTab } from './PlayConsole';
 import { PlayLog } from './playLog';
 import { starterCode } from './projectFile';
 import { PreviewId, previewStorage } from './projectState';
+import { ScreenError, screensLine, screensScript } from '@softn/editor-shared/gameScreens';
+import { projectWithScreens } from './screens';
 import { locateError, type GuestError, type ScriptFault } from './scriptErrors';
 import { initialProfile } from './viewportGraphics';
 import { unsupported } from './unsupported';
@@ -34,7 +36,7 @@ interface PlayerProps {
   /** Set to what passes Escape on to the game. */
   escape?: MutableRefObject<(() => void) | undefined>;
   /** Leave Play for this line of the script. */
-  openScript?: (line: number, text: string) => void;
+  openScript?: (line: number, text: string, file?: string) => void;
 }
 
 // Automatic resolution can only react after the first frames. Start mobile
@@ -116,13 +118,15 @@ export function Player({ project, debug, onRenderer, temporary, paused = false, 
       const graphics = /WebGL 2 or WebGPU is unavailable|Error creating WebGL(?: ?2)? context|WebGL(?: ?2)? context (?:was )?lost|context loss and was blocked/i.test(text);
       setFailure(graphics ? { text: text + '\nPlay requires WebGL 2 or WebGPU. Press Stop to return to the editor. Software 3D supports editing only.' } : fault);
     };
-    const fail = (error: unknown) => { if (!signal.aborted) stop({ text: String(error) }); };
+    const fail = (error: unknown) => { if (!signal.aborted) stop(error instanceof ScreenError ? { text: error.message, file: error.file, line: error.line } : { text: String(error) }); };
     // An error before the first picture leaves nothing to look at. After it, keep
     // the last picture and tell the rest in the console.
     const report = (error: GuestError) => {
       const view = root?.getElementById('view'), id = view?.getAttribute('data-game-level') ?? 'home';
       drawn ||= !!view?.hasAttribute('data-game-drawn');
-      const fault = locateError(error, project.code ?? starterCode, project.language ?? 'js');
+      const fault = locateError(error, project.code ?? starterCode, project.language ?? 'js', ready.files);
+      // Screens are edited where they are written.
+      if (fault.file === screensScript) Object.assign(fault, screensLine(ready.files!, fault.line));
       if (id !== 'home') {
         // Another level brought its own script.
         fault.text = (project.levels?.find(level => level.id === id)?.name ?? id) + ': ' + fault.text;
@@ -132,14 +136,15 @@ export function Player({ project, debug, onRenderer, temporary, paused = false, 
       if (debug || !drawn) stop(fault);
       else setPane(current => current ?? 'console');
     };
-    let told = '';
+    let told = '', ready = project;
     log.clear();
     if (!temporary && !debug) for (const { text } of playProblems(project)) log.add('warn', { text });
     async function start() {
       const [{ mountSoftNContainer }, { playFiles }] = await Promise.all([import('@softn/container/mount'), gameBuilder()]);
+      ready = await projectWithScreens(playPreview(project));
       if (signal.aborted) return;
       const handle = await mountSoftNContainer(node, {
-        ...hostedContainerOptions(), source: playFiles(playPreview(project), debug?.breakpoints, { authoring: true }), isolation: 'worker',
+        ...hostedContainerOptions(), source: playFiles(ready, debug?.breakpoints, { authoring: true }), isolation: 'worker',
         permissionMode: project.levels?.some(link=>link.url) ? 'prompt' : 'deny', frames: 'deny',
         ...(project.backend && !temporary ? previewStorage(previewId) : { persistStorage: false }),
         modelCacheScope: temporary || !previewId ? false : previewId,
@@ -261,8 +266,8 @@ export function Player({ project, debug, onRenderer, temporary, paused = false, 
     <div className="play-view">
       <div ref={target} className="game-host" tabIndex={-1} />
       {failure ? <div role="alert" className="play-failure">{failure.text}
-        {failure.line !== undefined && openScript && <button onClick={() => openScript(failure.line!, failure.text)}>
-          <Code2/>Open game.{language} at line {failure.line}</button>}
+        {failure.line !== undefined && openScript && <button onClick={() => openScript(failure.line!, failure.text, failure.file)}>
+          <Code2/>Open {failure.file ?? 'game.' + language} at line {failure.line}</button>}
       </div> : loading && <span className="loading">{phase}</span>}
       {asleep && !failure && <div className="game-paused">
         <button className="play" onClick={resume}><Play fill="currentColor"/>Resume</button>

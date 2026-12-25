@@ -15,6 +15,7 @@
     "@softn/bundle-format": "*",
     "@softn/components": "*",
     "@softn/container": "*",
+    "@softn/editor-shared": "*",
     "@softn/game": "*",
     "@softn/runtime-shell": "*",
     "fflate": "^0.8.2",

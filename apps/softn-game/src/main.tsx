@@ -1,3 +1,4 @@
+import type { ComponentProps } from 'react';
 import { createRoot } from 'react-dom/client';
 import '@softn/brand/fonts';
 import '@softn/brand/menu.css';
@@ -7,6 +8,8 @@ import { validateProject } from '@softn/game';
 import { examples } from './examples';
 import { handoffIdFrom } from '@softn/bundle-format/handoff';
 import { openHandedOver } from './handedOver';
+import { loadFiles, namesFiles, sweepFiles } from './fileStore';
+import { workspaceKey } from './projectState';
 import './style.css';
 import './workspace.css';
 import './examples.css';
@@ -15,6 +18,17 @@ import './touch.css';
 
 const root = createRoot(document.getElementById('root')!);
 const url = new URL(location.href);
+/** Open the editor once the files its draft names are at hand. */
+async function edit(props: ComponentProps<typeof Editor> = {}) {
+  let text: string | null = null;
+  try { text = localStorage.getItem(props.example ? workspaceKey + '.' + props.example : workspaceKey); } catch { /* The editor starts without a store. */ }
+  if (namesFiles(text)) {
+    root.render(<div className="starter-status" role="status">Loading your game…</div>);
+    await loadFiles(text);
+  }
+  root.render(<Editor {...props}/>);
+  void sweepFiles(workspaceKey);
+}
 const host = editorHost(url, import.meta.env.DEV);
 if (window.parent !== window && host) {
   const connect = (event: MessageEvent) => {
@@ -43,10 +57,10 @@ if (window.parent !== window && host) {
   </div>);
   if (sample && id) {
     root.render(<div className="starter-status" role="status">Loading {sample.name}…</div>);
-    sample.load().then(project => root.render(<Editor initial={validateProject(project)} example={id}/>)).catch(unavailable);
+    sample.load().then(project => edit({ initial: validateProject(project), example: id })).catch(unavailable);
   } else unavailable();
 } else if (handoffIdFrom(location.search, 'game').opened) {
-  void openHandedOver(page => root.render(page), file => root.render(<Editor open={file}/>));
+  void openHandedOver(page => root.render(page), file => void edit({ open: file }));
 } else {
-  root.render(<Editor/>);
+  void edit();
 }

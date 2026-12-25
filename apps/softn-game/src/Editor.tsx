@@ -1,6 +1,7 @@
 import { Component, type ComponentProps } from 'react';
 import { Download, RefreshCw } from 'lucide-react';
 import { App } from './App';
+import { projectJson } from './projectFile';
 import { download, OpenProject } from './projectState';
 
 /** Keep the work within reach when the editor itself fails. React removes a
@@ -31,7 +32,7 @@ export class Editor extends Component<ComponentProps<typeof App>, { failure?: st
       <p>{connection ? 'Download the project to keep your edits, then close this editor in ' + connection.host + '.' :
         'Download the project to keep a copy, then reload.'}</p>
       <div className="actions">
-        {current && <button className="play" onClick={() => download(current.name + '.game.json', JSON.stringify(current))}>
+        {current && <button className="play" onClick={() => download(current.name + '.game.json', projectJson(current))}>
           <Download/>Download project</button>}
         {!connection && <button onClick={() => location.reload()}><RefreshCw/>Reload</button>}
       </div>

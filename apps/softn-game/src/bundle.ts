@@ -1,12 +1,12 @@
 import { MAX_ZIP_FILE_BYTES } from '@softn/bundle-format/zip';
-import { archiveScene, gameBackendFiles, maxTextureAssets, packedTextureMarker, studioRenderSettings, textureAssetPath,
+import { archiveScene, gameBackendFiles, isScript, maxTextureAssets, packedTextureMarker, studioRenderSettings, textureAssetPath,
   type GameProject, type ShaderTexture } from '@softn/game';
 import { strToU8, zipSync } from 'fflate';
 import runtime, { agentRuntime } from 'virtual:game-runtime';
 import { controlsCss } from './guestControls';
 import { aboveStick, hudCss } from './hudView';
 import { agentForProject, replayWarning } from './agentProject';
-import { inspectLevel, maxProjectBytes, megabytes, reduceProject, starterCode } from './projectFile';
+import { inspectLevel, levelPolicy, maxProjectBytes, megabytes, reduceProject, starterCode } from './projectFile';
 
 export * from './projectFile';
 
@@ -107,14 +107,14 @@ const drawn = () => requestAnimationFrame(() => requestAnimationFrame(() => view
 const at = links => { view.setAttribute('data-game-level', links.id); return links; };
 `;
 
-function launcher(language:string,linked:boolean,breakpoints?:string[],replayable?:boolean,authoring=false) {
+function launcher(language:string,linked:boolean,breakpoints?:string[],replayable?:boolean,authoring=false,preload:string[]=[]) {
   const level=authoring ? 'at(links)' : 'links';
   const args=linked ? ', '+(JSON.stringify(breakpoints)??'undefined')+', '+level :
     breakpoints ? ', '+JSON.stringify(breakpoints) : '';
   const options=replayable===undefined ? args :
     ', '+(JSON.stringify(breakpoints)??'undefined')+', '+(linked?level:'undefined')+', '+replayable;
   const boot="fetch('./scene.json').then(response => response.json()).then(scene => play(scene, "+(authoring?'watched':'script')+options+"))"+(authoring?'.then(drawn)':'');
-  return `import { play } from './sdk.js';
+  return `${preload.map(name=>`import './${name}';\n`).join('')}import { play } from './sdk.js';
 import * as script from './game.${language}';
 ${authoring ? authoringScript : ''}${linked ? `fetch('./studio-levels.json').then(r=>r.json()).then(links=>
     ${boot}.catch(error=>{
@@ -167,9 +167,12 @@ export function gameFiles(project: GameProject, breakpoints?: string[], options?
   const sdk=agent ? agentRuntime() : runtime;
   // archiveScene strips the backend and linked levels. Keep the SDK's
   // replay safeguards even when the script doesn't call fetch directly.
-  const replayable=agent ? !project.backend && !project.levels?.length && !replayWarning(code) : undefined;
+  const replayable=agent ? !project.backend && !project.levels?.length &&
+    !Object.entries(project.files ?? {}).some(([name, text]) => typeof text === 'string' && isScript(name) && replayWarning(text)) && !replayWarning(code) : undefined;
   if (options?.packTextures !== false) packTextureAssets(scene, assets);
   const backend = gameBackendFiles(project.backend);
+  const { databases: more, ...details } = project.manifest ?? {};
+  const databases = [...'databases' in backend.manifest ? backend.manifest.databases : [], ...Array.isArray(more) ? more : []];
   // Preserve only the authoring data archiveScene strips. The runtime still
   // reads the compact scene, and there is just one copy of each model/script.
   const edits = project.nodes.flatMap(({ id, modifiers, rig, prefab, shader }) => {
@@ -186,26 +189,36 @@ export function gameFiles(project: GameProject, breakpoints?: string[], options?
   assets['studio-render.json']=JSON.stringify(studioRenderSettings(project));
   if(levels.length) {
     assets['studio-levels.json']=JSON.stringify({version:1,id:'home',menu:project.levelMenu,levels:levels.map(({id,name,url,sha256})=>({id,name,url,sha256}))});
-    assets['level-game.js']=launcher('js',true,undefined,replayable,options?.authoring);
-    assets['level-game.ts']=launcher('ts',true,undefined,replayable,options?.authoring);
-    const hosts=Array.from(new Set(levels.flatMap(link=>link.url ? [new URL(link.url).hostname] : [])));
-    if(hosts.length)assets['permission.json']=JSON.stringify({permissions:{net:{enabled:true,allowed_hosts:hosts}}});
+    assets['level-game.js']=launcher('js',true,undefined,replayable,options?.authoring,project.preload);
+    assets['level-game.ts']=launcher('ts',true,undefined,replayable,options?.authoring,project.preload);
+    const permissions=levelPolicy(levels);
+    if(permissions)assets['permission.json']=JSON.stringify({permissions});
   }
   return {
     ...assets,
     ...backend.files,
-    'manifest.json': JSON.stringify({ name: scene.name, version: '1.0.0', engine: 2, main: 'index.html', theme: 'dark', ...backend.manifest, agent }),
+    'manifest.json': JSON.stringify({ name: scene.name, version: '1.0.0', engine: 2, main: 'index.html', theme: 'dark', ...details,
+      ...backend.manifest, ...(databases.length && { databases }), agent }),
     'index.html': page(project, breakpoints ? debugHtml : html),
     'scene.json': JSON.stringify(scene),
     'sdk.js': (options?.packTextures === false ? '' : packedTextureMarker) + sdk + sdkMarker,
     ['game.' + language]: code,
-    'main.js': launcher(language,!!levels.length,breakpoints,replayable,options?.authoring),
+    'main.js': launcher(language,!!levels.length,breakpoints,replayable,options?.authoring,project.preload),
   };
 }
 
 /** At the end of the SDK of a game that knows the scenes of today. One exported
  * earlier does not know 2D scenes, materials and the lens effects. */
 export const sdkMarker = '\n//# softn-game-sdk 2\n';
+
+const replaceable=new Set(['index.html','main.js','permission.json']);
+
+/** The author's permissions, and the hosts the linked levels need. */
+function withLevelHosts(own:string,levels:string) {
+  const policy=JSON.parse(own);
+  if(policy.permissions?.net)throw new Error('Review the custom network policy in permission.json before changing remote levels.');
+  return JSON.stringify({...policy,permissions:{...policy.permissions,...JSON.parse(levels).permissions}},null,2);
+}
 
 /** Keep compressed child archives separate from text, including in editor Play. */
 export function playFiles(project:GameProject,breakpoints?:string[],options?:BundleOptions) {
@@ -217,6 +230,11 @@ export function playFiles(project:GameProject,breakpoints?:string[],options?:Bun
     const bytes=new Uint8Array(binary.length);
     for(let i=0;i<binary.length;i++)bytes[i]=binary.charCodeAt(i);
     files['levels/'+link.id+'.softn']=bytes;
+  }
+  // The game's own page, launcher or permissions stand in for the ones written above.
+  for(const [name,content] of Object.entries(project.files ?? {})) {
+    if(name in files && !replaceable.has(name))throw new Error('Rename the file '+name+'. An object in the scene uses this name.');
+    files[name]=name==='permission.json' && name in files ? withLevelHosts(String(content),String(files[name])) : content;
   }
   return files;
 }
@@ -240,6 +258,8 @@ function checkSizes(files: [string, Uint8Array | [Uint8Array, object]][]) {
   }
 }
 
+const packed=/\.(?:softn|png|jpe?g|webp|avif|gif|mp3|ogg|m4a|mp4|webm|woff2|ktx2|zip|gz)$/i;
+
 export function bundleGame(project: GameProject, cover?: Uint8Array) {
   const entries = playFiles(project);
   if (cover) {
@@ -247,9 +267,9 @@ export function bundleGame(project: GameProject, cover?: Uint8Array) {
   }
   const files = Object.entries(entries).map(([name, source]): [string, Uint8Array | [Uint8Array, object]] => {
     if(typeof source==='string')return [name,strToU8(source)];
-    inspectLevel(source);
-    // Embedded levels are already ZIPs. Store them intact for direct reads.
-    return [name,[source,{level:0}]];
+    if(name.startsWith('levels/'))inspectLevel(source);
+    // Embedded levels are already ZIPs. Store them intact for direct reads, and so everything else that is packed already.
+    return [name,packed.test(name) ? [source,{level:0}] : source];
   });
   if (cover) files.push(['cover.jpg', [cover, {level:0}]]);
   checkSizes(files);

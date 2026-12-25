@@ -13,7 +13,7 @@ export function PlayConsole({ log, tab, choose, frames, file, openLine }: {
   choose: (tab?: ConsoleTab) => void;
   frames: string;
   file: string;
-  openLine?: (line: number, text: string) => void;
+  openLine?: (line: number, text: string, file?: string) => void;
 }) {
   const entries = useSyncExternalStore(log.subscribe, log.entries);
   const list = useRef<HTMLOListElement>(null);
@@ -44,12 +44,12 @@ export function PlayConsole({ log, tab, choose, frames, file, openLine }: {
           const { scrollTop, scrollHeight, clientHeight } = e.currentTarget;
           following.current = scrollHeight - scrollTop - clientHeight < 24;
         }}>
-          {entries.map(({ id, level, text, line, count }) => <li key={id} className={level}>
+          {entries.map(({ id, level, text, line, file: script, count }) => <li key={id} className={level}>
             {level === 'error' ? <CircleAlert aria-label="Error"/> : level === 'warn' ? <TriangleAlert aria-label="Warning"/> : <i/>}
             <span>{text}</span>
             {count > 1 && <b title={count + ' times in a row'}>{count}</b>}
             {line !== undefined && (openLine ?
-              <button title={'Open the script at line ' + line} onClick={() => openLine(line, text)}>{file}:{line}</button> : <code>{file}:{line}</code>)}
+              <button title={'Open the script at line ' + line} onClick={() => openLine(line, text, script)}>{script ?? file}:{line}</button> : <code>{script ?? file}:{line}</code>)}
           </li>)}
         </ol> : <p>Nothing yet. <code>console.log()</code> in your script prints here.</p>}
     </div>}

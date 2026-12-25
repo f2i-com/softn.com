@@ -20,6 +20,7 @@ import { LightFields, type LightingProps } from './LightingFields';
 import { CameraFields } from './CameraFields';
 import { ObjectSound, SoundFields } from './SoundFields';
 import { DisplayFields } from './DisplayFields';
+import { SettingFields } from './GameSettings';
 import { ControlsFields } from './ControlsFields';
 import { AppWindow, Keyboard, Camera, Lightbulb, Volume2 } from 'lucide-react';
 import { RigEditor } from './RigEditor';
@@ -58,6 +59,7 @@ interface InspectorProps extends LightingProps {
   several?: ReactNode;
   /** Look through the game camera in the viewport. */
   showCamera?: () => void;
+  editSettings?: () => void;
 }
 
 function Section({ icon, title, children }: { icon: ReactNode; title: string; children: ReactNode }) {
@@ -274,7 +276,10 @@ export function Inspector(props: InspectorProps) {
       <ObjectSound project={project} node={node} patch={patch} fail={props.fail}/>
       {!project.flat && <PhysicsFields project={project} node={node} change={change} patch={patch}/>}
     </div> : <div className="scroll">
-      <div className="object-name"><Globe2 size={16}/><NameField value={project.name} maxLength={64} change={name => change({ name }, 'title')}/></div>
+      <div className="object-name"><Globe2 size={16}/><NameField value={project.name} maxLength={64} change={name => change({ name,
+        // The archive can call itself something else. A new name is for both.
+        ...(project.manifest?.name !== undefined && { manifest: { ...project.manifest, name: undefined } }) }, 'title')}/></div>
+      {project.settings && <Section title="Game settings" icon={<SlidersHorizontal/>}><SettingFields project={project} change={change} edit={props.editSettings}/></Section>}
       {project.flat && <Section title="2D game" icon={<Gamepad2/>}><FlatFields project={project} change={change}/></Section>}
       <Section title="Look" icon={<Sparkles/>}><LookFields project={project} change={change}/></Section>
       <Section title="Environment" icon={<Sun/>}>

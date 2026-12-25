@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { checkModelBudget, createGrove, materialShader, maxNodes, refreshModifierDependencies, validateProject,
   type GameNode, type GameProject } from '@softn/game';
+import { draftProject, filesWait, loadFiles, namesFiles, storeFiles } from './fileStore';
 import { openDraft, parseDraft, snapshot, unreadableFile, type Snapshot } from './drafts';
 
 export const workspaceKey = 'softn.game.project.v1';
@@ -68,40 +69,48 @@ export function useProject(initial?: GameProject, example?: string) {
     // keystroke. Coalesce writes, but always flush before hiding the page.
     setSaved(undefined);
     let pending = true;
-    function save() {
-      if (!pending) return;
-      pending = false;
+    function save(whole = false) {
+      // What is large is stored first, and the draft only names it. With no time or no store for that, it holds all it can.
+      if (!pending || !whole && filesWait(current.project)) return;
       try {
         // Compare all of it, not only the revision. A tab that still runs an
         // earlier release saves without one.
         const text = localStorage.getItem(storageKey);
-        if (text !== null && text !== stored.current.text) { setBehind(true); return; }
+        if (text !== null && text !== stored.current.text) { pending = false; setBehind(true); return; }
         // Shader plans also apply to scenes without a model or a backend.
         // Keep this draft's identity on reload, never in the exported file.
         const revision = stored.current.revision + 1;
-        const next = JSON.stringify({ ...current, revision });
+        const next = JSON.stringify({ ...current, project: draftProject(current.project), revision });
         localStorage.setItem(storageKey, next);
         stored.current = { text: next, revision, current };
+        pending = false;
         setSaved(true);
       } catch { setSaved(false); }
     }
-    flush.current = save;
-    const hide = () => { if (document.hidden) save(); };
-    const timer = window.setTimeout(save, 220);
+    const leave = () => save(true);
+    flush.current = leave;
+    const hide = () => { if (document.hidden) leave(); };
+    let gone = false;
+    const timer = window.setTimeout(() => {
+      if (filesWait(current.project)) storeFiles(current.project).then(() => { if (!gone) save(); }, () => { if (!gone) leave(); });
+      else save();
+    }, 220);
     document.addEventListener('visibilitychange', hide);
-    window.addEventListener('pagehide', save);
+    window.addEventListener('pagehide', leave);
     return () => {
+      gone = true;
       clearTimeout(timer);
       document.removeEventListener('visibilitychange', hide);
-      window.removeEventListener('pagehide', save);
+      window.removeEventListener('pagehide', leave);
     };
   }, [current, embedded, storageKey, behind, blocked]);
   // The cleanup above runs for every edit. Only write early when the editor closes.
   useEffect(() => () => flush.current(), []);
 
-  function loadOther() {
+  async function loadOther() {
     try {
       const text = localStorage.getItem(storageKey);
+      if (namesFiles(text)) await loadFiles(text);
       if (text !== null) {
         const other = parseDraft(text);
         stored.current = other;

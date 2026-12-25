@@ -1,4 +1,5 @@
 import { compiledSourcePath, isGeneratedSourceModule } from '@softn/bundle-format/source-modules';
+import { withScreens } from './gameScreens';
 import { isMissingChunk } from './missingChunk';
 
 type WebEntry = string | Uint8Array;
@@ -49,16 +50,17 @@ async function compiledModules(entries: Record<string, WebEntry>): Promise<Map<s
 }
 
 export async function webPreviewEntries(files: Record<string, WebEntry>): Promise<Record<string, WebEntry>> {
-  const entries = authoredEntries(files);
+  const entries = await withScreens(authoredEntries(files));
   if (!Object.keys(entries).some((path) => compiledSourcePath(path))) return entries;
   return { ...entries, ...Object.fromEntries(await compiledModules(entries)) };
 }
 
 export async function webArchiveEntries(files: Record<string, Uint8Array>): Promise<Record<string, Uint8Array>> {
-  const entries = authoredEntries(files);
+  const encoder = new TextEncoder();
+  const made = await withScreens<Record<string, WebEntry>>(authoredEntries(files));
+  const entries = Object.fromEntries(Object.entries(made).map(([path, file]) => [path, typeof file === 'string' ? encoder.encode(file) : file]));
   if (!Object.keys(entries).some((path) => compiledSourcePath(path))) return entries;
   const output = { ...entries };
-  const encoder = new TextEncoder();
   for (const [path, source] of await compiledModules(entries)) output[path] = encoder.encode(source);
   return output;
 }

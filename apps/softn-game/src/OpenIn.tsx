@@ -5,6 +5,7 @@ import { MAX_ZIP_INPUT_BYTES } from '@softn/bundle-format/zip';
 import type { GameProject } from '@softn/game';
 import { gameBuilder, prepareGameBuilder } from './gameBuilder';
 import { Menu } from './Menu';
+import { projectWithScreens } from './screens';
 import { StudioDialog } from './StudioDialog';
 import './openIn.css';
 
@@ -65,7 +66,7 @@ export function OpenIn({ project, download, picture }: {
       // A listing without a picture is still a listing.
       const cover = tool.id === 'publish' ? await picture().catch(() => undefined) : undefined;
       if (pending.current !== request) return;
-      const bytes = bundleGame(project);
+      const bytes = bundleGame(await projectWithScreens(project));
       if (bytes.length > MAX_ZIP_INPUT_BYTES) throw new Error('This game exceeds the bundle size limit. Reduce the size of its assets and try again.');
       const staged = await stageBundleHandoff(bytes, project.name, 'game', tool.id, Date.now(), { picture: cover });
       if (!staged) throw new Error('Browser storage is unavailable or full. Download the game and open the file in ' + tool.site + '.');

@@ -1,4 +1,5 @@
 import { validateProject, type GameProject } from '@softn/game';
+import { draftFiles } from './fileStore';
 import { dropBakedNavigation } from './restore';
 
 /** Only the editor controls this identity. Opening another file, even a same-named
@@ -19,9 +20,9 @@ export function parseDraft(text: string): Required<StoredDraft> {
   const data = JSON.parse(text);
   if (data?.project && typeof data.previewId === 'string' && /^[0-9a-f]{32}$/.test(data.previewId)) {
     return { text, revision: Number.isSafeInteger(data.revision) ? data.revision : 0,
-      current: { project: dropBakedNavigation(validateProject(data.project)), previewId: data.previewId } };
+      current: { project: dropBakedNavigation(validateProject(draftFiles(data.project))), previewId: data.previewId } };
   }
-  return { text, revision: 0, current: snapshot(dropBakedNavigation(validateProject(data))) };
+  return { text, revision: 0, current: snapshot(dropBakedNavigation(validateProject(draftFiles(data)))) };
 }
 
 /** A draft this editor could not open, under the key that now holds its text. */

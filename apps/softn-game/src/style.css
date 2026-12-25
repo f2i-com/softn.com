@@ -255,7 +255,7 @@ footer b { color: var(--dim); margin-left: 2px; font-weight: 400 }
 .editor > pre { text-align: right; color: var(--dim); overflow: hidden; border-right: 1px solid var(--border); padding-bottom: 42px; flex-shrink: 0 }
 .source-field { position: relative; min-width: 0; flex: 1; overflow: hidden }
 .editor .source-field > * { position: absolute; inset: 0; width: 100%; height: 100%; tab-size: 2; white-space: pre; font-variant-ligatures: none }
-.editor .source-colors { overflow: hidden; color: #d4dfed; pointer-events: none; padding-bottom: 42px; padding-right: 40px }
+.editor .source-colors { overflow: visible; height: auto; color: #d4dfed; pointer-events: none; padding-bottom: 42px; padding-right: 40px }
 .editor textarea { resize: none; background: transparent; color: #d5deeb; caret-color: var(--accent) }
 .editor .source-colors + textarea { color: transparent }
 .editor .source-colors + textarea::selection { background: #508cc05c; color: transparent }

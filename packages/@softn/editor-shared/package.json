@@ -21,6 +21,7 @@
     "./webStarters": "./src/webStarters.ts",
     "./webSourceCompiler": "./src/webSourceCompiler.ts",
     "./prepareWebSource": "./src/prepareWebSource.ts",
+    "./gameScreens": "./src/gameScreens.ts",
     "./useCompilerOfflineNotice": "./src/useCompilerOfflineNotice.ts",
     "./keepPreviewEngines": "./src/keepPreviewEngines.ts",
     "./useHostedSaveLabel": "./src/useHostedSaveLabel.ts",
@@ -42,6 +43,8 @@
     "@softn/bundle-format": "*",
     "@softn/components": "*",
     "@softn/container": "*",
+    "@softn/core": "*",
+    "@softn/runtime-shell": "*",
     "@vue/compiler-sfc": "^3.5.45",
     "fflate": "^0.8.2",
     "sucrase": "^3.35.1"

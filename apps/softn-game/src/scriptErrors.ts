@@ -9,8 +9,10 @@ export interface GuestError {
 }
 export interface ScriptFault {
   text: string;
-  /** The line in the game script, when it can be told. */
+  /** The line in the script, when it can be told. */
   line?: number;
+  /** The script it is in, when it is not the game script. */
+  file?: string;
 }
 
 /** The script with its comments and strings blanked, so a search only finds code. */
@@ -63,7 +65,8 @@ function subject(message: string): RegExp | undefined {
  * way to one, carry a position. An error the engine raises names only the function
  * it happened in, so look there for what the message is about.
  */
-export function locateError(error: GuestError, source: string, language: 'js' | 'ts'): ScriptFault {
+export function locateError(error: GuestError, source: string, language: 'js' | 'ts', others: Record<string, unknown> = {}): ScriptFault {
+  const own = (name?: string) => name !== undefined && typeof others[name] === 'string';
   const file = 'game.' + language, stack = error.guestStack?.split('\n') ?? [];
   // The container puts its own words and the first position it knows in front.
   let text = error.message.replace(/^This app has stopped — /, '').replace(/^\[SoftN [\w-]+\] /, '')
@@ -86,6 +89,7 @@ export function locateError(error: GuestError, source: string, language: 'js' | 
     return { text, line: at < 0 ? undefined : lineAt(at) };
   }
   if (error.file === file && !stack.length) return { text, line: error.line };
+  if (own(error.file) && !stack.length) return { text, line: error.line, file: error.file };
   const frames = stack.flatMap(row => {
     const match = /^\s+at (?:(.*) \((.*)\)|(.*))$/.exec(row);
     if (!match) return [];
@@ -94,6 +98,7 @@ export function locateError(error: GuestError, source: string, language: 'js' | 
   });
   for (const [index, frame] of frames.entries()) {
     if (frame.file === file) return { text, line: frame.line || undefined };
+    if (own(frame.file)) return { text, line: frame.line || undefined, file: frame.file };
     if (frame.file) continue;
     // A closure has no name to look for. Take it only when the message settles the line.
     const line = frame.name.startsWith('<') ? search(whole) : search(rangeOf(frame.name, code));
@@ -104,6 +109,7 @@ export function locateError(error: GuestError, source: string, language: 'js' | 
     if (range) return { text, line: lineAt(range[0]) };
   }
   if (error.file === file) return { text, line: error.line };
+  if (own(error.file)) return { text, line: error.line, file: error.file };
   return { text, line: where?.startsWith('<') || !frames.length ? search(whole) : undefined };
 }
 const hooks = new Set(['start', 'update', 'collect', 'win', 'lose', 'message', 'interact', 'contact', 'motionEvent', 'sound', 'press']);

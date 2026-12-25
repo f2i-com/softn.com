@@ -15,7 +15,7 @@ import type { GameExample } from './examples';
 import type { EditorHost } from './editorHost';
 import { Shortcuts } from './Shortcuts';
 import { GraphEditor } from './GraphEditor';
-import { projectFile, starterCode } from './projectFile';
+import { projectFile } from './projectFile';
 import { gameBuilder, prepareGameBuilder, prepareWhenIdle } from './gameBuilder';
 import { parseGameProject, projectFromBundle } from './restore';
 import { AddList, assetName, AssetLibrary, flatPieceOf, SceneTree, type Asset } from './library';
@@ -27,7 +27,8 @@ import { SpriteEditor } from './SpriteEditor';
 import type { TileBrush } from './tilePaint';
 import { download, PreviewId, useProject } from './projectState';
 import { BackendEditor } from './BackendEditor';
-import { SourceEditor } from './SourceEditor';
+import { projectWithScreens } from './screens';
+import { firstFile, gameScript, gameSettings, madeInScripts, Script, scriptText, type Fault } from './Script';
 import { SeveralFields } from './SeveralFields';
 import { playProblems } from './projectChecks';
 import { PlayWarnings } from './PlayWarnings';
@@ -48,42 +49,6 @@ const tools = [
   ['select', MousePointer2, 'Select (Q)'], ['translate', Move, 'Move (W)'],
   ['rotate', Rotate3d, 'Rotate (E)'], ['scale', Scaling, 'Scale (R)'],
 ] as const;
-
-/** An error of the last Play, shown at its line until the script changes. */
-interface Fault { line: number; text: string; code?: string }
-
-function Script({ project, change, fault, clear }: {
-  project: GameProject; change: (data: Partial<GameProject>, group?: string) => void; fault?: Fault; clear: () => void;
-}) {
-  const code = project.code ?? starterCode;
-  const reference = useRef<HTMLDetailsElement>(null);
-  useEffect(() => {
-    const tall = matchMedia('(min-height: 620px)');
-    const fit = () => { if (reference.current) reference.current.open = tall.matches; };
-    fit();
-    tall.addEventListener('change', fit);
-    return () => tall.removeEventListener('change', fit);
-  }, []);
-  return <div className="script">
-    <div className="bar">
-      <h2><Code2/>game.{project.language ?? 'js'}</h2>
-      <select aria-label="Script language" value={project.language ?? 'js'} onChange={e => change({ language: e.target.value as 'js' | 'ts' })}>
-        <option value="js">JavaScript</option><option value="ts">TypeScript</option>
-      </select>
-    </div>
-    {fault && <div className="script-fault" role="status"><TriangleAlert size={16}/><span>Line {fault.line}: {fault.text}</span>
-      <button className="icon" title="Dismiss" onClick={clear}><X/></button></div>}
-    <SourceEditor label="Game script" language={project.language ?? 'js'} value={code} onChange={code => change({ code }, 'code')} mark={fault?.line}/>
-    <details ref={reference} className="reference">
-      <summary><Code2/>Game API<ChevronDown/></summary>
-      {project.backend && <p><code>{"fetch('/api/scores').then(r => r.json())"}</code> calls the starter backend. Test your routes in Backend.</p>}
-      <p><code>game.objects.get(id)</code> returns a Three.js object. Select an object to see its ID below.</p>
-      <p><code>game.keys.has(&apos;a&apos;)</code> checks a key, and <code>game.input.held(&apos;use&apos;)</code> an action on keys, a gamepad or a touch screen. <code>game.jump()</code> and <code>game.restart()</code> control play.</p>
-      <p><code>game.time</code> is in seconds. Read <code>game.score</code> and <code>game.won</code> for progress.</p>
-      <p><code>game.physics.impulse(id, [0, 6, 0])</code> launches a dynamic body. Logic runs alongside these hooks.</p>
-    </details>
-  </div>;
-}
 
 /** Tells objects copied in this project from those of another, for as long as the page is open. */
 const origins = new Map<string, string>();
@@ -108,7 +73,7 @@ export function App({ initial, connection, example, open: sent }: {
     if (!connection) return;
     const { port } = connection;
     port.onmessage = event => {
-      if (event.data === 'collect') port.postMessage({ type: 'snapshot', project });
+      if (event.data === 'collect') projectWithScreens(project).then(project => port.postMessage({ type: 'snapshot', project }), error => port.postMessage({ type: 'error', message: String(error) }));
     };
     port.postMessage({ type: 'status', changed: project !== initial });
     return () => { port.onmessage = null; };
@@ -127,7 +92,7 @@ export function App({ initial, connection, example, open: sent }: {
   // A finger cannot drag a card out of a list that scrolls. Tap the card, then the scene.
   const [placing, setPlacing] = useState<Asset>();
   const carried = useRef<{ kind: Asset; node?: GameNode }>();
-  const [tab, setTab] = useState<'Scene' | 'Script' | 'Logic' | 'Backend'>('Scene');
+  const [tab, setTab] = useState<'Scene' | 'Script' | 'Logic' | 'Backend'>(() => madeInScripts(project) ? 'Script' : 'Scene');
   const [brush, setBrush] = useState<TerrainBrush | null>(null);
   const [tileBrush, setTileBrush] = useState<TileBrush | null>(null);
   /** The sprite sheet being edited. An empty name opens the first one. */
@@ -156,10 +121,13 @@ export function App({ initial, connection, example, open: sent }: {
   const playing = !!session;
   const [backend,setBackend]=useState('');
   const [fault, setFault] = useState<Fault>();
+  // Which script or file the Script tab shows.
+  const [file, showFile] = useState(() => firstFile(project));
   // A browser block or user-selected software view survives tab and Play
   // changes. Only an explicit retry should request a new context then.
   const [graphics, setGraphics] = useState<GraphicsState>(initialGraphics);
   const software = graphics.mode === 'software';
+  const scripted = useMemo(() => madeInScripts(project), [project]);
   const [expanded, expand] = useState(false);
   const [faceId, setFace] = useState<number | null>(null);
   const cage = selected?.modifiers?.control;
@@ -334,14 +302,16 @@ export function App({ initial, connection, example, open: sent }: {
     const first = project.nodes.find(n => n.role === 'player') ?? project.nodes[0];
     chooseMany(first ? [first.id] : []);
     setPlacing(undefined);
-    setTab('Scene');
+    showFile(firstFile(project));
+    setTab(madeInScripts(project) ? 'Script' : 'Scene');
     setTool('select');
     const name = project.flat ? 'Front' : 'Perspective';
     setAngle(name);
     view.current?.(name);
-  }, [previewId, project.nodes, project.flat]);
+  }, [previewId, project]);
   function replace(data: GameProject) {
-    commit(data, undefined, true);
+    // Inside Builder or Agent this is one part of a larger project. Another scene takes none of its files away.
+    commit(connection ? { ...data, files: project.files || data.files ? { ...project.files, ...data.files } : undefined, manifest: project.manifest } : data, undefined, true);
   }
   function sceneSettings() {
     choose();
@@ -423,7 +393,7 @@ export function App({ initial, connection, example, open: sent }: {
     setError('');
     try {
       const { bundleGame } = await gameBuilder();
-      setNotice('Saved ' + download(project.name + '.softn', bundleGame(project)) + '.');
+      setNotice('Saved ' + download(project.name + '.softn', bundleGame(await projectWithScreens(project))) + '.');
     } catch (e) { setError(String(e)); }
   }
   useEffect(prepareWhenIdle, []);
@@ -435,9 +405,10 @@ export function App({ initial, connection, example, open: sent }: {
   // Once, for the file it starts with.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  function openScript(line: number, text: string) {
+  function openScript(line: number, text: string, name?: string) {
     setSession(undefined);
-    setFault({ line, text, code: project.code });
+    setFault({ line, text, file: name, code: scriptText(project, name) });
+    showFile(name ?? gameScript);
     setTab('Script');
   }
   async function takePicture() {
@@ -642,7 +613,8 @@ export function App({ initial, connection, example, open: sent }: {
         <Menu className="add" title="Add object" label={<Plus/>}><AddList add={addKind} flat={flat}/></Menu>
       </SceneTree>
       <section className="stage" id="stage" tabIndex={-1}>
-        {tab === 'Script' ? <Script project={project} change={commit} fault={fault?.code === project.code ? fault : undefined} clear={() => setFault(undefined)}/> : tab === 'Logic' ? <GraphEditor key={previewId} project={project} change={commit}/> : <>
+        {tab === 'Script' ? <Script project={project} open={file} show={showFile} change={commit} fault={fault && fault.code === scriptText(project, fault.file) ? fault : undefined}
+          clear={() => setFault(undefined)} fail={setError} addModel={(name, data) => void load(async () => add(await importedNode(name.replace(/\.[^.]+$/, '').slice(0, 80) || 'Model', embedGltf(name, data.get(name)!, data))))}/> : tab === 'Logic' ? <GraphEditor key={previewId} project={project} change={commit}/> : <>
           <div className="canvas-frame">
             <Viewport graphics={graphics} setGraphics={setGraphics} project={software ? project : viewport} selected={software ? selected : editing ?? selected}
               group={software || editing ? selected ? [selected] : [] : group} onSelectBox={chooseMany} onMove={patchAll} stage={stage} space={space}
@@ -697,6 +669,8 @@ export function App({ initial, connection, example, open: sent }: {
             <button className="icon glass expand" title={expanded ? 'Restore panels' : 'Maximize viewport'} onClick={() => expand(!expanded)}>
               {expanded ? <Minimize/> : <Maximize/>}
             </button>
+            {scripted && !placing && !tileBrush && !brush && face === null && <span className="edit-mode placing">The scripts of this game build its world when it plays
+              <button onClick={() => { showFile(firstFile(project)); switchTab('Script'); }}>{project.settings?.length ? 'Open its settings' : 'Open its scripts'}</button></span>}
             {placing && <span className="edit-mode placing" role="status">Tap the scene to place {assetName(placing)}
               <button onClick={() => setPlacing(undefined)}>Cancel</button></span>}
             {!software && face !== null && <span className="edit-mode">{editing ? 'Control mesh · Face ' : 'Editing face '}{face + 1}</span>}
@@ -716,6 +690,7 @@ export function App({ initial, connection, example, open: sent }: {
         moveTarget={id => { choose(id); selectTool('translate'); }}
         bone={activeBone} selectBone={selectBone} brush={brush} setBrush={setBrush} tileBrush={tileBrush} setTileBrush={setTileBrush} openSheet={openSheet}
         face={face} setFace={setFace} focus={focus} fail={setError}
+        editSettings={() => { showFile(gameSettings); switchTab('Script'); }}
         showCamera={tab === 'Scene' ? () => { setAngle('Game camera'); view.current?.('Game camera'); } : undefined}/>
     </>}
     <footer>

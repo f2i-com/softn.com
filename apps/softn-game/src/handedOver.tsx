@@ -1,6 +1,8 @@
 import type { ReactNode } from 'react';
 import { describeHandoffFailure, handoffIdFrom, HANDOFF_PARAM, takeBundleHandoff } from '@softn/bundle-format/handoff';
 import { createGrove, type GameProject } from '@softn/game';
+import { draftFiles, loadFiles } from './fileStore';
+import { projectJson } from './projectFile';
 import { download, workspaceKey } from './projectState';
 
 /** The scene kept in this browser, when it is one somebody made: the one a first visit starts with is not asked about. */
@@ -37,12 +39,18 @@ export async function openHandedOver(show: (page: ReactNode) => void, edit: (fil
   const name = taken.handoff.name.replace(/\.softn$/i, '') || 'Game';
   const open = () => edit(new File([taken.handoff.bytes as BlobPart], name + '.softn', { type: 'application/zip' }));
   const here = sceneHere();
+  const saveHere = async () => {
+    await loadFiles(localStorage.getItem(workspaceKey));
+    try { download(here!.name + '.game.json', projectJson(draftFiles(here) as GameProject)); }
+    // The scene without them is still the scene.
+    catch { download(here!.name + '.game.json', JSON.stringify({ ...here, files: undefined, preload: undefined })); }
+  };
   if (!here) { open(); return; }
   show(<div className="starter-status editor-failure" role="group" aria-label={'Open ' + name}>
     <p>Game Studio keeps one scene in this browser, and {here.name} is in it.</p>
     <p>Save {here.name} to a file first if you want to come back to it.</p>
     <div className="actions">
-      <button onClick={() => download(here.name + '.game.json', JSON.stringify(here))}>Save {here.name}</button>
+      <button onClick={() => void saveHere()}>Save {here.name}</button>
       <button className="play" onClick={open}>Open {name} in its place</button>
       <button onClick={() => edit()}>Keep {here.name}</button>
     </div>

@@ -1,8 +1,9 @@
 import { openBundleArchive } from '@softn/bundle-format';
-import { cellPath, levelIdPattern, maxTextureAssets, shaderSamplers, textureAssetPath, validateProject,
-  type GameNode, type GameProject, type ShaderTexture } from '@softn/game';
-import { embeddedLevel, maxProjectBytes } from './projectFile';
+import { cellPath, fileNameProblem, isMadeFile, levelIdPattern, maxTextureAssets, shaderSamplers, textureAssetPath, validateProject,
+  type GameFile, type GameNode, type GameProject, type ShaderTexture } from '@softn/game';
+import { embeddedLevel, filesFromJson, levelPolicy, maxProjectBytes } from './projectFile';
 import { agentBlocker, isGameAgent } from './agentProject';
+import { isOwnPage, manifestDetails, preloadOf, readFile } from './gamePage';
 
 type Content = string | Uint8Array;
 export type ProjectFiles = ReadonlyMap<string, { content: Content }>;
@@ -10,6 +11,7 @@ type Reader = {
   has(path: string): boolean;
   read(path: string): Content | undefined;
   declaredSize(path: string): number | undefined;
+  names(): Iterable<string>;
 };
 type EditorNode = Pick<GameNode, 'id' | 'prefab' | 'modifiers' | 'rig'> & {
   graph?: NonNullable<GameNode['shader']>['graph'];
@@ -26,11 +28,14 @@ export function dropBakedNavigation(project: GameProject): GameProject {
 }
 
 // Import only data. Never load another project's HTML, launcher or SDK into
-// the editor. A new play session uses our own SDK inside the ZIPP worker.
+// the editor. A new play session uses our own SDK inside the ZIPP worker, where
+// a page or script the game brings along can do no more than its game script.
 function restore(files: Reader): GameProject {
   const decoder = new TextDecoder('utf-8', { fatal: true });
   let remaining = maxProjectBytes;
+  const used = new Set<string>();
   function read(path: string) {
+    used.add(path);
     const value = files.read(path);
     if (value === undefined) throw new Error('Missing game file ' + path);
     if ((remaining -= value.length) < 0) throw new Error('Game Studio project exceeds the import limit.');
@@ -59,12 +64,12 @@ function restore(files: Reader): GameProject {
   if (manifest.backend) {
     const { entry, runtime } = manifest.backend;
     const language = runtime === 'typescript' ? 'ts' : 'js';
-    if (!['javascript', 'typescript'].includes(runtime) || entry !== 'backend/index.' + language ||
-        !manifest.databases?.some?.((db: {name: string; seedSql: string}) =>
+    // Any other backend stays as it is, in the files of the game.
+    if (['javascript', 'typescript'].includes(runtime) && entry === 'backend/index.' + language &&
+        manifest.databases?.some?.((db: {name: string; seedSql: string}) =>
           db.name === 'game' && db.seedSql === 'backend/schema.sql')) {
-      throw new Error('Edit this custom backend in your project files. Game Studio supports its JS/TS handler and game.db schema.');
+      project.backend = { language, code: text(entry), schema: text('backend/schema.sql') };
     }
-    project.backend = { language, code: text(entry), schema: text('backend/schema.sql') };
   }
   if (files.has('studio-levels.json')) {
     const links = json('studio-levels.json');
@@ -147,6 +152,8 @@ function restore(files: Reader): GameProject {
       project.nodes.sort((a,b) => (order.get(a.id) ?? Infinity) - (order.get(b.id) ?? Infinity));
     }
   }
+  Object.assign(project, ownFiles(files, used, read, project));
+  project.manifest = manifestDetails(manifest, project.name, !!project.backend);
   const customBackend = manifest.backendRouting !== undefined || (manifest.backend &&
     (manifest.backend.mode !== 'api' || manifest.backend.interceptOrigins?.length || Object.keys(manifest.backend.env ?? {}).length));
   if (project.agent && (customBackend || !isGameAgent(manifest.agent, !!project.backend) || agentBlocker(project))) {
@@ -155,11 +162,49 @@ function restore(files: Reader): GameProject {
   return dropBakedNavigation(validateProject(project));
 }
 
+/** Everything the scene did not ask for: more scripts, a page of its own, sounds, pictures, data. */
+function ownFiles(files: Reader, used: ReadonlySet<string>, read: (path: string) => Content, project: GameProject): Partial<GameProject> {
+  const own: Record<string, GameFile> = {};
+  let preload: string[] | undefined;
+  for (const name of files.names()) {
+    // What Builder remembers of its own panels is no part of the game.
+    if (used.has(name) || name.startsWith('builder/') || isMadeFile(name, !!project.backend) || name.endsWith('/')) continue;
+    if (fileNameProblem(name, !!project.backend)) throw new Error('Rename the file ' + name + ' in this game before opening it in Game Studio.');
+    const content = readFile(name, read(name));
+    if (name === 'main.js' && typeof content === 'string') {
+      preload = preloadOf(content);
+      if (preload) continue;
+    }
+    if (name === 'index.html' && typeof content === 'string' && !isOwnPage(content)) continue;
+    if (name === 'permission.json' && typeof content === 'string') {
+      const policy = withoutLevelHosts(content, project);
+      if (policy !== undefined) own[name] = policy;
+      continue;
+    }
+    own[name] = content;
+  }
+  // A launcher naming a file that is not there would not have started either.
+  preload = preload?.filter(name => typeof own[name] === 'string');
+  return { files: Object.keys(own).length ? own : undefined, preload: preload?.length ? preload : undefined };
+}
+
+/** The export writes the hosts of linked levels itself. Anything more is the author's, or undefined if there is nothing more. */
+function withoutLevelHosts(text: string, project: GameProject): string | undefined {
+  const levels = levelPolicy(project.levels);
+  if (!levels) return text;
+  try {
+    const { permissions: { net, ...others }, ...more } = JSON.parse(text);
+    if (JSON.stringify(net) !== JSON.stringify(levels.net)) return text;
+    return Object.keys(others).length || Object.keys(more).length ? JSON.stringify({ ...more, permissions: others }, null, 2) : undefined;
+  } catch { return text; }
+}
+
 export function projectFromFiles(files: ProjectFiles) {
   return restore({
     has: path => files.has(path),
     read: path => files.get(path)?.content,
     declaredSize: path => files.get(path)?.content.length,
+    names: () => files.keys(),
   });
 }
 
@@ -171,7 +216,7 @@ export function parseGameProject(bytes: Uint8Array): GameProject {
   } catch {
     throw new Error('This .game.json file is not valid JSON. Save the project again in Game Studio.');
   }
-  return dropBakedNavigation(validateProject(source));
+  return dropBakedNavigation(validateProject(filesFromJson(source)));
 }
 
 export function projectFromBundle(bytes: Uint8Array) {

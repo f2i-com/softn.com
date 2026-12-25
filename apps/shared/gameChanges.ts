@@ -45,6 +45,9 @@ export function gameFileChanges(files: ProjectFiles, before: GameProject, after:
   const tail=sdk instanceof Uint8Array ? new TextDecoder().decode(sdk.subarray(-sdkMarker.length)) : sdk;
   const marker=sdk instanceof Uint8Array ? new TextDecoder().decode(sdk.subarray(0,packedTextureMarker.length)) : sdk;
   const options={packTextures:files.has('textures/0.rgba') || !!marker?.startsWith(packedTextureMarker)};
+  if (before.language !== after.language && after.files?.['main.js'] !== undefined) {
+    throw new Error('Resolve the custom file main.js before applying this change. It names the script game.' + (before.language ?? 'js') + '.');
+  }
   const from = playFiles(before,undefined,options);
   const to = playFiles(after,undefined,options);
   const changes: GameChange[] = [];
@@ -65,6 +68,12 @@ export function gameFileChanges(files: ProjectFiles, before: GameProject, after:
       const next = JSON.parse(current);
       const target = JSON.parse(String(content));
       if (before.name !== after.name) next.name = after.name;
+      for (const key of new Set([...Object.keys(before.manifest ?? {}), ...Object.keys(after.manifest ?? {})])) {
+        const value = after.manifest?.[key];
+        if (key === 'databases' || key === 'name' || JSON.stringify(before.manifest?.[key]) === JSON.stringify(value)) continue;
+        if (value === undefined) delete next[key];
+        else next[key] = value;
+      }
       const previous = JSON.parse(String(old)).agent;
       if (JSON.stringify(previous) !== JSON.stringify(target.agent)) {
         if (previous ? !isGameAgent(next.agent, !!before.backend) : next.agent !== undefined) {

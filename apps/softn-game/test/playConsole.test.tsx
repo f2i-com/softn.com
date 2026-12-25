@@ -73,7 +73,7 @@ describe('the console', () => {
     expect(host.querySelector('img')).toBeNull();
     expect(host.querySelector('li.error')!.textContent).toContain('<img src=x onerror=alert(1)>');
     await act(async () => host.querySelector<HTMLButtonElement>('li.error button')!.click());
-    expect(open).toHaveBeenCalledWith(9, '<img src=x onerror=alert(1)>');
+    expect(open).toHaveBeenCalledWith(9, '<img src=x onerror=alert(1)>', undefined);
     await show();
     // Folded, the count still tells that something was printed.
     expect(host.querySelector('ol')).toBeNull();
