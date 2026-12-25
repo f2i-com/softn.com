@@ -517,7 +517,7 @@ export class HostDomPatcher {
       tell: (type, props, answered) => this.callbacks.onEvent(-1, type, props, [], answered),
     });
 
-    this.media = new PageMedia({ silent: params.attended === false, nodeById: (id) => this.nodes.get(id), tell: (type, props) => { if (!this.disposed) this.tellApp(type, props); } });
+    this.media = new PageMedia({ silent: params.attended === false, nodeById: (id) => this.nodes.get(id), drop: (id) => { const node = this.nodes.get(id); if (node) this.forgetSwept(id, node); }, tell: (type, props) => { if (!this.disposed) this.tellApp(type, props); } });
     this.cleanupFns.push(() => this.media.dispose());
 
     this.typedAhead = new TypedAhead(this.docRootEl, (e) => this.originOf(e));

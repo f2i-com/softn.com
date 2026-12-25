@@ -164,6 +164,26 @@ check('new Audio(), as a library that plays sound uses it', async () => {
   await el.play(); log.push(el.paused, el.currentTime >= 0.19); await over; log.push(el.ended, el.volume);
   return log.join();
 });
+check('a sound that is only given something to play', async () => {
+  const address = URL.createObjectURL(new Blob([wav(0.4)], { type: 'audio/wav' }));
+  const there = (give) => new Promise((resolve) => { const el = new Audio(); el.oncanplaythrough = () => resolve([el.duration, el.paused, el.readyState]); give(el); });
+  const all = [await there((el) => { el.src = address; }), await there((el) => el.setAttribute('src', address)), await there((el) => { const s = document.createElement('source'); s.src = address; el.appendChild(s); })];
+  // As many as a game plays in a while: a browser gives a page only so many players.
+  const short = URL.createObjectURL(new Blob([wav(0.01)], { type: 'audio/wav' }));
+  let played = 0;
+  for (let i = 0; i < 60; i++) await Promise.all(Array.from({ length: 5 }, async () => { const el = new Audio(short); el.volume = 0; const over = new Promise((resolve) => { el.onended = resolve; }); await el.play(); await over; played++; }));
+  return [...all, played].join();
+});
+check('suspended and at once resumed, and a tremolo for more notes than there are at a time', async () => {
+  const c = new AudioContext();
+  await c.resume(); void c.suspend(); await c.resume(); await wait(200);
+  const log = [c.state]; await c.close();
+  const o = new OfflineAudioContext(1, 48000, 48000), shake = o.createConstantSource(), depth = o.createGain();
+  depth.gain.value = 0.25; shake.connect(depth); shake.start();
+  for (let i = 0; i < 100; i++) { const note = o.createConstantSource(), g = o.createGain(); g.gain.value = 0; depth.connect(g.gain); note.connect(g).connect(o.destination); note.start(i / 100); note.stop((i + 1) / 100); }
+  const data = (await o.startRendering()).getChannelData(0);
+  return [...log, ...[0.105, 0.505, 0.995].map((at) => round(data[Math.round(at * 48000)]))].join();
+});
 check('the parts of a link, set', () => {
   const a = document.createElement('a');
   a.href = 'https://a.example/x y/b.mp3?q=1#top';

@@ -1,6 +1,6 @@
 /** An app's `<audio>` and `<video>`, as its script plays them (compared with a browser in e2e/tests/web-audio.spec.ts): what the page keeps to itself. */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { PageMedia } from '../src/page-media';
+import { PageMedia, playsThrough } from '../src/page-media';
 import type { MediaOp } from '../src/types';
 
 let playing: Set<HTMLMediaElement>;
@@ -26,7 +26,7 @@ function page(more: { silent?: boolean } = {}) {
   document.body.append(el);
   const nodes = new Map<number, Node>([[4, el], [5, document.createElement('p')]]);
   const told: Array<Record<string, unknown>> = [];
-  const media = new PageMedia({ nodeById: (id) => nodes.get(id), tell: (_type, props) => told.push(props), ...more });
+  const media = new PageMedia({ nodeById: (id) => nodes.get(id), drop: (id) => nodes.delete(id), tell: (_type, props) => told.push(props), ...more });
   const ask = (...op: unknown[]): void => media.take(['media', ...op] as unknown as MediaOp, nodes);
   return { el, nodes, media, told, ask, types: () => told.map((one) => one.type ?? (one.no ? `no ${String(one.no)}` : 'yes')) };
 }
@@ -122,6 +122,48 @@ describe('an element of the app\'s', () => {
     expect([playing.size, p.told.length]).toEqual([1, before]);
     p.media.dispose();
     expect([playing.size, p.told.length]).toEqual([0, before]);
+  });
+
+  it('has nothing to play any more once the app has let go of it: a page has only so many players', async () => {
+    const p = page();
+    // One on the page is the person's as well, and stays.
+    p.el.src = 'blob:x'; p.ask(4, 'watch', 0, null); await p.el.play();
+    p.ask(4, 'gone', 0, null);
+    expect([p.nodes.has(4), p.el.hasAttribute('src')]).toEqual([true, true]);
+    p.media.setPaused(true);
+    expect(playing.size).toBe(0);
+    p.media.setPaused(false);
+    p.el.remove();
+    p.ask(4, 'gone', 0, null);
+    expect(p.nodes.has(4)).toBe(true);
+    p.el.pause();
+    expect([p.nodes.has(4), p.el.hasAttribute('src'), p.media.has(p.el)]).toEqual([false, false, false]);
+  });
+
+  it('follows the volume of all the app\'s sound, and says its own', () => {
+    const p = page();
+    p.ask(0, 'watch', 0, null); p.ask(4, 'volume', 1, 0.5);
+    p.media.setVolume(0.2);
+    expect(p.el.volume).toBeCloseTo(0.1);
+    p.el.dispatchEvent(new Event('volumechange'));
+    expect((p.told.at(-1)!.state as { volume: number }).volume).toBe(0.5);
+    // Set by the person, with its own controls.
+    p.el.volume = 0.2; p.el.dispatchEvent(new Event('volumechange'));
+    expect((p.told.at(-1)!.state as { volume: number }).volume).toBeCloseTo(1);
+    // Through the app's Web Audio it goes at the end of that.
+    playsThrough(p.el);
+    expect(p.el.volume).toBeCloseTo(1);
+    const later = document.createElement('audio');
+    p.media.adopt(9, later);
+    expect(later.volume).toBeCloseTo(0.2);
+  });
+
+  it('is looked for once, however often an app asks to be told', () => {
+    const p = page();
+    let looked = 0;
+    const nodes = { [Symbol.iterator]: () => { looked++; return p.nodes[Symbol.iterator](); } };
+    for (let i = 0; i < 100; i++) p.media.take(['media', 0, 'watch', 0, null] as unknown as MediaOp, nodes);
+    expect(looked).toBe(1);
   });
 
   it('is let go of with the app\'s own, once it is silent', async () => {

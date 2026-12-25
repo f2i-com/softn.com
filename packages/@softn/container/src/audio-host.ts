@@ -499,6 +499,11 @@ export class HostAudioController {
     return count;
   }
 
+  /** Of all the app's sound. */
+  get volume(): number {
+    return this.masterVolume;
+  }
+
   setVolume(value: unknown): { volume: number } {
     if (typeof value !== 'number' || !Number.isFinite(value)) return { volume: this.masterVolume };
     this.masterVolume = Math.max(0, Math.min(1, value));

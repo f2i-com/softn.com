@@ -17,6 +17,8 @@ export class FakeNode {
   gain = new FakeParam();
   frequency = new FakeParam();
   delayTime = new FakeParam();
+  channelCount = 2;
+  channelCountMode = 'max';
   constructor(readonly kind: string, readonly how: unknown[] = []) {}
   connect(...a: unknown[]) { this.asked.push(['connect', ...a]); }
   disconnect(...a: unknown[]) { this.asked.push(['disconnect', ...a]); }

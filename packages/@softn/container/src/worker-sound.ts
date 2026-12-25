@@ -4,7 +4,7 @@
  * (sound-graph.ts), which is given them as they are and before the turn that uses them.
  */
 import { base64ToBytes, bytesToBase64 } from './archive';
-import { samplesIn } from './sound-length';
+import { measure } from './sound-length';
 import type { SoundBytes } from './sound-nodes';
 
 /** The largest sound file read. */
@@ -83,7 +83,8 @@ export class WorkerSound {
         const bytes = new Uint8Array(!large && file.come === total ? total : 0);
         let at = 0;
         for (const part of bytes.length > 0 ? file.parts : []) { bytes.set(part, at); at += part.length; }
-        this.post({ what, id, rate: second, keep: third === 1, bytes, samples: samplesIn(bytes, second) }, [bytes.buffer]);
+        const held = measure(bytes, second);
+        this.post({ what, id, rate: second, keep: third === 1, bytes, ...held }, [bytes.buffer, ...held.pieces.map((one) => one.buffer)]);
         return true;
       }
 

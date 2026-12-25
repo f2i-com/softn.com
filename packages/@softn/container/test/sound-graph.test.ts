@@ -11,7 +11,7 @@ import { PageMedia } from '../src/page-media';
 import { SoundGraph } from '../src/sound-graph';
 import type { SoundBytes, SoundOp } from '../src/sound-nodes';
 import { WorkerSound } from '../src/worker-sound';
-import { browser, buffers, contexts, FakeBuffer, held, useSound, waves } from './fake-sound';
+import { browser, buffers, contexts, FakeBuffer, FakeOffline, held, useSound, waves } from './fake-sound';
 
 const settle = (ms = 0): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 const text = (floats: number[]): string => Buffer.from(new Float32Array(floats).buffer).toString('base64');
@@ -213,7 +213,7 @@ describe('what takes room', () => {
 
   it('a file that holds more than there is room for is not read, nor one of no known kind, nor any number at a time', async () => {
     const g = graph();
-    const file = (id: number, samples: number | null, size = 20): void => g.it.bytes({ what: 'decode', id, rate: 48000, keep: false, bytes: new Uint8Array(size), samples });
+    const file = (id: number, samples: number | null, size = 20): void => g.it.bytes({ what: 'decode', id, rate: 48000, keep: false, bytes: new Uint8Array(size), samples, pieces: [] });
     file(1, 5e9); file(2, null); file(3, 9);
     for (let i = 0; i < 4; i++) file(4 + i, 9, 50 * 1024 * 1024);
     await settle(20);
@@ -222,6 +222,146 @@ describe('what takes room', () => {
       [6, 'EncodingError', 'the app keeps more sound than there is room for'], [7, 'EncodingError', 'the app keeps more sound than there is room for'],
     ]);
     expect(g.of('d').map((one) => (one as number[])[0])).toEqual([3, 4, 5]);
+    g.it.silence();
+  });
+});
+
+describe('what a browser refuses, and what it does at once', () => {
+  const FULL = expect.stringContaining('more sound than there is room for');
+  const buffer = (g: ReturnType<typeof graph>, id: number, length: number): void => g.it.bytes({ what: 'buffer', id, channels: 1, length, rate: 48000 });
+  const refuses = (node: object, name: string): void => { Object.defineProperty(node, name, { set: () => { throw new DOMException('no', 'NotSupportedError'); } }); };
+
+  it('a sound started twice goes on, and can be stopped', () => {
+    const g = graph();
+    g.take(OPEN, ['node', 1, 4, 'Oscillator'], ['start', 4, 0]);
+    const node = contexts[0].made[1];
+    node.start = () => { throw new Error('cannot call start more than once'); };
+    g.take(['start', 4, 0], ['stop', 4, 1]);
+    expect(node.asked.at(-1)).toEqual(['stop', 1]);
+    expect(g.said).toEqual(['Web Audio: cannot call start more than once']);
+    g.it.silence();
+  });
+
+  it('what stays in its place is counted on', () => {
+    const g = graph();
+    g.take(OPEN, ['node', 1, 4, 'Convolver'], ['node', 1, 5, 'WaveShaper']);
+    buffer(g, 20, 3_000_000); buffer(g, 21, 1);
+    g.take(['buffer', 4, 20]);
+    refuses(contexts[0].made[1], 'buffer');
+    const before = buffers.count;
+    g.take(['buffer', 4, 21]);
+    buffer(g, 22, 20_000_000);
+    expect(buffers.count).toBe(before);
+    expect(g.said.at(-1)).toEqual(FULL);
+    g.it.silence();
+  });
+
+  it('a rendering has a length', () => {
+    const g = graph();
+    for (const [channels, length] of [[1, -4_194_967_296], [1, 0], [1, 1.5], [-1, -5], [1, 4_294_967_297]]) g.take(['offline', 4, 5, 6, channels, length, 48000]);
+    expect(contexts.length).toBe(0);
+    g.take(['offline', 4, 5, 6, 1, 1, 48000]);
+    expect(contexts.length).toBe(1);
+    g.it.silence();
+  });
+
+  it('a context suspended and at once resumed runs', async () => {
+    const g = graph();
+    g.take(OPEN); await settle();
+    const [c] = contexts;
+    const resumed = vi.spyOn(c, 'resume');
+    g.take(['state', 1, 'suspend', 9], ['state', 1, 'resume', 10]);
+    expect(resumed).toHaveBeenCalledTimes(1);
+    await settle();
+    expect([c.state, g.of('r').map((one) => (one as number[])[0]).sort()]).toEqual(['running', [10, 9]]);
+    g.it.silence();
+  });
+
+  it('a delay line is as wide as was counted', () => {
+    const g = graph();
+    g.take(OPEN, ['node', 1, 4, 'Delay', [170]], ['mix', 4, 'channelCountMode', 'max'], ['mix', 4, 'channelCount', 32]);
+    const line = contexts[0].made[1];
+    expect([line.channelCount, line.channelCountMode, g.said]).toEqual([2, 'clamped-max', [FULL]]);
+    g.take(['mix', 4, 'channelCount', 8]);
+    expect(line.channelCount).toBe(8);
+    // Four times as wide: there is room for half as much again.
+    for (let i = 0; i < 9; i++) g.take(['node', 1, 10 + i, 'Delay', [170]]);
+    expect(contexts[0].made.filter((one) => one.kind === 'delay').length).toBe(5);
+    g.it.silence();
+  });
+
+  it('a convolver is given no more in a turn than there is room for in all', () => {
+    const g = graph();
+    g.take(OPEN, ['node', 1, 4, 'Convolver']);
+    buffer(g, 20, 1_000_000);
+    let given = 0;
+    Object.defineProperty(contexts[0].made[1], 'buffer', { set: () => { given++; } });
+    for (let turn = 1; turn < 3; turn++) {
+      g.take(...Array.from({ length: 500 }, () => ['buffer', 4, 20]));
+      expect(given).toBe(3 * turn);
+    }
+    g.it.silence();
+  });
+
+  it('what is scheduled counts till it is over', () => {
+    const g = graph();
+    g.take(OPEN, ['node', 1, 4, 'Gain']);
+    const { asked } = contexts[0].made[1].gain;
+    const schedule = (from: number, many: number): void => g.take(...Array.from({ length: many }, (_, i) => ['param', 4, 'gain', 'setTargetAtTime', 1, from + i / 1000, 1]));
+    schedule(1, 80_000);
+    expect(asked.length).toBe(65_536);
+    contexts[0].currentTime = 1000;
+    schedule(1000, 10); contexts[0].currentTime = 2000;
+    schedule(2000, 60_000);
+    expect(asked.length).toBe(65_536 + 60_010);
+    // Not all of it is over yet: what is left counts on.
+    contexts[0].currentTime = 2030;
+    schedule(2100, 40_000);
+    expect(asked.length).toBeLessThan(65_536 + 60_010 + 10_000);
+    g.it.silence();
+    // A game sets its sounds for each picture, long before the first click.
+    const h = graph();
+    h.take(OPEN, ['node', 1, 4, 'Gain']);
+    const { gain } = contexts[1].made[1];
+    for (let i = 0; i < 70_000; i++) h.take(['param', 4, 'gain', 'cancelScheduledValues', 0], ['param', 4, 'gain', 'setValueAtTime', i, 0], ['param', 4, 'gain', 'linearRampToValueAtTime', i, 1]);
+    for (let i = 0; i < 70_000; i++) h.take(['param', 4, 'gain', 'setValueAtTime', i, 0]);
+    expect([gain.asked.length, h.said]).toEqual([280_000, []]);
+    h.it.silence();
+  });
+
+  it('one that shakes the notes of a whole tune is led to those there are', () => {
+    const g = graph();
+    g.take(OPEN, ['node', 1, 4, 'Gain']);
+    const lfo = contexts[0].made[1];
+    for (let i = 0; i < 1100; i++) {
+      g.take(['node', 1, 100 + i, 'Oscillator'], ['feed', 4, 100 + i, 'frequency', 0], ['start', 100 + i, 0]);
+      contexts[0].made.at(-1)!.onended!();
+    }
+    expect([lfo.asked.length, g.said]).toEqual([1100, []]);
+    g.it.silence();
+  });
+
+  it('a game makes all its effects at once', async () => {
+    const g = graph();
+    for (let i = 0; i < 60; i++) g.take(['offline', 100 + 10 * i, 101 + 10 * i, 102 + 10 * i, 1, 4800, 48000], ['render', 100 + 10 * i, 103 + 10 * i, 0]);
+    await settle(20);
+    expect([g.of('d').length, g.of('r')]).toEqual([60, []]);
+    g.it.silence();
+  });
+
+  it('a file whose length only a reader can tell is read in pieces first, and no further than there is room for', async () => {
+    const read: number[] = [];
+    vi.spyOn(FakeOffline.prototype, 'decodeAudioData').mockImplementation((data) => {
+      const [first] = new Uint8Array(data);
+      read.push(first);
+      return first === 9 ? Promise.reject(new DOMException('no', 'EncodingError')) : Promise.resolve({ length: first * 1_000_000, numberOfChannels: 1, sampleRate: 48000 } as unknown as FakeBuffer);
+    });
+    const g = graph();
+    const file = (id: number, ...pieces: number[]): void => g.it.bytes({ what: 'decode', id, rate: 48000, keep: false, bytes: new Uint8Array([id]), samples: 9, pieces: pieces.map((one) => new Uint8Array([one])) });
+    file(1, 3, 4); file(2, 60, 60, 61, 62); file(3, 5, 9, 6);
+    await settle(20);
+    expect(read).toEqual([3, 4, 1, 60, 60, 61, 5, 9]);
+    expect([g.of('d').map((one) => (one as number[])[0]), g.of('r').map((one) => (one as unknown[])[2])]).toEqual([[1], [FULL, 'Unable to decode audio data']]);
     g.it.silence();
   });
 });
@@ -238,7 +378,7 @@ describe('the page has the last word', () => {
     expect(held.resumed).toBe(1);
     g.it.silence();
     // The next page's file is read while the last page's rendering is not over yet.
-    g.it.bytes({ what: 'decode', id: 21, rate: 48000, keep: false, bytes: new Uint8Array(20), samples: 9 });
+    g.it.bytes({ what: 'decode', id: 21, rate: 48000, keep: false, bytes: new Uint8Array(20), samples: 9, pieces: [] });
     await settle(20);
     expect(g.of('d')).toEqual([[21, 1, 4, 48000]]);
     held.places.shift()!();
@@ -319,7 +459,7 @@ describe('the page has the last word', () => {
     const kept: number[] = [];
     const g = graph({ keep: (id) => kept.push(id) });
     g.take(OPEN, ['offline', 4, 5, 6, 1, 100, 48000], ['render', 4, 20, 1]);
-    g.it.bytes({ what: 'decode', id: 21, rate: 48000, keep: true, bytes: new Uint8Array(20), samples: 9 });
+    g.it.bytes({ what: 'decode', id: 21, rate: 48000, keep: true, bytes: new Uint8Array(20), samples: 9, pieces: [] });
     g.it.silence();
     await settle(20);
     expect([contexts[0].state, g.told, kept]).toEqual(['closed', [], []]);
@@ -335,9 +475,9 @@ describe('samples', () => {
   it('a file and a rendering are told of with the samples before them; what is no file, with an error', async () => {
     const order: string[] = [];
     const g = graph({ keep: (id, channels) => order.push(`keep ${id} ${channels.length}x${channels[0].length}`), tell: (news) => order.push(JSON.stringify(news)) });
-    g.it.bytes({ what: 'decode', id: 1, rate: 44100, keep: true, bytes: new Uint8Array(20), samples: 9 });
-    g.it.bytes({ what: 'decode', id: 2, rate: 44100, keep: false, bytes: new Uint8Array(20), samples: 9 });
-    g.it.bytes({ what: 'decode', id: 3, rate: 44100, keep: true, bytes: new Uint8Array(3), samples: 9 });
+    g.it.bytes({ what: 'decode', id: 1, rate: 44100, keep: true, bytes: new Uint8Array(20), samples: 9, pieces: [] });
+    g.it.bytes({ what: 'decode', id: 2, rate: 44100, keep: false, bytes: new Uint8Array(20), samples: 9, pieces: [] });
+    g.it.bytes({ what: 'decode', id: 3, rate: 44100, keep: true, bytes: new Uint8Array(3), samples: 9, pieces: [] });
     await settle(20);
     expect(order).toEqual(['keep 1 1x4', '{"d":[[1,1,4,44100]]}', '{"d":[[2,1,4,44100]]}', '{"r":[[3,"EncodingError","Unable to decode audio data"]]}']);
     g.it.silence();
@@ -367,7 +507,7 @@ describe('samples', () => {
     worker.call(['decode', 3, 48000, 1, 6, 0, piece(0)]);
     expect(sent).toEqual([]);
     worker.call(['decode', 3, 48000, 1, 6, 3, piece(3)]);
-    expect(sent).toEqual([{ what: 'decode', id: 3, rate: 48000, keep: true, bytes: new Uint8Array([0, 1, 2, 3, 4, 5]), samples: null }]);
+    expect(sent).toEqual([{ what: 'decode', id: 3, rate: 48000, keep: true, bytes: new Uint8Array([0, 1, 2, 3, 4, 5]), samples: null, pieces: [] }]);
     worker.call(['decode', 4, 48000, 0, 2 ** 31, 0, piece(0)]);
     expect(sent[1]).toMatchObject({ id: 4, bytes: new Uint8Array(0) });
     // Room is made for what comes, not for what is said to: nothing, or a part from elsewhere.
@@ -477,6 +617,28 @@ describe('in an app', () => {
     // In the order the app meant: set at once, the 0.25 would have been before the 0.75.
     const r = contexts[0].made[3].gain;
     expect([r.asked.map((one) => one.slice(0, 2)), r.value]).toEqual([[['set', 0.75], ['set', 0.25]], 0]);
+    app.handle.dispose();
+  });
+
+  it('a whole tune is scheduled ahead, in one go, and read from anywhere', async () => {
+    const app = await open(`const c = new AudioContext(), g = c.createGain().gain, many = 6000;
+      for (let i = 0; i < many; i++) { const t = 1 + i; g.cancelScheduledValues(t); g.setValueAtTime(0, t); g.linearRampToValueAtTime(1, t + 0.1); g.setTargetAtTime(0.5, t + 0.2, 0.1); if (i % 3 === 0) g.setValueCurveAtTime([0, 1], t + 0.5, 0.25); }
+      try { g.setValueAtTime(1, 3000.0 + 1.6 - 3000.0 % 3); } catch (e) { say(e.name); }
+      g.cancelAndHoldAtTime(5000.05); g.cancelScheduledValues(2); say(g.value);`);
+    await vi.waitFor(() => expect(app.out()).toBe('NotSupportedError 1'), { timeout: 20_000 });
+    app.handle.dispose();
+  }, 30_000);
+
+  it('a sound that is only given something to play loads it, and says when it can', async () => {
+    const adopted = vi.spyOn(PageMedia.prototype, 'adopt');
+    vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(() => undefined);
+    const app = await open(`var a = new Audio(); a.oncanplaythrough = function () { say('through'); }; a.src = 'data:audio/wav;base64,UklGRg==';
+      var b = document.createElement('audio'), s = document.createElement('source'); s.src = 'data:audio/wav;base64,UklGRg=='; b.appendChild(s); b.addEventListener('canplaythrough', function () { say('source'); });
+      customElements.define('its-own', class extends HTMLElement { constructor() { super(); this.mine = 1; } }); say(document.createElement('its-own').mine);
+      var d = document.createElement('div'); d.setAttribute('src', 'x'); d.appendChild(document.createElement('p')); say(d.outerHTML === '<div src="x"><p></p></div>');`);
+    await vi.waitFor(() => expect(new Set(adopted.mock.calls.map(([, el]) => el)).size).toBe(2));
+    for (const el of new Set(adopted.mock.calls.map(([, one]) => one))) { expect(el.getAttribute('src')).toMatch(/^data:|^blob:/); el.dispatchEvent(new Event('canplaythrough')); }
+    await vi.waitFor(() => expect(app.out()).toBe('1 true through source'));
     app.handle.dispose();
   });
 

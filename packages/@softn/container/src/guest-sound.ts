@@ -149,10 +149,21 @@ const SOURCE = String.raw`
     var place = Math.max(0, Math.min(1, (t - e.t) / e.d)) * (e.curve.length - 1), at = Math.min(e.curve.length - 2, Math.floor(place));
     return e.curve[at] + (e.curve[at + 1] - e.curve[at]) * (place - at);
   };
+  /** The place in a list in order of time where what is later than t begins, or what is not before it. A tune may be scheduled ahead: no call walks through all of it. */
+  var placeOf = function (list, t, orAt) {
+    var least = 0, most = list.length;
+    while (least < most) {
+      var middle = (least + most) >> 1;
+      if (list[middle].t > t || (orAt && list[middle].t === t)) most = middle; else least = middle + 1;
+    }
+    return least;
+  };
   /** What was scheduled, worked out for one moment. */
   var valueAt = function (s, t) {
-    var from = s.from, drawn = null;
-    for (var i = 0; i < s.events.length; i++) {
+    var from = s.from, drawn = null, begin = Math.max(0, placeOf(s.events, t) - 1);
+    // Only one that is drawn toward a value goes on from what was before it.
+    while (begin > 0 && s.events[begin].k === 'toward') begin--;
+    for (var i = begin; i < s.events.length; i++) {
       var e = s.events[i];
       if (e.t > t) {
         if ((e.k === 'line' || e.k === 'power') && !drawn) return ramp(e, from, t);
@@ -172,11 +183,9 @@ const SOURCE = String.raw`
     return drawn ? drawn.v + (drawn.from - drawn.v) * Math.exp(-(t - drawn.t) / drawn.c) : from.v;
   };
   var schedule = function (s, e, t) {
-    for (var i = 0; i < s.events.length; i++) {
-      var other = s.events[i];
-      if ((other.k === 'curve' && e.t >= other.t && e.t < other.t + other.d) || (e.k === 'curve' && other.t > e.t && other.t < e.t + e.d))
-        throw fail('NotSupportedError', 'What is scheduled overlaps a curve of values from ' + (other.k === 'curve' ? other.t : e.t) + ' on.');
-    }
+    var before = s.curves[placeOf(s.curves, e.t) - 1], next = e.k === 'curve' && s.events[placeOf(s.events, e.t)];
+    if (before && e.t >= before.t + before.d) before = null;
+    if (before || (next && next.t < e.t + e.d)) throw fail('NotSupportedError', 'What is scheduled overlaps a curve of values from ' + (before || e).t + ' on.');
     // What is over is one value from then on: a parameter moved in every frame keeps a short list.
     if (e.k === 'set' && e.t <= t) s.still = undefined;
     // A ramp with nothing before it goes from what there is when it is asked for.
@@ -186,17 +195,23 @@ const SOURCE = String.raw`
       while (last + 1 < s.events.length && s.events[last + 1].t <= t) last++;
       if (last > 0) {
         s.from = { t: s.events[last].t, v: valueAt(s, s.events[last].t - 1e-9) };
-        s.events.splice(0, last);
+        s.events.splice(0, last).forEach(function (one) { if (one.k === 'curve') s.curves.shift(); });
       }
     }
-    var at = s.events.length;
-    while (at > 0 && s.events[at - 1].t > e.t) at--;
-    s.events.splice(at, 0, e);
+    s.events.splice(placeOf(s.events, e.t), 0, e);
+    if (e.k === 'curve') s.curves.splice(placeOf(s.curves, e.t), 0, e);
+  };
+  /** Takes away what is scheduled from a place on, and a curve that lasts till then. */
+  var cut = function (s, at, lasts) {
+    var kept = s.curves.length;
+    while (kept > 0 && lasts(s.curves[kept - 1])) kept--;
+    s.curves.splice(kept).forEach(function (one) { var i = s.events.lastIndexOf(one); if (i < at) at = i; });
+    return s.events.splice(at);
   };
   class AudioParam {
     constructor(key, owner, name, bounds) {
       if (key !== S) throw new TypeError('Illegal constructor');
-      this[S] = { still: undefined, owner: owner, id: owner[S].id, c: owner[S].c, name: name, first: Math.fround(bounds[0]), least: bounds.length > 1 ? bounds[1] : -FAR, most: bounds.length > 2 ? bounds[2] : FAR, from: { t: 0, v: Math.fround(bounds[0]), first: true }, events: [], rate: 'a-rate' };
+      this[S] = { still: undefined, owner: owner, id: owner[S].id, c: owner[S].c, name: name, first: Math.fround(bounds[0]), least: bounds.length > 1 ? bounds[1] : -FAR, most: bounds.length > 2 ? bounds[2] : FAR, from: { t: 0, v: Math.fround(bounds[0]), first: true }, events: [], curves: [], rate: 'a-rate' };
     }
     get defaultValue() { return this[S].first; }
     get minValue() { return this[S].least; }
@@ -242,7 +257,7 @@ const SOURCE = String.raw`
     cancelScheduledValues(time) {
       needs(arguments, 1, 'cancelScheduledValues');
       var s = this[S], t = moment(time), v = this.value;
-      s.events = s.events.filter(function (e) { return e.k === 'curve' ? e.t + e.d < t : e.t < t; });
+      cut(s, placeOf(s.events, t, true), function (e) { return e.t + e.d >= t; });
       // With nothing left of what was scheduled, it stays at what it has come to.
       if (s.from.t >= t) s.from = { t: now(s.c), v: v };
       s.still = v;
@@ -253,8 +268,8 @@ const SOURCE = String.raw`
     cancelAndHoldAtTime(time) {
       needs(arguments, 1, 'cancelAndHoldAtTime');
       var s = this[S], t = Math.max(moment(time), now(s.c)), v = Math.fround(valueAt(s, t));
-      var later = s.events.find(function (e) { return e.t > t; });
-      s.events = s.events.filter(function (e) { return e.k === 'curve' ? e.t + e.d <= t : e.t <= t; });
+      var at = placeOf(s.events, t), later = s.events[at];
+      cut(s, at, function (e) { return e.t + e.d > t; });
       s.events.push({ k: later && (later.k === 'line' || later.k === 'power') ? later.k : 'set', t: t, v: v });
       send('param', s.id, s.name, 'cancelAndHoldAtTime', t, v);
       return this;

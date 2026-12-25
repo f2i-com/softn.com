@@ -13,12 +13,13 @@
  * first click or key.
  */
 import { bytesToBase64 as base64 } from './archive';
-import { MAX_SOUND_CONTEXTS, MAX_SOUND_SAMPLES, SOUND_LISTENER, SOUND_NODES, SOUND_PARAM_CALLS, SOUND_RATES, type SoundBytes, type SoundOp } from './sound-nodes';
+import { playsThrough } from './page-media';
+import { MAX_FILE_SAMPLES, MAX_SOUND_CONTEXTS, MAX_SOUND_SAMPLES, SOUND_LISTENER, SOUND_NODES, SOUND_PARAM_CALLS, SOUND_RATES, type SoundBytes, type SoundOp } from './sound-nodes';
 
 /** Nodes of one app at a time. A game that makes three for each shot lets go of them as they fall silent. */
 const MAX_NODES = 16_384;
-/** Renderings asked for or under way at a time. */
-const MAX_RENDERINGS = 16;
+/** Contexts that render, not done or let go of yet: they do it one after another, and each has its room only then. */
+const MAX_RENDERINGS = 256;
 /** Samples kept for one app, all its buffers together, with what its nodes take beside: half a gigabyte. */
 const MAX_KEPT_SAMPLES = 128 * 1024 * 1024;
 const FULL = 'the app keeps more sound than there is room for';
@@ -27,6 +28,9 @@ const LEAST_BUFFER = 512;
 /** Ways from node to node, all together and from one. */
 const MAX_JOINS = 65_536;
 const MAX_JOINS_OF_ONE = 1024;
+/** What is scheduled of a parameter, in samples, and how much of it there may be: Firefox goes through all of it for each more. */
+const EVENT = 64;
+const MAX_EVENTS = 65_536;
 /** Bytes of sound files waiting to be read. */
 const MAX_WAITING = 128 * 1024 * 1024;
 /** Contexts on their way to being closed. */
@@ -35,6 +39,8 @@ const MAX_CLOSING = 24;
 const TAKES: Readonly<Record<string, number>> = { Analyser: 160_000, Panner: 25_000, DynamicsCompressor: 10_000, WaveShaper: 2000 };
 /** What a convolver takes for each sample of the sound it is given. */
 const CONVOLVED = 40;
+/** Channels a delay line has: a browser makes it as wide as what comes. */
+const DELAYED = 2;
 /** The tables a browser makes of a wave, by the rate it is for. */
 const wavesTake = (rate: number): number => 64 * (rate <= 24_000 ? 2048 : rate <= 88_200 ? 4096 : 16_384);
 /** How many nodes are looked at for one turn: each is worked out on the page's own thread. */
@@ -60,8 +66,12 @@ export interface SoundGraphOptions {
   silent?: boolean;
 }
 
+/** What is scheduled of a parameter: since it was last looked at, what there was before, when each is over, the first of all, and the latest by its name. */
+interface Plan { before: number; since: number; over: number; last: number; first: number; same: string }
 /** What has room taken for it, by what for. */
-interface Roomy { room: Map<string, number> }
+interface Roomy { room: Map<string, number>; plans: Map<string, Plan> }
+/** A way from a node to another or to a parameter, by a name of its own. */
+interface Join { from: Made; way: string; to: Made | null }
 /** A buffer or a wave, there till the app and all that sounds with it have let go of it. */
 interface Stock<T> { it: T; size: number; held: number; gone: boolean }
 
@@ -75,6 +85,8 @@ interface Context extends Roomy {
   volume: GainNode | null;
   /** The app has not suspended it. */
   wanted: boolean;
+  /** On its way to being suspended: Firefox says for as long that it runs. */
+  stopping: number;
   /** Samples of what it renders, till that is asked for. */
   renders: number;
   /** Who waits for it to run. */
@@ -86,15 +98,16 @@ interface Context extends Roomy {
 interface Script { size: number; channels: number; cursor: number; asked: number; on: boolean }
 interface Made extends Roomy {
   node: AudioNode; kind: string; c: Context; script?: Script;
-  /** Where its sound goes: by the way there, the node that is there (none for a listener). */
-  joins: Map<string, Made | null>;
+  /** Where its sound goes (to no node: a listener), and what comes to it. */
+  joins: Map<string, Join>;
+  led: Set<Join>;
   /** The buffer or the wave it sounds with. */
   stock: Stock<unknown> | null;
   started: boolean;
   /** The app has let go of it: it stays while something plays through it. */
   gone: boolean;
 }
-const made = (node: AudioNode, kind: string, c: Context, script?: Script): Made => ({ node, kind, c, script, joins: new Map(), stock: null, started: false, gone: false, room: new Map() });
+const made = (node: AudioNode, kind: string, c: Context, script?: Script): Made => ({ node, kind, c, script, joins: new Map(), led: new Set(), stock: null, started: false, gone: false, room: new Map(), plans: new Map() });
 
 type Callable = Record<string, (...args: unknown[]) => unknown>;
 
@@ -103,6 +116,10 @@ const own = <T>(table: Readonly<Record<string, T>>, name: unknown): T | undefine
 const real = (value: unknown): number => {
   if (typeof value !== 'number' || !Number.isFinite(value)) throw new TypeError('not a finite number');
   return value;
+};
+const whole = (value: unknown): number => {
+  if (!Number.isInteger(value) || (value as number) < 1) throw new RangeError('not a number of anything');
+  return value as number;
 };
 const list = (value: unknown, most: number): number[] => {
   if (!Array.isArray(value) || value.length > most) throw new TypeError('not a list of numbers');
@@ -124,6 +141,8 @@ export class SoundGraph {
   private sweepAt = 256;
   /** Looked through for want of room in this turn already. */
   private swept = false;
+  /** Samples convolvers were given in this turn: a browser works them out at once. */
+  private convolving = 0;
   /** Bytes of files not read yet. */
   private waiting = 0;
   /** Files and renderings under way, of pages gone as well. */
@@ -151,6 +170,7 @@ export class SoundGraph {
   take(ops: readonly SoundOp[], nodeById: (id: number) => unknown): void {
     this.looks = 0;
     this.swept = false;
+    this.convolving = 0;
     for (const [, what, ...args] of ops) {
       try {
         this.run(what, args, nodeById);
@@ -229,8 +249,7 @@ export class SoundGraph {
         const of = this.nodes.get(real(id)) ?? this.ears.get(real(id));
         if (!param || !of) return;
         const values = list(curve, 1_000_000);
-        // A browser keeps the curves till they are over, and says not when.
-        this.room(of, 'curves', (of.room.get('curves') ?? 0) + values.length);
+        this.plan(of, String(name), 'curve', real(time), real(time) + real(duration), EVENT + values.length);
         param.setValueCurveAtTime(values, real(time), real(duration));
         return;
       }
@@ -253,10 +272,15 @@ export class SoundGraph {
       }
 
       case 'mix': {
-        const node = this.nodes.get(real(args[0]))?.node;
-        if (!node) return;
-        if (args[1] === 'channelCount') node.channelCount = real(args[2]);
-        else if (args[1] === 'channelCountMode') node.channelCountMode = args[2] as ChannelCountMode;
+        const one = this.nodes.get(real(args[0]));
+        if (!one) return;
+        const { node } = one;
+        if (args[1] === 'channelCount') {
+          const many = real(args[2]);
+          const line = one.room.get('itself') ?? 0;
+          if (one.kind === 'Delay') this.instead(one, 'itself', (line / Math.max(DELAYED, node.channelCount)) * Math.max(DELAYED, many), () => { node.channelCount = many; });
+          else node.channelCount = many;
+        } else if (args[1] === 'channelCountMode') node.channelCountMode = one.kind === 'Delay' && args[2] === 'max' ? 'clamped-max' : args[2] as ChannelCountMode;
         else if (args[1] === 'channelInterpretation') node.channelInterpretation = args[2] as ChannelInterpretation;
         return;
       }
@@ -310,6 +334,8 @@ export class SoundGraph {
             one.started = true;
           } else this.say('e', id, true);
         } catch (error) {
+          // It sounds already, and goes on.
+          if (one?.started) throw error;
           // It never sounds, and the app's side keeps it till it has ended.
           this.forget(id);
           this.say('e', id, true);
@@ -328,8 +354,14 @@ export class SoundGraph {
         const one = this.nodes.get(real(args[0]));
         if (one?.kind !== 'AudioBufferSource' && one?.kind !== 'Convolver') return;
         const stock = this.buffers.get(real(args[1])) ?? null;
-        if (one.kind === 'Convolver') this.room(one, 'convolved', stock ? stock.it.length * stock.it.numberOfChannels * CONVOLVED : 0);
-        (one.node as AudioBufferSourceNode | ConvolverNode).buffer = stock?.it ?? null;
+        const put = (): void => { (one.node as AudioBufferSourceNode | ConvolverNode).buffer = stock?.it ?? null; };
+        if (one.kind === 'Convolver') {
+          const size = stock ? stock.it.length * stock.it.numberOfChannels : 0;
+          // As much in one turn as there is room for in all.
+          if (this.convolving > 0 && (this.convolving + size) * CONVOLVED > MAX_KEPT_SAMPLES) throw new RangeError(FULL);
+          this.convolving += size;
+          this.instead(one, 'convolved', size * CONVOLVED, put);
+        } else put();
         this.hold(one, stock);
         return;
       }
@@ -338,8 +370,7 @@ export class SoundGraph {
         const one = this.nodes.get(real(args[0]));
         if (one?.kind !== 'WaveShaper') return;
         const curve = args[1] ? new Float32Array(list(args[1], 1_000_000)) : null;
-        this.room(one, 'curve', curve?.length ?? 0);
-        (one.node as WaveShaperNode).curve = curve;
+        this.instead(one, 'curve', curve?.length ?? 0, () => { (one.node as WaveShaperNode).curve = curve; });
         return;
       }
 
@@ -401,9 +432,44 @@ export class SoundGraph {
     of.room.set(what, size);
   }
 
+  /** The same for what is put in the place of another, which stays where the browser does not take it. */
+  private instead(of: Roomy, what: string, size: number, put: () => void): void {
+    const before = of.room.get(what) ?? 0;
+    this.room(of, what, size);
+    try {
+      put();
+    } catch (error) {
+      this.room(of, what, before);
+      throw error;
+    }
+  }
+
   private free(of: Roomy): void {
     for (const size of of.room.values()) this.samples -= size;
     of.room.clear();
+    of.plans.clear();
+  }
+
+  /** Something more is scheduled of a parameter till a time. A browser keeps it till then, and says not when it is gone. */
+  private plan(of: Roomy & { c?: Context; ctx?: BaseAudioContext }, name: string, call: string, at: number, till: number, size: number): void {
+    const now = (of.c?.ctx ?? of.ctx)?.currentTime ?? 0;
+    const plan = of.plans.get(name) ?? { before: 0, since: 0, over: 0, last: 0, first: Infinity, same: '' };
+    if (call === 'cancelScheduledValues') {
+      // All of it goes: an app that waits for its first click may do so for each picture.
+      if (at > plan.first) return;
+      of.plans.delete(name);
+      this.room(of, `plan of ${name}`, 0);
+      return;
+    }
+    const [from, same] = [call === 'value' ? now : at, `${call} ${call === 'value' ? now : at}`];
+    // One of the same kind for the same moment takes the place of the other.
+    if (plan.same === same && call !== 'curve') return;
+    if (now > plan.over) Object.assign(plan, { before: now > plan.last ? 0 : plan.since, since: 0, over: plan.last });
+    const all = plan.before + plan.since + size;
+    if (all > MAX_EVENTS * EVENT) throw new RangeError('more is scheduled of a parameter than there is room for');
+    this.room(of, `plan of ${name}`, all);
+    Object.assign(plan, { since: plan.since + size, last: Math.max(plan.last, till, from), first: Math.min(plan.first, from), same });
+    of.plans.set(name, plan);
   }
 
   /** The buffer or the wave a node sounds with from now on. */
@@ -417,19 +483,29 @@ export class SoundGraph {
   private join(from: Made, way: string, to: Made | null, connect: () => void): void {
     const known = from.joins.has(way);
     if (!known && this.joined >= MAX_JOINS) this.lookForRoom();
-    if (!known && (this.joined >= MAX_JOINS || from.joins.size >= MAX_JOINS_OF_ONE)) throw new Error(`more than ${MAX_JOINS} connections at a time are not made`);
+    if (!known && this.joined >= MAX_JOINS) throw new Error(`more than ${MAX_JOINS} connections at a time are not made`);
+    if (!known && from.joins.size >= MAX_JOINS_OF_ONE) throw new Error(`more than ${MAX_JOINS_OF_ONE} connections of one node at a time are not made`);
     connect();
-    from.joins.set(way, to);
-    if (!known) this.joined++;
+    if (known) return;
+    const join = { from, way, to };
+    from.joins.set(way, join);
+    to?.led.add(join);
+    this.joined++;
+  }
+
+  private unjoin(join: Join): void {
+    if (!join.from.joins.delete(join.way)) return;
+    join.to?.led.delete(join);
+    this.joined--;
   }
 
   /** The ways that are cut: to one node or parameter or (null) to all, from one output or from each. */
   private part(from: Made, id: number | null, param: string | null, output: number, input: number): void {
-    for (const way of from.joins.keys()) {
-      const [to, name, out, into] = way.split('/');
-      if ((id !== null && Number(to) !== id) || (param !== null && name !== param) || (output >= 0 && Number(out) !== output) || (input >= 0 && Number(into) !== input)) continue;
-      from.joins.delete(way);
-      this.joined--;
+    const { led } = (id !== null && this.nodes.get(id)) || {};
+    for (const join of led && led.size < from.joins.size ? led : from.joins.values()) {
+      const [to, name, out, into] = join.way.split('/');
+      if (join.from !== from || (id !== null && Number(to) !== id) || (param !== null && name !== param) || (output >= 0 && Number(out) !== output) || (input >= 0 && Number(into) !== input)) continue;
+      this.unjoin(join);
     }
   }
 
@@ -445,7 +521,7 @@ export class SoundGraph {
     const heard = new Set<Made>();
     for (const one of this.nodes.values()) if (!one.gone) heard.add(one);
     // What is added while it is gone through is gone through too.
-    for (const one of heard) for (const to of one.joins.values()) if (to) heard.add(to);
+    for (const one of heard) for (const { to } of one.joins.values()) if (to) heard.add(to);
     this.ghosts = 0;
     for (const [id, one] of this.nodes) {
       if (!heard.has(one)) this.forget(id);
@@ -468,11 +544,11 @@ export class SoundGraph {
     const all = [...this.contexts.values()];
     let c: Context;
     if (what === 'offline') {
-      const [channels, length] = [real(args[3]), real(args[4])];
+      const [channels, length] = [whole(args[3]), whole(args[4])];
       if (channels * length > MAX_SOUND_SAMPLES) throw new RangeError('a rendering this long is not made');
       if (all.filter((one) => !one.live).length >= MAX_RENDERINGS) throw new Error(`more than ${MAX_RENDERINGS} renderings at a time are not made`);
       const ctx = new OfflineAudioContext(channels, length, rate(args[5]));
-      c = { id, ctx, live: null, out: ctx.destination, volume: null, wanted: false, renders: channels * length, waiting: [], ear: {}, room: new Map() };
+      c = { id, ctx, live: null, out: ctx.destination, volume: null, wanted: false, stopping: 0, renders: channels * length, waiting: [], ear: {}, room: new Map(), plans: new Map() };
     } else {
       if (all.filter((one) => one.live).length >= MAX_SOUND_CONTEXTS || this.closing >= MAX_CLOSING) {
         this.say('s', [id, 'closed', 0, Date.now(), 0, 0]);
@@ -484,7 +560,7 @@ export class SoundGraph {
       const volume = live.createGain();
       volume.gain.value = this.options.silent ? 0 : this.volume;
       volume.connect(live.destination);
-      c = { id, ctx: live, live, out: volume, volume, wanted: true, renders: 0, waiting: [], ear: {}, room: new Map() };
+      c = { id, ctx: live, live, out: volume, volume, wanted: true, stopping: 0, renders: 0, waiting: [], ear: {}, room: new Map(), plans: new Map() };
       live.onstatechange = () => this.sees(c);
     }
     this.contexts.set(id, c);
@@ -557,7 +633,7 @@ export class SoundGraph {
       c.wanted = true;
       if (c.waiting.length < 4096) c.waiting.push(ask);
       else this.refuse(ask);
-      if (live.state === 'running') this.sees(c);
+      if (live.state === 'running' && c.stopping === 0) this.sees(c);
       else this.go(c);
       return;
     }
@@ -570,7 +646,11 @@ export class SoundGraph {
     };
     if (to === 'close') {
       this.drop(c, done);
-    } else void live.suspend().then(done, done);
+    } else {
+      c.stopping++;
+      const over = (): void => { c.stopping--; done(); };
+      void live.suspend().then(over, over);
+    }
   }
 
   /** Everything of a context's let go of. */
@@ -618,8 +698,8 @@ export class SoundGraph {
   bytes(data: SoundBytes): void {
     try {
       if (data.what === 'buffer') {
-        const [channels, length] = [real(data.channels), real(data.length)];
-        if (channels < 1 || length < 1 || channels * length > MAX_SOUND_SAMPLES) throw new RangeError(FULL);
+        const [channels, length] = [whole(data.channels), whole(data.length)];
+        if (channels * length > MAX_SOUND_SAMPLES) throw new RangeError(FULL);
         this.fresh(data.id);
         this.admit(channels * length);
         this.count(data.id, new AudioBuffer({ numberOfChannels: channels, length, sampleRate: real(data.rate) }));
@@ -628,16 +708,25 @@ export class SoundGraph {
       } else if (data.what === 'block') {
         this.block(data.id, data.channels);
       } else {
-        const { id, rate, keep, bytes, samples } = data;
+        const { id, rate, keep, bytes, samples, pieces } = data;
         const { byteLength } = bytes;
         // What it holds was counted before it came (sound-length.ts): once a browser reads it, nothing stops that.
-        const wrong = samples === null ? 'Unable to decode audio data' : samples > MAX_SOUND_SAMPLES * 4 || this.waiting + byteLength > MAX_WAITING ? FULL : null;
+        const wrong = samples === null ? 'Unable to decode audio data' : samples > MAX_FILE_SAMPLES || this.waiting + byteLength > MAX_WAITING ? FULL : null;
         if (wrong) { this.say('r', [id, 'EncodingError', wrong]); return; }
         this.waiting += byteLength;
+        const { page } = this;
         this.oneByOne(id, keep, async () => {
           this.waiting -= byteLength;
           // Read by a context that renders: it wants no speaker, and answers at the rate of the one that asked.
-          return new OfflineAudioContext(1, 1, rate).decodeAudioData(bytes.buffer);
+          const read = (file: Uint8Array<ArrayBuffer>): Promise<AudioBuffer> => new OfflineAudioContext(1, 1, rate).decodeAudioData(file.buffer);
+          // One whose length only its reader can tell is read in pieces first, none of which holds too much.
+          let sum = 0;
+          for (const piece of pieces) {
+            const part = await read(piece);
+            sum += part.length * part.numberOfChannels;
+            if (sum > MAX_FILE_SAMPLES || page !== this.page) throw new RangeError(FULL);
+          }
+          return read(bytes);
         }, 'Unable to decode audio data');
       }
     } catch (error) {
@@ -681,8 +770,7 @@ export class SoundGraph {
     this.nodes.delete(id);
     this.free(one);
     this.hold(one, null);
-    this.joined -= one.joins.size;
-    one.joins.clear();
+    for (const join of [...one.joins.values(), ...one.led]) this.unjoin(join);
   }
 
   private make(args: unknown[], nodeById: (id: number) => unknown): void {
@@ -699,7 +787,10 @@ export class SoundGraph {
       // Stands for the element: a sound of `new Audio()` has a new one each time it is played.
       this.nodes.set(id, made(c.ctx.createGain(), kind, c));
       const el = how[0] ? nodeById(real(how[0])) : null;
-      if (el instanceof HTMLMediaElement) this.plug(id, el);
+      if (el instanceof HTMLMediaElement) {
+        this.plug(id, el);
+        playsThrough(el);
+      }
       else if (typeof how[1] === 'string' && how[1]) this.options.playing?.(how[1], id);
       this.early.get(id)?.();
       this.early.delete(id);
@@ -714,10 +805,14 @@ export class SoundGraph {
       return;
     }
     const given = how.slice(0, 2).map((one) => (Array.isArray(one) ? list(one, 20) : real(one)));
-    const takes = kind === 'Delay' ? Math.ceil(real(given[0]) * c.ctx.sampleRate) * 2 : TAKES[kind] ?? 0;
+    const takes = kind === 'Delay' ? Math.ceil(real(given[0]) * c.ctx.sampleRate) * DELAYED : TAKES[kind] ?? 0;
     if (!(takes >= 0)) throw new RangeError(FULL);
     this.admit(takes);
     const node = (c.ctx as unknown as Callable)[spec.make as string](...given) as AudioNode;
+    if (kind === 'Delay') {
+      node.channelCount = DELAYED;
+      node.channelCountMode = 'clamped-max';
+    }
     const one = made(node, kind, c);
     this.room(one, 'itself', takes);
     this.nodes.set(id, one);
@@ -766,6 +861,10 @@ export class SoundGraph {
       this.place(id, name, call, numbers);
       return;
     }
+    const of = this.nodes.get(id) ?? this.ears.get(id);
+    // Setting it schedules it too, for now.
+    const at = numbers[call.startsWith('cancel') || call === 'value' ? 0 : 1];
+    if (of) this.plan(of, name, call, at, call === 'value' ? 0 : at, EVENT);
     if (call === 'value') param.value = numbers[0];
     else if (call !== 'cancelAndHoldAtTime') (param as unknown as Callable)[call](...numbers);
     else if (typeof (param as unknown as Callable).cancelAndHoldAtTime === 'function') (param as unknown as Callable).cancelAndHoldAtTime(numbers[0]);

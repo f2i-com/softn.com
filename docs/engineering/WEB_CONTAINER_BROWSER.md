@@ -114,14 +114,16 @@ A context, a node or a parameter in the app is a stand-in. What the app asks of 
 - **A ScriptProcessor** plays the blocks it fills, about 80 ms ahead. Its input is silent. There is no `AudioWorklet`, as no code of the app's runs on the page, and nothing that records.
 - **`new Audio()`** plays through `softn.audio`, as it always has. In an app whose files name `canPlayType`, `canplaythrough`, `loadedmetadata` or `HTMLAudioElement`, as a library that plays sound does, it is an `<audio>` element, with a length, a time and all of its events.
 
-The page has the last word. An app's sound begins with the person's first click or key, as the browser wants it. It is silent while the app is not on screen (`setActive`), which the app is not told, follows `softn.audio.setVolume()`, and ends with the app's page. That holds for every `<audio>` and `<video>`, whether the app's script has a use for it or not.
+The page has the last word. An app's sound begins with the person's first click or key, as the browser wants it. It is silent while the app is not on screen (`setActive`), which the app is not told, follows `softn.audio.setVolume()`, and ends with the app's page. That holds for every `<audio>` and `<video>`, whether the app's script has a use for it or not. One that is on no page, and which the app has let go of, plays to its end and is then given nothing to play any more: a browser has only so many players for a page.
 
-An app has at most 6 contexts, 16,384 nodes and 65,536 connections, and room for half a gigabyte of samples at a time.
+An app has at most 6 contexts, 16,384 nodes and 65,536 connections (1,024 of one node), and room for half a gigabyte of samples at a time.
 
-- What a node takes in the browser counts too: an analyser as 160,000 samples, a convolver as 40 for each sample of its buffer. The figures were measured in Chromium.
+- What a node takes in the browser counts too: an analyser as 160,000 samples, a convolver as 40 for each sample of its buffer, a change scheduled of a parameter as 64 until it is over. The figures were measured in Chromium. A delay line has two channels unless the app asks for more, and then counts for as many.
+- What is put in the place of another counts as the other until the browser has taken it.
 - A number stands for one context, node, buffer or wave. A second one with the same number is refused: the first could no longer be stopped.
 - What the app lets go of counts until nothing plays through it. A sound it forgets while it plays is stopped. (The app's side keeps such a sound, so an app that calls the API never meets this.)
-- A sound file is counted before it is read, because `decodeAudioData` cannot be stopped and a hundred kilobytes of FLAC can hold three hours of silence. `sound-length.ts` walks the frames of WAV, MP3, AAC, FLAC, Ogg, WebM and MP4 and believes no header. A file of another kind is refused with `EncodingError`.
+- A sound file is counted before it is read, because `decodeAudioData` cannot be stopped and a hundred kilobytes of FLAC can hold three hours of silence. `sound-length.ts` walks the frames of WAV, MP3, AAC, FLAC, Ogg, WebM and MP4 and believes no header. A file of another kind is refused with `EncodingError`. Where a reader could take the file for two things, or a table for one of two, the larger count holds.
+- AAC cannot be counted: a block of sound has no length written on it, and four bytes may make 4096 samples. A file of it that could hold too much is cut into pieces of about 120 KB, each of which could not. The page reads those one by one first, adds them up, and stops where it is enough.
 - A long rendering is held every few seconds of its sound, and given up there once its page is gone. Firefox has no `OfflineAudioContext.suspend()`, so there it runs to its end, and nobody waits for it.
 
 `e2e/tests/web-audio.spec.ts` runs one program in the browser itself and in an app, and both must say the same.

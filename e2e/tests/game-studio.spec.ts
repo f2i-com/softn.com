@@ -417,6 +417,7 @@ test.describe('linked assets and physics', () => {
   });
 
   test('guide a marble to all five markers on the seven-part Tilting Board', async ({ page }) => {
+    test.setTimeout(240_000);
     const click = (name: string) => page.getByRole('button', { name, exact: true }).click();
     await click('Project menu');
     const chooser = page.waitForEvent('filechooser');
@@ -429,7 +430,8 @@ test.describe('linked assets and physics', () => {
     await expect.poll(() => textIn(page, '#message'), { timeout: 30000 }).toContain('Tilt right');
     for (const [i, key] of ['d','w','a','w','d'].entries()) {
       await page.keyboard.down(key);
-      try { await expect.poll(() => textIn(page, '#score')).toContain((i+1) + ' / 5'); }
+      // Without a graphics chip the marble rolls as slowly as its pictures come.
+      try { await expect.poll(() => textIn(page, '#score'), { timeout: 40000 }).toContain((i+1) + ' / 5'); }
       finally { await page.keyboard.up(key); }
     }
     await expect.poll(() => textIn(page, '#message')).toContain('Garden cleared');

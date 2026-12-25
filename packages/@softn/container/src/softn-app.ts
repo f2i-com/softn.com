@@ -3938,6 +3938,8 @@ export async function mountSoftNContainer(
     };
 
     const initialTags = prepared.mountInitialDom(viewportEl, patcher.nodes, docRootEl);
+    // As loud as the page before it left the app.
+    if (audioHost) patcher.media.setVolume(audioHost.volume);
     patcher.media.adoptAll(patcher.nodes);
     patcher.adoptReadableImages(viewportEl);
     patcher.adoptEmbeds();
@@ -5417,7 +5419,11 @@ export async function mountSoftNContainer(
                 if (op === 'pause') return audio.pause(String(msg.payload?.handle ?? ''));
                 if (op === 'resume') return audio.resume(String(msg.payload?.handle ?? ''));
                 if (op === 'stopAll') return audio.stopAll();
-                if (op === 'setVolume') return audio.setVolume(msg.payload?.volume);
+                if (op === 'setVolume') {
+                  const now = audio.setVolume(msg.payload?.volume);
+                  patcher.media.setVolume(now.volume);
+                  return now;
+                }
                 if (op === 'setGain') return audio.setGain(String(msg.payload?.handle ?? ''), msg.payload?.volume);
                 if (op === 'setRate') return audio.setRate(String(msg.payload?.handle ?? ''), msg.payload?.rate);
                 if (op === 'whenEnded') return audio.whenEnded(String(msg.payload?.handle ?? ''));

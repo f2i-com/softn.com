@@ -43,6 +43,34 @@ export const MEDIA_SOURCE = String.raw`
     return s;
   };
   g.__softnMediaHere = here;
+  // One on no page loads what it is given at once, and says when it can play. The page is told with the turn, of what it is by then.
+  var given = null;
+  var gave = function (el) {
+    if (el.isConnected) return;
+    if (!given) {
+      given = new Set();
+      Promise.resolve().then(function () { var all = given; given = null; all.forEach(function (one) { if (!one.isConnected) here(one); }); });
+    }
+    given.add(el);
+  };
+  // On the document's prototype, where customElements has its own: on the document itself it would hide that.
+  var plainCreate = g.document.createElement;
+  Object.getPrototypeOf(g.document).createElement = function () {
+    var el = plainCreate.apply(this, arguments);
+    var name = el && el.localName;
+    if (name !== 'audio' && name !== 'video') return el;
+    ['setAttribute', 'appendChild'].forEach(function (what) {
+      var plain = el[what];
+      Object.defineProperty(el, what, { configurable: true, writable: true, value: function (first) {
+        var out = plain.apply(this, arguments);
+        if (what === 'setAttribute' ? String(first).toLowerCase() === 'src' : first && first.localName === 'source') gave(this);
+        return out;
+      } });
+    });
+    for (var at = el, src; at && !src; at = Object.getPrototypeOf(at)) src = Object.getOwnPropertyDescriptor(at, 'src');
+    if (src && src.set) Object.defineProperty(el, 'src', { configurable: true, get: src.get, set: function (value) { src.set.call(this, value); gave(this); } });
+    return el;
+  };
   var send = function (el, what, value) {
     var s = here(el);
     push(['media', el.__softnNode, what, ++s.sent, value === undefined ? null : value]);
