@@ -722,7 +722,7 @@ try {
 
   // 2) Screenshot: Open backend/index.php in Code view (clicking a .php file switches straight to Code)
   await page.getByText('index.php', { exact: true }).first().click();
-  await expect(page.getByText("new PDO('sqlite:app.db')")).toBeVisible({ timeout: 10000 });
+  await expect(page.getByText("new PDO('sqlite:app.db')").first()).toBeVisible({ timeout: 10000 });
   await capture(page, 'fullstack-backend-code.jpg');
 
   // 3) Screenshot: Open full-width Data tab showing live XDB SQLite 3 database explorer

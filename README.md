@@ -1,110 +1,170 @@
 <div align="center">
 
+<img src="apps/softn-site/public/favicon.svg" width="72" alt="" />
+
 # SoftN
 
-**Full-stack sandboxed web apps — frontend, backend, and SQLite database — running right inside your browser.**
+**Web apps and games in one file. They run in a sandbox, right in your browser.**
 
 [![Core License: Apache-2.0](https://img.shields.io/badge/Core_License-Apache_2.0-35e0c0?style=flat-square)](LICENSE)
-[![ZIPP Engine](https://img.shields.io/badge/ZIPP-v0.0.54-ff8a4c?style=flat-square)](https://github.com/f2i-com/zipp.org)
+[![ZIPP Engine](https://img.shields.io/badge/ZIPP-v0.0.55-ff8a4c?style=flat-square)](https://github.com/f2i-com/zipp.org)
 [![XDB SQLite WASM](https://img.shields.io/badge/XDB_SQLite_3-v0.1.4-4c9aff?style=flat-square)](crates/softn-xdb)
 [![Node](https://img.shields.io/badge/Node-%3E%3D24.19-8b94a2?style=flat-square)](package.json)
 
-[Full-Stack Containers](#full-stack-sandbox-in-the-browser) · [Runtime Extensions](#optional-zipp-runtime-extensions) · [Quick Start](#quick-start) · [Hosting](#choose-where-it-runs) · [Docs](https://softn.com/docs/) · [Try Online](https://softn.com/)
+[**Try it at softn.com**](https://softn.com/) · [Apps](https://softn.com/apps) · [Agent](https://softn.com/studio/) · [Builder](https://softn.com/builder/) · [Game Studio](https://softn.com/game/) · [Documentation](https://softn.com/docs/)
+
+<a href="https://softn.com/web/?open=/examples/Offshore.softn"><img src="docs/readme-assets/game-offshore.jpg" width="840" alt="A surfer on the face of a breaking turquoise wave, with snowy mountains behind" /></a>
+
+*[Offshore](https://softn.com/web/?open=/examples/Offshore.softn), a surfing game from the examples. Click to play. Nothing is installed.*
 
 </div>
 
----
+SoftN packs a whole app into one `.softn` file: its pages, its backend and database if it has them, and the permissions it asks for. Whoever opens the file runs the app on their own device, in the browser, without an install, an account or a server. The same file can later serve a whole team from a server of yours.
 
-SoftN packages an entire web application — **any frontend** (HTML/JS, React, Vue, or visual `.ui`), an optional **sandboxed backend** (PHP 8, JavaScript/TypeScript, Rust, or Python), a **SQLite 3** or local **XDB** database, and explicit capability permissions — into **one portable `.softn` file**.
+- **For people who use apps:** open a file or pick one from the [directory](https://softn.com/apps). An app cannot reach your files, camera or the network unless it says so and you agree.
+- **For people who make them:** write plain HTML and JavaScript, bring a React or Vue build, let an AI write it, or drag it together. Then change any app that somebody shares with you.
+- **For teams:** move the app to [FormLogic](https://formlogic.com), your own server or PHP hosting when more people need the same data. The app's code stays as it is.
 
-Open a `.softn` bundle in the browser and the whole stack runs **completely locally inside WebAssembly Workers** powered by [ZIPP](https://github.com/f2i-com/zipp.org) (`v0.0.54`) and **XDB SQLite 3 WASM** (`v0.1.4`) — no server, no Docker, no install. When you are ready to share it with a team, deploy the **exact same `.softn` file** multi-user on **[FormLogic](https://formlogic.com)**, `softn-server`, or PHP hosting inside ZIPP `safe-sandbox` with **zero app code changes**.
-
-> **Try it live:** [softn.com](https://softn.com/) · [App Directory](https://softn.com/apps) · [Web Runtime](https://softn.com/web/) · [Agent](https://softn.com/studio/) · [Game Studio](https://softn.com/game/) · [Visual Builder](https://softn.com/builder/) · [Documentation](https://softn.com/docs/)
-
----
-
-## Full-Stack Sandbox in the Browser
-
-Think of a `.softn` bundle as a portable, capability-sandboxed container for a web app:
-
-```text
-  Your Browser Tab (Zero Server Required)
-  ┌─────────────────────────────────────────────────────────────────────┐
-  │  Frontend UI  (React · Vue · HTML/JS · or classic .ui)              │
-  │  Runs in a ZIPP WASM Worker · renders inside a closed Shadow DOM    │
-  └──────────────────────────┬──────────────────────────────────────────┘
-                             │  standard fetch('/api/orders')
-                             ▼
-  ┌─────────────────────────────────────────────────────────────────────┐
-  │  Sandboxed Backend  (PHP 8 · JS/TS · Rust · or Python)              │
-  │  Runs in an isolated ZIPP Backend Worker · virtual cookies & VFS    │
-  └──────────────────────────┬──────────────────────────────────────────┘
-                             │  standard PDO('sqlite:app.db') / sqlite
-                             ▼
-  ┌─────────────────────────────────────────────────────────────────────┐
-  │  XDB SQLite 3 WASM Database  (persisted locally in IndexedDB)       │
-  │  Same bundle scales multi-user on FormLogic / softn-server          │
-  └─────────────────────────────────────────────────────────────────────┘
-```
-
-### 1. Run a real full-stack app locally — zero backend setup
-
-![Order Desk full-stack PHP 8 and SQLite 3 app running live inside SoftN Agent completely in the browser](docs/readme-assets/fullstack-preview.jpg)
-
-**Order Desk** runs inside **SoftN Agent** with no external server. Standard frontend code calls `fetch('/api/orders')`, routed directly to `backend/index.php` inside a **PHP 8.4 ZIPP WebAssembly Worker**, persisting changes to **SQLite 3** in IndexedDB.
-
-### 2. Edit standard backend code right beside your UI
-
-![Editing backend/index.php with standard PHP 8 PDO SQLite queries inside SoftN Agent](docs/readme-assets/fullstack-backend-code.jpg)
-
-Write standard **PHP 8** (`new PDO('sqlite:app.db')` or Slim 4), **JavaScript / TypeScript**, **Rust / Axum**, or **Python** handlers alongside your frontend, and edit them directly in **Agent** or **SoftN Builder** with zero proprietary backend lock-in.
-
-### 3. Inspect and edit SQLite visually (and with AI)
-
-![SoftN Agent Data tab showing the built-in mini-phpMyAdmin SQLite 3 Explorer browsing the orders table](docs/readme-assets/fullstack-sqlite-data.jpg)
-
-The shared **Data** tab in **Agent** and **Builder** provides a built-in **mini-phpMyAdmin SQLite 3 Explorer** — create/alter/drop tables, columns, and indexes, browse/edit rows, run SQL queries, export `.sql`/`.db`, sync edits back into your `.softn` bundle, or let SoftN Agent inspect schemas and run migrations safely.
+**In this README:** [Examples](#examples) · [Make your own](#make-your-own) · [How it works](#how-it-works) · [Quick start](#quick-start) · [What an app can use](#what-an-app-can-use) · [Where it runs](#where-it-runs) · [Documentation](#documentation) · [Development](#development-and-testing)
 
 ---
 
-## Highlights
+## Examples
 
-| Capability | What it gives you |
-| :--- | :--- |
-| **Full-Stack Web Containers (v2)** | Package standard HTML5, CSS, ES modules (`.js` / `.ts` / `.py`) — or a zipped Vite React/Vue `dist/` build — with an optional sandboxed HTTP backend (**PHP 8 / Slim 4**, **JS/TS**, **Rust/Axum**, or **Python**) and **SQLite 3** in one `.softn` file. |
-| **Any Frontend × Any Backend** | Pair **React**, **Vue**, **HTML/JS**, or classic **`.ui`** pages with **Local XDB collections**, **FormLogic hosted tables & API**, or a **sandboxed PHP/JS/TS/Rust/Python + SQLite** backend. |
-| **Sandboxed Local & Multi-User** | Run completely offline in browser ZIPP WASM Workers with IndexedDB SQLite, or scale multi-user on **FormLogic**, `softn-server`, or `softn-host-php` strictly inside **ZIPP `safe-sandbox`** (never native OS PHP/Python/shell). |
-| **Pay-as-you-go WASM Engines** | Boots on `zipp-javascript-lite.wasm` (~818 KiB Brotli) and lazily loads `javascript`, `typescript`, `python-base`, `php`, `rust` (`ZIPP v0.0.54`), and `xdb-wasm` (`v0.1.4`) only when an app needs them. |
-| **Optional Runtime Extensions** | Embed Flash (`.swf`), .NET / VB6, Office (VBA, Access, Excel), BI (PBIP/DAX/Power Query), Android (`.apk`), and experimental iOS runtimes inside isolated signed Workers via [`f2i-com/zipp-extensions`](https://github.com/f2i-com/zipp-extensions) — opt-in, never bundled in core builds. |
-| **Native V8 Three.js & Widgets** | Import `'three'` directly (including `THREE.loadGLTF` + `MeshoptDecoder`) to offload WebGL2 onto host GPU without bundling Three.js, plus zero-bundle `'preact'`, `'htm'`, `'marked'`, `<softn-chart>`, and `<softn-datagrid>`. |
-| **Agent, Builder & AI Tools** | Hybrid visual + code editors for v2 containers and v1 `.ui` apps, with the shared SQLite 3 Explorer, automatic session restore, and Agent support for OpenAI, Anthropic, Ollama, LM Studio, or custom endpoints. |
-| **[Game Studio and the 3D SDK](packages/@softn/game/README.md)** | Make 2D and 3D games in the browser: draw sprites and tile maps, cut and join shapes, and give a whole scene sky light, physically based materials, contact shadows, reflections and temporal anti-aliasing in one step. Edit Blender Geometry Nodes, surface scatter, Bézier curves, modifiers, IK, materials and sampled NLA stacks. Import Godot text and binary scenes with layered animation trees, discrete blends, named transitions, one-shots, track masks, events, supported GDScript and spatial shaders. Bake multi-level navigation meshes, light scenes with HDR skies, volumetric fog and planar mirrors, and simulate cloth, rope, two-way soft-body collisions, vehicles, buoyancy and ragdolls. Stream procedural terrain with GPU vegetation and dynamic weather in Wildlight Trail. Carry player stats across embedded or HTTPS-hosted `.softn` levels. Try animated character LOD in Manta School and world streaming, occlusion culling and GPU particle collisions in Cloud Post. Race a snowboard down a mountain in Snowcap Sprint, drive a rally in Dune Rally and surf in Offshore. Debug visual logic in ZIPP and export `.softn` games. Play and exports prefer WebGPU with automatic WebGL 2 fallback. Supports JavaScript, TypeScript and React. |
-| **Strict Capability Permissions** | Every network host, camera, microphone, file picker, GPU, sync, and storage access requires explicit declaration in `permission.json` and user consent. [Permissions guide →](https://softn.com/docs/permissions/) |
+### Games
+
+Every one of these was made in Game Studio and is in this repository. Play it, then open it in Game Studio to change its scenes, models and scripts.
+
+<table>
+<tr>
+<td width="33%" valign="top"><a href="https://softn.com/web/?open=/examples/Snowcap-Sprint.softn"><img src="docs/readme-assets/game-snowcap-sprint.jpg" alt="A snowboarder carving down a groomed slope" /></a><br /><b>Snowcap Sprint</b><br />Snowboarding, with gates, jumps and rivals</td>
+<td width="33%" valign="top"><a href="https://softn.com/web/?open=/examples/Dune-Rally.softn"><img src="docs/readme-assets/game-dune-rally.jpg" alt="A rally car crossing a desert below red rocks" /></a><br /><b>Dune Rally</b><br />Desert stages with a co-driver who calls the bends</td>
+<td width="33%" valign="top"><a href="https://softn.com/web/?open=/examples/Skyport.softn"><img src="docs/readme-assets/game-skyport.jpg" alt="A pilot jumping between the docks of a harbour above the clouds" /></a><br /><b>Skyport</b><br />A platformer in a harbour above the clouds</td>
+</tr>
+<tr>
+<td valign="top"><a href="https://softn.com/web/?open=/examples/Tilt-Garden.softn"><img src="docs/readme-assets/game-tilt-garden.jpg" alt="A glass marble on a stone path in a small Japanese garden" /></a><br /><b>Tilt Garden</b><br />Roll a marble through eight Japanese gardens</td>
+<td valign="top"><a href="https://softn.com/web/?open=/examples/Motor-Works.softn"><img src="docs/readme-assets/game-motor-works.jpg" alt="A pinball table with ramps, bumpers and a gear in its middle" /></a><br /><b>Motor Works</b><br />Build a car on a pinball table</td>
+<td valign="top"><a href="https://softn.com/web/?open=/examples/Cargo-Drop.softn"><img src="docs/readme-assets/game-cargo-drop.jpg" alt="A harbour crane lowering a container onto a ship" /></a><br /><b>Cargo Drop</b><br />Load ships with a crane while the wind swings the cargo</td>
+</tr>
+</table>
+
+### A full-stack app without a server
+
+![Order Desk running in Agent, with its project files on the left and a table of orders on the right](docs/readme-assets/fullstack-preview.jpg)
+
+**Order Desk** has a PHP backend and an SQLite database, and both run in this browser tab. The page calls `fetch('/api/orders')`, SoftN hands the request to `backend/index.php` in its own Worker, and the rows are kept on the device. The backend can also be JavaScript, TypeScript, Rust or Python.
+
+<table>
+<tr>
+<td width="50%" valign="top"><img src="docs/readme-assets/fullstack-backend-code.jpg" alt="The PHP file of the backend open in the code editor" /><br />Edit the backend beside the page it serves</td>
+<td width="50%" valign="top"><img src="docs/readme-assets/fullstack-sqlite-data.jpg" alt="The orders table open in the database view, with buttons to edit each row" /><br />Browse and change the database, or run SQL on it</td>
+</tr>
+</table>
 
 ---
 
-## SoftN v2 Web App Containers
+## Make your own
 
-SoftN v2 (`@softn/container` / `<softn-app>`) executes standard web apps inside a **Rust/WASM container kernel** (`crates/softn-core` + `crates/softn-wasm`) with strict isolation:
+Three editors work on the same `.softn` files. Start in one and go on in another.
 
-- **Bring unmodified web apps:** Write plain HTML/CSS/JS/TS, use hosted zero-build Preact/HTM modules, or zip a Vite **React 18/19**, **Vue 3**, **Svelte 5**, **Solid**, **Preact**, or **Lit** `dist/` build directly into a `.softn` or `.zip` archive with zero code rewrites.
-- **Worker + Closed Shadow DOM isolation:** Guest scripts never touch the host `window` or main thread. Code runs inside a dedicated Web Worker on the ZIPP WASM VM while a host microkernel applies batched surgical DOM patches inside a closed `ShadowRoot`.
-- **Rich Web API surface inside the sandbox:** Supports capability-gated `fetch` (including streaming `response.body`), `XMLHttpRequest`, `WebSocket`, `EventSource`, scoped `IndexedDB` (Dexie, idb, localForage), `crypto.subtle`, `customElements` / Shadow DOM, Canvas 2D & WebGL2/Three.js, Web Audio & gapless PCM streaming, nested `<softn-app>` containers, and `new Worker()`.
-- **Unified v2 / v1 detection:** Any bundle with `"engine": 2` in `manifest.json` — or any manifest-less `.zip`/`.softn` containing `index.html` — opens as a v2 Web Container; classic `.ui` bundles open on the v1 pipeline.
+### Agent: say what you want
 
-```text
-my-web-app.softn  (full-stack v2 container, or zip any Vite dist/ folder directly)
-├── public/index.html   # Standard HTML5 entry (or root index.html; auto-discovered)
-├── public/app.ts       # ES modules (.js, .mjs, .ts) or Python (.py) run in the ZIPP Worker
-├── backend/index.php   # Optional sandboxed HTTP backend (PHP/Slim 4, JS/TS, Rust, or Python)
-├── backend/schema.sql  # Optional SQLite schema/seed (or bundled *.db / seedJson)
-├── manifest.json       # Optional: "engine": 2 plus frontendRoot, backend, and databases
-├── permission.json     # Optional: declared capabilities ("net", "files", "mic", etc.)
-└── xdb/*.xdb           # Optional: seeded local collections via `import { db } from 'softn:db'`
-```
+Describe an app and an AI builds it while you watch it run. Use your own key for OpenAI or Anthropic, or a model on your own computer through Ollama or LM Studio. You can also change the files by hand and leave the AI out. [Open Agent](https://softn.com/studio/)
+
+### Builder: design it, or write it
+
+![Builder showing the example app Fieldnotes in its preview, with Design, Data, Preview and Code views at the top](docs/readme-assets/builder-preview.jpg)
+
+Drag a page together, edit its data in tables, write its code, and see it on a desktop, tablet or phone screen. Shown here is [Fieldnotes](examples/fieldnotes/README.md), an example made for learning. [Open Builder](https://softn.com/builder/)
 
 <details>
-<summary><strong>Minimal zero-build Preact + local database example</strong></summary>
+<summary>More pictures of Fieldnotes: its data, dark mode and a phone</summary>
+
+![Builder's Data view with the fields of a task and five sample records](docs/readme-assets/builder-data.jpg)
+
+<table>
+<tr>
+<td width="72%" valign="top"><img src="docs/readme-assets/app-dark.jpg" alt="Fieldnotes in dark mode in Runtime" /></td>
+<td width="28%" valign="top"><img src="docs/readme-assets/app-mobile.jpg" alt="Fieldnotes in dark mode on a phone" /></td>
+</tr>
+</table>
+
+</details>
+
+### Game Studio: 2D and 3D games
+
+![Game Studio with a low-poly shrine on a floating island, the list of objects on the left and the settings of the selected fox on the right](docs/readme-assets/game-studio.jpg)
+
+Build scenes from shapes, models and terrain, light them, give them rules without code or scripts in JavaScript and TypeScript, and press Play. It reads Blender and Godot projects and exports a `.softn` file. Games can use the mouse, gamepads, touch, sound and WebAssembly. [Open Game Studio](https://softn.com/game/) or read [everything it can do](packages/@softn/game/README.md).
+
+<details>
+<summary>An example game open in Game Studio</summary>
+
+![Skyport in Game Studio, with its pilot between two houses on a cliff](docs/readme-assets/game-studio-skyport.jpg)
+
+</details>
+
+### Or bring an app you already have
+
+Open [Runtime](https://softn.com/web/), choose **Open a folder** and pick any folder with an `index.html` in it, such as the `dist/` of a Vite build. To share it, zip that folder and name it `.softn`. React, Vue, Svelte, Solid, Preact and Lit builds run as they are.
+
+---
+
+## How it works
+
+```text
+  Your browser tab
+  ┌───────────────────────────────────────────────────────────────┐
+  │  Page        HTML, CSS, JavaScript, React, Vue …              │
+  │              its code runs in a Worker, not on the page       │
+  └──────────────────────────────┬────────────────────────────────┘
+                                 │  fetch('/api/orders')
+  ┌──────────────────────────────▼────────────────────────────────┐
+  │  Backend     PHP, JavaScript, TypeScript, Rust or Python      │
+  │  (optional)  in a Worker of its own                           │
+  └──────────────────────────────┬────────────────────────────────┘
+                                 │  PDO, sqlite …
+  ┌──────────────────────────────▼────────────────────────────────┐
+  │  Database    SQLite 3, kept on this device                    │
+  └───────────────────────────────────────────────────────────────┘
+```
+
+An app's code never runs on the page that shows it. [ZIPP](https://github.com/f2i-com/zipp.org), an engine written in Rust and compiled to WebAssembly, runs it inside a Worker. The app sees a document, a `window` and the web's usual APIs there. SoftN carries its changes over to a closed part of the real page and sends clicks and keys back.
+
+What reaches further than that, such as the network, the camera or your files, has to be named in the app's `permission.json`, and you are asked first. [How permissions work](https://softn.com/docs/permissions/)
+
+Only the engine an app needs is downloaded. Most apps start on ZIPP Lite, about 835 KiB compressed.
+
+---
+
+## Quick start
+
+Requires **Node.js 24.19 or newer** (`.nvmrc`) and npm. The first build downloads the pinned ZIPP release and checks it. Rust is only needed for the native hosts and the kernel crates.
+
+```bash
+git clone https://github.com/f2i-com/softn.com.git
+cd softn.com
+npm ci
+npm run build:packages
+npm run dev
+```
+
+Open `http://localhost:1420`:
+
+| Address | What is there |
+| :--- | :--- |
+| `/` | Front page: an idea to build, starters to change and games to play |
+| `/apps` | App directory with categories and search |
+| `/web/` | Runtime: run apps in tabs, keep them on this device, use them offline |
+| `/studio/` | Agent |
+| `/builder/` | Builder |
+| `/game/` | Game Studio |
+| `/docs/` | Documentation, built from `docs/content/softn-docs.json` |
+| `/api/` | The directory's PHP API, started when PHP 8.1 or newer is on your `PATH` |
+
+### The smallest app
+
+An app can be one `index.html` in a zip. This one keeps a list in a database on the device:
 
 ```html
 <!DOCTYPE html>
@@ -142,146 +202,82 @@ my-web-app.softn  (full-stack v2 container, or zip any Vite dist/ folder directl
 </html>
 ```
 
-</details>
-
-Run the standalone multi-container showcase locally (compiled Kanban `dist/`, zero-build Preact + `softn:db`, and a 1.5 KB Split-Realm Three.js 3D demo):
-
-```bash
-npm run demo:container   # builds @softn/container + showcase and serves http://127.0.0.1:4830
-```
-
-> Embedding `<softn-app>` on your own page requires `script-src 'self' 'wasm-unsafe-eval'` and `worker-src 'self' blob:` in your CSP. See the [Full-Stack Web Containers guide](https://softn.com/docs/web-containers/) and [RFC](docs/rfcs/softn-v2-container.md).
+`preact`, `htm`, `three` and `marked` come with SoftN, so nothing has to be bundled. More examples are in [`examples/`](examples), and `npm run demo:container` serves three of them at `http://127.0.0.1:4830`.
 
 ---
 
-## Agent Bridge and headless games
+## What an app can use
 
-Publish one ordinary `.softn` archive for people and agents. Open `/play/<slug>` for normal use or `/play/<slug>?agent=1` to request consent for a fresh session. Game Studio's agent export option supports a bundled JavaScript or TypeScript API and SQLite. [Set up a single export](docs/engineering/AGENT_BRIDGE.md#one-export-for-both-modes) for an existing project.
+| For | An app has |
+| :--- | :--- |
+| **Pages** | HTML, CSS, ES modules, TypeScript and Python, custom elements, Shadow DOM, `<table>`, `<dialog>` and forms |
+| **Frameworks** | React 18 and 19, Vue 3, Svelte 5, Solid, Preact and Lit builds without changes |
+| **Backend** | PHP 8 with Slim 4, JavaScript, TypeScript, Rust with Axum, or Python, behind the app's own `/api/` |
+| **Data** | SQLite 3, `localStorage`, `IndexedDB` (Dexie, idb and localForage run), and synced collections with `softn:db` |
+| **Graphics** | Canvas 2D, WebGL 2, and Three.js drawn on the graphics card |
+| **Sound** | `new Audio()`, `<audio>` and `<video>`, and Web Audio with `AudioContext` |
+| **Games** | Pointer lock, gamepads and touch |
+| **Speed** | WebAssembly modules from the app's own files, and Workers |
+| **Network** | `fetch` with streaming, `XMLHttpRequest`, `WebSocket` and `EventSource`, to the hosts the app has named |
+| **With permission** | Camera, microphone, files, QR codes, the GPU, local AI models and sync between people |
+| **Widgets** | `<softn-chart>`, `<softn-datagrid>` and the theme in `softn:ui.css` |
 
-An app can opt into a small public model and named actions. The player asks for permission and starts an isolated local copy with temporary data. The same controls are available through browser WebMCP tools and a keyboard-accessible panel. Game Studio can advance a seeded game without a canvas or GPU and replay the run.
+[The browser an app is given](docs/engineering/WEB_CONTAINER_BROWSER.md) says how each of these is made, and where it differs from a browser.
 
-After `npm ci` and `npm run build:packages`, run `npm run e2e:install`, `npm run test:agent` and `npm run dev -w @softn/web`. Follow the [author and testing guide](docs/engineering/AGENT_BRIDGE.md) to open the real Component Showcase, the TypeScript counter and [Sinder on the Quay](examples/game-studio/sinder/). See [Game Studio](apps/softn-game/README.md) for export settings and the [verification report](docs/engineering/AGENT_BRIDGE_REPORT.md) for tested browsers and limitations.
+### What is in the file
 
-### Create games and apps with WebMCP
+```text
+my-app.softn
+├── index.html          # the page (or public/index.html)
+├── app.ts              # .js, .mjs, .ts or .py
+├── backend/index.php   # optional: a backend
+├── backend/schema.sql  # optional: its database, or a ready *.db
+├── xdb/*.xdb           # optional: records for softn:db
+├── manifest.json       # optional: name, version, icon, "engine": 2
+└── permission.json     # optional: what it asks for
+```
 
-Open `/game/?agent=1` for a single level, `/game/?agent=1&mode=campaign` for scripted games with linked levels, or `/builder/?agent=1` for web apps. The [Studio walkthrough](docs/engineering/STUDIO_AGENT.md) shows how to build, test and repair a project, save private checkpoints across conversations, and request owner approval. The campaign and [Work Orders](examples/agent/work-orders) starters use local TypeScript APIs and temporary SQLite test data. Each capability needs explicit permission.
+SoftN also has a language of its own for pages, `.ui`, with 107 ready components. Those apps are "engine 1"; both kinds run side by side. See the [technical reference](#technical-reference) below.
 
-### Give an agent temporary editing access
+To show an app on a page of yours, use `<softn-app>`. It needs `script-src 'self' 'wasm-unsafe-eval'` and `worker-src 'self' blob:` in your Content-Security-Policy. See the [web containers guide](https://softn.com/docs/web-containers/).
 
-The PHP directory can delegate app source edits, version publishing, listing changes, thumbnails and reversible unpublishing. The feature starts disabled. Configure the private password and origin, then use `/agent` to manage grants, review changes and revoke access. A browser agent pairs at `/agent?connect=1`. Remote MCP clients use OAuth at `/api/admin/mcp`. See [temporary agent editing](docs/engineering/AGENT_EDITING.md) for setup, permissions and local tests.
+---
 
-### Submit an app to the directory
+## Agents and automation
 
-Ask SoftN Agent to prepare a publication, then choose **Review publishing**. For a WebMCP client, open `/publish?agent=1` on your directory and choose **Enable agent submission**. A browser agent can propose one new listing with a thumbnail. You inspect and approve it before upload. This is a separate permission from testing an app.
-
-For a local coding agent, start with the offline review below. See [agent publishing](docs/engineering/AGENT_PUBLISHING.md) for approval, version updates and Git pushes.
+| You want to | Read |
+| :--- | :--- |
+| Let an AI agent use or play an app, after asking the person | [Agent bridge](docs/engineering/AGENT_BRIDGE.md) and its [test report](docs/engineering/AGENT_BRIDGE_REPORT.md) |
+| Let an agent make a game or an app in the editors, over WebMCP | [Studio walkthrough](docs/engineering/STUDIO_AGENT.md) |
+| Give an agent access to listings for a limited time | [Agent editing](docs/engineering/AGENT_EDITING.md) |
+| Publish from the command line or a coding agent | [Agent publishing](docs/engineering/AGENT_PUBLISHING.md) |
 
 ```sh
 npm run --silent publish:app -- --site https://softn.com --source ./dist/app.softn --thumbnail ./cover.png
 ```
 
-## Optional ZIPP Runtime Extensions
-
-SoftN containers can optionally mount signed compiled WebAssembly runtime extensions published at [`f2i-com/zipp-extensions`](https://github.com/f2i-com/zipp-extensions) and pinned with Ed25519 signatures + SHA-256 digests in [`extensions.lock.json`](extensions.lock.json):
-
-| Extension | Target & Formats | Execution & Isolation |
-| :--- | :--- | :--- |
-| **`zipp-flash`** | Flash / ActionScript (`.swf`, `.zbc`) | Dedicated isolated Web Worker with canvas/audio/input bridge; a single SoftN web app (like [Flash Arcade](examples/flash-arcade/)) can embed multiple `.swf` files sharing one Worker cleanly. |
-| **`zipp-dotnet`** | .NET & VB6 (`.exe`, `.dll`, lazy `vb6`) | Sandboxed WASM runtime for WinForms / console / Classic VB6 apps inside `<softn-app>`. |
-| **`zipp-office`** | VBA, Access & Excel (`.xlsx`/`.xlsm`/`.xlsb`/`.xls`, `.mdb`/`.accdb`, `access-bundle`, `.bas`/`.cls`) | Clean-room dedicated-Worker runtime with base VBA plus lazy `access` (XDB SQLite) and `excel` submodules; password-encrypted documents refused. |
-| **`zipp-bi`** | PBIP/PBIR/TMDL (`pbip-zip`) & FormLogic native (`bi-native`) | Clean-room dedicated-Worker analytics runtime with DAX, Power Query M, and XSS-safe SVG dashboards (`.pbix`/`.pbit` inspect-only). |
-| **`zipp-android`** | Android packages (`.apk`, `.dex`, `.jar`) | Runs supported APKs in a worker. DEX and JAR support is limited to inspection. |
-| **`zipp-ios`** | iOS bundles (`.ipa`, ARM64 Mach-O) | Runtime asks before starting an experimental iOS session. |
-
-- **Website and core builds**. The combined website (`npm run dev` and `npm run build:site`) stages signed ZIPP packs by default. The browser loads a pack when an app requests it. Use `-- --core-only` with either command to leave packs out. Library builds and the public release archive stay core-only by default.
-- **Transparent licensing:** Extensions are distributed under `LicenseRef-ZIPP-Runtime-Proprietary` (**Website Live Pty Ltd**) — free for personal, educational, and non-commercial development & testing plus a 30-day organisation-wide non-production evaluation; commercial use and public/production hosting require a commercial licence via [formlogic.com](https://formlogic.com). User apps remain owned by their authors. See [docs/engineering/ZIPP_EXTENSIONS.md](docs/engineering/ZIPP_EXTENSIONS.md).
-
 ---
 
-### Updating a deployed website
+## Runtime extensions
 
-Extended sites include an optional [PHP updater for signed ZIPP packs](docs/engineering/ZIPP_UPDATER.md).
-From the deployed site root, run `php api/update-zipp.php --check` to see available versions.
-Run `php api/update-zipp.php --apply` to verify and install them. You can schedule this command with cron.
-For reproducible builds, [refresh the repository's extension pins](docs/engineering/ZIPP_EXTENSIONS.md#refreshing-the-source-repository) separately.
+Optional packs let a SoftN app run programs from other platforms. They come from [`f2i-com/zipp-extensions`](https://github.com/f2i-com/zipp-extensions), are signed, and are pinned in [`extensions.lock.json`](extensions.lock.json).
 
-### Flash Studio and .NET Visual Studio in Builder and Agent
-
-Choose **Builder → New → Visual designers** or start from the Agent dashboard.
-Flash Studio supports ActionScript 2 and 3. .NET Visual Studio supports C# and VB.NET WinForms.
-Choose **Run** to open the compiled app in Runtime. Keep **Include the source**
-selected to reopen the project later. The combined site builds available editors from the adjacent
-`zipp-flash` and `mqvb.com` repositories. See the [editor SDK and build guide](docs/engineering/ZIPP_AUTHORING.md).
-
-## Quick Start
-
-Requires **Node.js 24.19+** (`.nvmrc`) and npm. The first build or test automatically downloads and verifies the pinned ZIPP WASM release (`npm run fetch:zipp`) — Rust is only needed for native hosts or kernel crates.
-
-```bash
-git clone https://github.com/f2i-com/softn.com.git
-cd softn.com
-npm ci
-npm run build:packages
-npm run dev
-```
-
-Open `http://localhost:1420` (all web apps are proxied under one origin, plus `/api/` when PHP is on `PATH`):
-
-| Route | Purpose |
+| Pack | Runs |
 | :--- | :--- |
-| `/` | Front page: an idea to build, starters to change and games to play |
-| `/apps` | Searchable app directory with category and hosting-mode filters |
-| `/builder/` | Hybrid visual + code IDE with SQLite 3 Explorer and live viewport preview |
-| `/studio/` | AI-assisted workspace (OpenAI, Anthropic, Ollama, LM Studio, or local manual editing) |
-| `/game/` | [Game Studio](packages/@softn/game/README.md) for making 2D and 3D games in the browser. Also available in **Builder → New → Game Studio**. Use **Apply changes** to update Builder’s preview. |
-| `/web/` | Multi-tab browser runtime, local library, offline cache, and **Open a folder** picker |
-| `/docs/` | Live-rebuilding documentation generated from `docs/content/softn-docs.json` |
-| `/api/` | Directory & flexible hosting PHP API (auto-started when PHP 8.1+ is on `PATH`) |
+| **`zipp-flash`** | Flash and ActionScript: `.swf`, `.zbc` ([Flash Arcade](examples/flash-arcade/) plays five games in one app) |
+| **`zipp-dotnet`** | .NET and VB6: WinForms and console programs, `.exe`, `.dll` |
+| **`zipp-office`** | VBA, Access and Excel files. Password-protected documents are refused |
+| **`zipp-bi`** | Power BI projects (PBIP) with DAX and Power Query. `.pbix` and `.pbit` can be inspected only |
+| **`zipp-android`** | Supported `.apk` files. `.dex` and `.jar` can be inspected |
+| **`zipp-ios`** | `.ipa`, experimental. Runtime asks before it starts one |
 
-### Bring your own web app
+The website has them by default and loads one when an app needs it (`npm run dev -- --core-only` leaves them out). The published release and the libraries contain none.
 
-1. Open **Runtime (`/web/`)** → **Open a folder** and select any folder containing `index.html` (such as a Vite `dist/` directory).
-2. To share it, zip that folder (with optional `backend/`, `manifest.json`, and `permission.json`) into a `.softn` or `.zip` file.
-3. For PWAs, use `manifest.webmanifest` so the root `manifest.json` stays reserved for SoftN metadata.
+**Their licence is not SoftN's.** They are free for personal, educational and non-commercial use and for a 30-day trial. Commercial use and public hosting need a licence from [formlogic.com](https://formlogic.com). See [ZIPP extensions](docs/engineering/ZIPP_EXTENSIONS.md) for the terms, [the updater](docs/engineering/ZIPP_UPDATER.md) for a deployed site, and [the visual designers](docs/engineering/ZIPP_AUTHORING.md) for Flash Studio and .NET Visual Studio in Builder and Agent.
 
 ---
 
-## See an App Powered by ZIPP
-
-![Fieldnotes running inside SoftN Builder, with editable fields and a live task dashboard](docs/readme-assets/builder-preview.jpg)
-
-**Fieldnotes** is a checked-in teaching app ([source](examples/fieldnotes/README.md) · [bundle](apps/softn-site/public/examples/Fieldnotes.softn)) demonstrating classic `.ui` + `.logic` + XDB alongside the starter web apps ([`examples/offline-web-apps`](examples/offline-web-apps)) and Flash showcase ([`examples/flash-arcade`](examples/flash-arcade)):
-
-| Step | Source |
-| :--- | :--- |
-| **UI & bindings** — Form inputs bind state and call `addTask()` | [examples/fieldnotes/ui/main.ui](examples/fieldnotes/ui/main.ui) |
-| **Sandboxed logic** — ZIPP validates, writes records, and updates totals | [examples/fieldnotes/logic/main.logic](examples/fieldnotes/logic/main.logic) |
-| **Schema & seeds** — Collection schema and sample tasks bundled together | [examples/fieldnotes/build.mjs](examples/fieldnotes/build.mjs) |
-
-<details>
-<summary><strong>More screenshots (Builder Data view, mobile dark mode, desktop dark mode)</strong></summary>
-
-![SoftN Builder Data view showing Fieldnotes task fields and sample records](docs/readme-assets/builder-data.jpg)
-
-<table>
-<tr>
-<td width="65%" valign="top">
-<h4>Responsive across viewports &amp; themes</h4>
-<p>Switch between Desktop, Tablet, and Phone viewports or toggle dark/light themes without losing unfinished form input. Both palettes live in the editable bundle source.</p>
-</td>
-<td width="35%" align="center">
-<img src="docs/readme-assets/app-mobile.jpg" width="260" alt="Fieldnotes running on a phone-sized screen in dark mode" />
-</td>
-</tr>
-</table>
-
-![Fieldnotes running in SoftN Runtime in dark mode](docs/readme-assets/app-dark.jpg)
-
-</details>
-
----
-
-## Choose Where It Runs
+## Where it runs
 
 | Destination | Best for | Guide |
 | :--- | :--- | :--- |
@@ -292,17 +288,6 @@ Open `http://localhost:1420` (all web apps are proxied under one origin, plus `/
 | **Stream a private app** | Run a `.softn` in an isolated Chromium session per viewer, locally or behind an HTTPS proxy. | [SoftN Stream](apps/softn-stream/README.md) |
 | **Multi-User Backend** | Running v1 `server/*.logic` or v2 PHP/JS/TS/Rust/Python backends strictly inside ZIPP `safe-sandbox` against WAL SQLite. | [Rust Host](apps/softn-host-rust/PRIVATE_BACKEND.md) · [PHP Host](apps/softn-host-php/SINGLE_APP_DEPLOYMENT.md) |
 | **FormLogic Workspace** | Connected hosted tables, auth, embedded Agent/Builder, and `softn.backend.call` / `containerHttp` actions. | [FormLogic Guide](docs/engineering/FORMLOGIC_INTEGRATION.md) |
-
-```text
-# v2 Web App Container (.softn or .zip)        # v1 Visual Component Bundle (.softn)
-my-web-app.softn                               my-ui-app.softn
-├── index.html          # Standard HTML5       ├── manifest.json       # App identity & entry
-├── app.ts / assets/*   # ES modules & CSS     ├── permission.json     # Requested capabilities
-├── backend/*           # Optional PHP/JS/RS/Py├── ui/                 # .ui pages & components
-├── manifest.json       # Optional metadata    ├── logic/              # .logic or .py scripts
-├── permission.json     # Optional permissions ├── xdb/                # Optional seed data
-└── xdb/ or *.db        # Optional seeds/SQLite└── assets/             # Images & styles
-```
 
 > Keep credentials out of client files. In server-hosted directory mode use `"withhold_backend": true`. On the [private PHP host](docs/engineering/SINGLE_APP_PRIVATE.md), configure `backendUrl` for a deployed v2 backend. Without that setting the host refuses a full-stack app unless you explicitly share its backend with `'allowBrowserBackend' => true`.
 
@@ -322,8 +307,10 @@ my-web-app.softn                               my-ui-app.softn
 
 ---
 
+## Technical reference
+
 <details>
-<summary><strong>Deep Technical Reference — Architecture, v1 Language, 107 Components, ZIPP, XDB, Audio/3D, Hosting, Demos &amp; Security</strong></summary>
+<summary><strong>Architecture, the .ui language, 107 components, ZIPP, XDB, demos and security</strong></summary>
 
 ## Architecture Overview
 
@@ -398,8 +385,8 @@ Supports two-way `:bind={value}`, event modifiers (`.prevent`, `.stop`, `.self`,
 
 ## Scripting Engine (ZIPP) & XDB
 
-- **Engine pinning:** The compiled ZIPP WASM modules live outside git and are installed into `packages/@softn/core/wasm-zipp/` from the release tagged in `apps/softn-host-rust/Cargo.toml` (`ZIPP v0.0.54`), verified against `SHA256SUMS` (`npm run fetch:zipp` / `npm run fetch:zipp -- --check`).
-- **Tiers:** Lite JS (~818 KiB Brotli), full JS + Python (`javascript-python-base`, ~1.89 MB Brotli), JS-only variant for FormLogic (`wasm-zipp-web/`), and optional on-demand Torch package (`wasm-zipp-torch/`).
+- **Engine pinning:** The compiled ZIPP WASM modules live outside git and are installed into `packages/@softn/core/wasm-zipp/` from the release tagged in `apps/softn-host-rust/Cargo.toml` (`ZIPP v0.0.55`), verified against `SHA256SUMS` (`npm run fetch:zipp` / `npm run fetch:zipp -- --check`).
+- **Tiers:** Lite JS (~835 KiB Brotli), full JS + Python (`javascript-python-base`, ~1.92 MB Brotli), JS-only variant for FormLogic (`wasm-zipp-web/`), and optional on-demand Torch package (`wasm-zipp-torch/`).
 - **XDB:** Synchronous local-first reactive collections (`db.create`, `db.query`, `db.update`, `db.delete`, `db.startSync`) backed by IndexedDB in the browser and `crates/softn-xdb` (SQLite + CRDT sync) on native hosts.
 - **Media, Games & `accel`:** Includes bundle audio (`softn.audio.*`), capability-gated 16-bit WAV `<Microphone>` / `softn.mic.*`, `<Loop frame>`, `<Controls>`, `<DPad>`, `<PixelCanvas>`, gapless `<AudioStream>`, `<Scene3D>`, and closed-arithmetic host acceleration (`accel.*`) for emulators such as SoftDOS.
 
@@ -445,7 +432,7 @@ Downloadable demo bundles are pinned in `apps/softn-web/public/demos/index.json`
 
 | Layer | Protection |
 | :--- | :--- |
-| **VM Sandboxing** | ZIPP (`v0.0.54`) WASM / Rust `safe-sandbox` VM — no `eval()`, no `new Function()`, no native OS PHP/Python/shell execution, no ambient host access. |
+| **VM Sandboxing** | ZIPP (`v0.0.55`) WASM / Rust `safe-sandbox` VM — no `eval()`, no `new Function()`, no native OS PHP/Python/shell execution, no ambient host access. |
 | **Backend Sandboxing** | Both local Worker backends (`LocalBackendTransport`) and multi-user server backends (`softn-api`, `softn-server`, `softn-host-php`) execute strictly inside ZIPP `safe-sandbox` against scoped SQLite. |
 | **Bridge & DOM Isolation** | Controlled `window`/`navigator` bridges; v2 containers mount UI inside a closed `ShadowRoot`; optional extension runtimes run in separate Workers with explicit capability gates. |
 | **Storage & Archive Safety** | Per-app storage prefixes and IndexedDB databases; ZIP extraction rejects traversal (`../`), absolute paths, null bytes, duplicate entries, and parser differentials. |
@@ -455,7 +442,7 @@ Downloadable demo bundles are pinned in `apps/softn-web/public/demos/index.json`
 
 ---
 
-## Development & Testing
+## Development and testing
 
 ### Common Commands
 

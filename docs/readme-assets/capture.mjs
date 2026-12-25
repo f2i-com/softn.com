@@ -49,16 +49,14 @@ try {
 
   const runtime = await context.newPage();
   await runtime.setViewportSize({ width: 1440, height: 1000 });
+  await runtime.emulateMedia({ colorScheme: 'dark' });
   await runtime.goto(`${runtimeUrl}?open=${encodeURIComponent(fixturePath)}`);
   await expect(runtime.getByLabel('Total tasks', { exact: true })).toHaveText('5');
-  await runtime.getByRole('button', { name: 'Back to the runtime. The app keeps running.', exact: true }).click();
-  await runtime.getByRole('button', { name: 'Switch to dark mode', exact: true }).click();
-  await runtime.getByRole('region', { name: 'Running now', exact: true }).getByRole('button', { name: 'Fieldnotes', exact: true }).click();
   await expect(runtime.locator('.fn')).toHaveCSS('background-color', 'rgb(23, 32, 25)');
   await capture(runtime, 'app-dark.jpg');
 
+  await runtime.getByRole('button', { name: 'Hide bar', exact: true }).click();
   await runtime.setViewportSize({ width: 390, height: 844 });
-  await runtime.getByRole('button', { name: 'Hide the app bar', exact: true }).click();
   await expect(runtime.getByRole('heading', { name: 'Make space for what matters.', exact: true })).toBeVisible();
   expect(await runtime.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
   await capture(runtime, 'app-mobile.jpg');

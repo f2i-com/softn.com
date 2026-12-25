@@ -1,17 +1,42 @@
 # README screenshots
 
-Direct screenshots of the real SoftN AI Studio, Builder, and Runtime.
+Direct screenshots of the real SoftN Agent, Builder, Game Studio and Runtime, and
+frames of the example games. No picture is retouched or composited.
+
+## Example games and Game Studio
+
+The games are the ones in [`examples/game-studio`](../../examples/game-studio). They play
+themselves behind their titles. Each picture is one frame of the game's own canvas, cut to
+the part that moves.
+
+| Asset | Pixels | View |
+| :---- | :----- | :--- |
+| `game-offshore.jpg`, `game-snowcap-sprint.jpg`, `game-dune-rally.jpg`, `game-skyport.jpg`, `game-tilt-garden.jpg`, `game-motor-works.jpg`, `game-cargo-drop.jpg` | 1120 × 630 | A frame of the game, packed as it is for the website. |
+| `game-studio.jpg` | 2160 × 1350 | Game Studio with Maple Shrine, the scene it opens with. |
+| `game-studio-skyport.jpg` | 2160 × 1350 | Game Studio with Skyport from its examples. |
+
+Reproduce with a build that has the examples in it. The games are drawn on the graphics
+card, and the script takes the frames at fixed seconds, so no two runs give quite the same:
+
+```sh
+npm run build:site -- --with-demos
+node scripts/dev/serve-topology.mjs --root dist --port 1420
+SOFTN_E2E_URL=http://127.0.0.1:1420 node docs/readme-assets/capture-games.mjs
+```
+
+Names after the command take only those pictures: `Offshore`, `studio`. `CAPTURE_TO` puts
+them in another folder.
 
 ## Full-stack browser sandbox (`Order Desk`)
 
 Captured from a self-contained full-stack PHP 8 + SQLite 3 v2 Web Container
-running inside SoftN AI Studio completely in the browser (no backend server):
+running inside SoftN Agent completely in the browser (no backend server):
 
 | Asset | Pixels | View |
 | :---- | :----- | :--- |
-| `fullstack-preview.jpg` | 2160 × 1380 | Studio Preview running `Order Desk` live on PHP 8.4 (ZIPP WASM) + XDB SQLite 3 after submitting a real `POST /api/orders` record, with the project tree open on the left. |
-| `fullstack-backend-code.jpg` | 2160 × 1380 | Studio Code view showing `backend/index.php` (`new PDO('sqlite:app.db')`) alongside the frontend and schema files. |
-| `fullstack-sqlite-data.jpg` | 2160 × 1380 | Studio Data tab showing the built-in SQLite / XDB Explorer browsing the `orders` table (`Browse`, `Structure`, `Insert`, `SQL`, `Sync to SQL`, `Download .db`). |
+| `fullstack-preview.jpg` | 2160 × 1380 | Preview running `Order Desk` live on PHP 8.4 (ZIPP WASM) + XDB SQLite 3 after submitting a real `POST /api/orders` record, with the project tree open on the left. |
+| `fullstack-backend-code.jpg` | 2160 × 1380 | Code view showing `backend/index.php` (`new PDO('sqlite:app.db')`) alongside the frontend and schema files. |
+| `fullstack-sqlite-data.jpg` | 2160 × 1380 | Data view with the `orders` table (`Browse`, `Structure`, `Add a row`, `SQL`, `Write to SQL file`, `Download .db`). |
 
 Reproduce after `npm run build:site` (serves `dist/` directly, or set `STUDIO_URL`):
 
