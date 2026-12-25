@@ -60,7 +60,7 @@ import { StudioOrigin } from './components/toolbar/StudioOrigin';
 import { useUnsavedChanges } from './hooks/useUnsavedChanges';
 import { useRecoveryCopy } from './hooks/useRecoveryCopy';
 import { recoveryOf } from './utils/recoveryCopy';
-import { SESSION_ASSETS_KEY, joinStoredSession } from './utils/storedAssets';
+import { SESSION_ASSETS_KEY, fetchAssetsApart, joinStoredSession } from './utils/storedAssets';
 import { readLocalStorage } from './utils/safeStorage';
 import { useExclusiveAction } from './hooks/useExclusiveAction';
 import { useWorkspaceShortcuts } from './hooks/useWorkspaceShortcuts';
@@ -1188,7 +1188,11 @@ function App() {
                   onContinue: () => {
                     const raw = earlier.back();
                     if (raw === null) toast.error(`${earlier.name} could not be opened from here. It is under Recovery in the Download window.`);
-                    else restoreSession(raw);
+                    else {
+                      const files = fetchAssetsApart(raw, readLocalStorage(SESSION_ASSETS_KEY));
+                      if (files) void files.then(() => restoreSession(raw));
+                      else restoreSession(raw);
+                    }
                   },
                 }}
               />

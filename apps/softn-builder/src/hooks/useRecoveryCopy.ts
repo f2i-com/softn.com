@@ -120,15 +120,26 @@ export function useRecoveryCopy(view: ViewMode, enabled = true, open = false): v
       }
       const outcome = writeRecoveryCopy({ view: viewRef.current, unsaved });
       if (outcome.kind === 'written') {
-        kept = { projectId: outcome.projectId, revision: outcome.revision, copy: outcome.assets === 'kept' ? 'saved' : 'partly' };
+        kept = { projectId: outcome.projectId, revision: outcome.revision, copy: outcome.assets === 'kept' ? 'saved' : outcome.later ? 'saving' : 'partly' };
         ownCopy = unsaved;
         toldFailure = false;
-        if (!unsaved && outcome.assets === 'left-out') {
+        const written = kept;
+        const without = () => {
+          written.copy = 'partly';
+          if (unsaved) return;
           // Come back to, it would be the app without its pictures, and this copy is the only thing gone.
           forgetReplacedSession();
-          kept.copy = 'failed';
-        }
+          written.copy = 'failed';
+        };
+        if (outcome.assets === 'left-out' && !outcome.later) without();
         say(kept.copy);
+        void outcome.later?.then((there) => {
+          // A copy written since then speaks for itself.
+          if (kept !== written) return;
+          if (there) written.copy = 'saved';
+          else without();
+          if (timer === null) settle();
+        });
         if (outcome.setAside !== undefined) {
           useNotificationStore.getState().addNotification({ type: 'info', message: setAsideWords(outcome.setAside), duration: 15000 });
         }

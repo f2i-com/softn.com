@@ -173,7 +173,8 @@ function assetsWithBundle(raw: string, assetsRaw: string | null, bundle: Readonl
 function lostAssets(raw: string, joined: string): string[] {
   try {
     const refs = ((JSON.parse(raw) as { files?: { assetRefs?: unknown } }).files?.assetRefs ?? []) as Array<[string, AssetRef]>;
-    const held = new Set((((JSON.parse(joined) as { files?: { assetFiles?: unknown } }).files?.assetFiles ?? []) as Array<[string, unknown]>).map(([id]) => id));
+    const whole = JSON.parse(joined) as { files?: { assetFiles?: Array<[string, unknown]>; logicFiles?: Array<[string, unknown]> }; source?: { extraEntries?: Array<[string, string]> } };
+    const held = new Set([...(whole.files?.assetFiles ?? []).map(([id]) => id), ...(whole.files?.logicFiles ?? []).map(([id]) => `text:${id}`), ...(whole.source?.extraEntries ?? []).map(([path]) => `extra:${path}`)]);
     return refs.filter((entry) => Array.isArray(entry) && !held.has(entry[0]) && typeof entry[1]?.bundlePath === 'string').map((entry) => entry[1].bundlePath!);
   } catch {
     return [];

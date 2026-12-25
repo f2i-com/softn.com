@@ -17,6 +17,7 @@ import App from './App';
 import { AppBoundary } from './components/AppBoundary';
 import { startBlankProject } from './utils/newProject';
 import { useProjectStore } from './stores/projectStore';
+import { filesOfStoredSession } from './utils/openProject';
 import { awaitZippGlue, awaitZippWasmSource, cacheUncontrolledZippEngine, configureZippTorchSource } from '@softn/core/authoring';
 import { hostedEngineSource, hostedGlueSource, isHostedEditor } from '@softn/editor-shared/hostedEditor';
 import { keepPreviewEngines } from '@softn/editor-shared/keepPreviewEngines';
@@ -53,7 +54,7 @@ if (!agentRequested && !isHostedEditor() && initialProject.revision === 0 && !in
   startBlankProject();
 }
 
-ReactDOM.createRoot(document.getElementById('root')!).render(
+const show = () => ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
     <DndProvider backend={HTML5Backend}>
       <AppBoundary>
@@ -62,3 +63,7 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
     </DndProvider>
   </React.StrictMode>
 );
+// The files of a large project are in the browser's database, and the page puts its session together at once.
+const files = isHostedEditor() ? null : filesOfStoredSession();
+if (files) void Promise.race([files, new Promise((resolve) => setTimeout(resolve, 15_000))]).finally(show);
+else show();

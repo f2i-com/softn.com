@@ -6,8 +6,8 @@ import { butterflySource } from '../../../softn-game/src/butterfly';
 import { useFilesStore } from '../stores/filesStore';
 import { buildProjectBundle } from './buildProjectBundle';
 import { loadBundle } from './bundleLoader';
-import { captureSession, commitProjectSnapshot, prepareProjectSnapshot, prepareSessionSnapshot } from './openProject';
-import { captureAssets, joinStoredSession, SESSION_ASSETS_KEY, storeAssets } from './storedAssets';
+import { captureSession, commitProjectSnapshot, prepareProjectSnapshot, prepareSessionSnapshot, projectAssets } from './openProject';
+import { joinStoredSession, SESSION_ASSETS_KEY, storeAssets } from './storedAssets';
 
 const digest = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
 
@@ -38,10 +38,11 @@ it('keeps linked Game Studio levels, models, backend and remote grants across a 
 
   // Builder's autosave stores large assets separately from the rest of a session.
   const storage = new Map<string, string>();
-  storeAssets({ setItem: (key, value) => storage.set(key, value) }, captureAssets(useFilesStore.getState().assetFiles));
+  storeAssets({ setItem: (key, value) => storage.set(key, value) }, projectAssets());
   const session = JSON.stringify(captureSession('preview', { assets: 'apart' }));
   const joined = joinStoredSession(session, storage.get(SESSION_ASSETS_KEY) ?? null);
-  expect(joined.assets).toEqual({ total: 1, missing: 0 });
+  // The picture, and the two large files Builder keeps beside the project.
+  expect(joined.assets).toEqual({ total: 3, missing: 0 });
   commitProjectSnapshot(prepareSessionSnapshot(joined.raw));
 
   // A pinned remote level URL uses a SHA-256 of the ZIP itself.
@@ -55,7 +56,7 @@ it('keeps linked Game Studio levels, models, backend and remote grants across a 
     expect(archive.readBytes('assets/palette.bin')).toEqual(binary);
     expect(digest(archive.readBytes('levels/garden.softn')!)).toBe(digest(child));
     expect(JSON.parse(archive.readText('permission.json')!).permissions.net.allowed_hosts).toEqual(['levels.example.org']);
-    expect(projectFromBundle(restored)).toEqual({ ...projectFromBundle(input), code });
+    expect(projectFromBundle(restored)).toEqual({ ...projectFromBundle(input), code, files: { 'assets/palette.bin': binary } });
   } finally {
     vi.useRealTimers();
   }

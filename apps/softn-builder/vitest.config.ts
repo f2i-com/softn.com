@@ -8,6 +8,7 @@ export default defineWorkspaceTest({
   resolve: {
     alias: {
       '@softn/game': gameSdk,
+      '@softn/core/parser': path.resolve(import.meta.dirname, '../../packages/@softn/core/src/parser/index.ts'),
       '@softn/core/authoring': path.resolve(import.meta.dirname, '../../packages/@softn/core/src/authoring.ts'),
       '@softn/core/web-host': path.resolve(import.meta.dirname, '../../packages/@softn/core/src/web-host.ts'),
       '@softn/core/renderer': path.resolve(import.meta.dirname, '../../packages/@softn/core/src/renderer/index.ts'),

@@ -43,7 +43,7 @@ import { base64ToBytes, bytesToBase64 } from './base64';
 import { isObject } from './values';
 import { inferRelationships, validRelationships } from './schemaRelationships';
 import { encodeAsset, decodeAsset, type SerializedAssetFile } from './sessionAssets';
-import { SESSION_ASSETS_HEAD_KEY, SESSION_ASSETS_KEY, captureAssets, joinStoredSession, type AssetRef } from './storedAssets';
+import { SESSION_ASSETS_HEAD_KEY, SESSION_ASSETS_KEY, assetsApart, captureAssets, extraAssetId, fetchAssetsApart, joinStoredSession, textsApart, type AssetRef, type CapturedAssets } from './storedAssets';
 import { freshIdentity, type RecordIdentity, type XdbRecordEnvelope } from './xdbFormat';
 import { readLocalStorage, removeLocalStorage } from './safeStorage';
 import { describeMigrations, migrateElements } from './propMigrations';
@@ -131,6 +131,7 @@ export interface BuilderSession {
     manifest: Record<string, unknown> | null;
     /** Base64. Absent in sessions written before it was kept. */
     manifestBytes?: string | null;
+    /** Base64: empty for a large one that `files.assetRefs` names, until the two are joined. */
     extraEntries: [string, string][];
     mainFileId: string | null;
     xdbPaths: [string, string][];
@@ -620,6 +621,13 @@ export function commitProjectSnapshot(snapshot: ProjectSnapshot): void {
   }
 }
 
+/** What a session's text names and does not hold (utils/storedAssets.ts), as the project stands. */
+export function projectAssets(): CapturedAssets {
+  const { assetFiles, logicFiles } = useFilesStore.getState();
+  const { source, isDirty } = useProjectStore.getState();
+  return captureAssets(assetFiles, source.extraEntries, textsApart(logicFiles, !isDirty));
+}
+
 /**
  * The session as the stores stand, for the recovery record. Synchronous,
  * so a save that captured a revision a moment ago writes that revision.
@@ -636,6 +644,7 @@ export function captureSession(view: ViewMode, options: { assets?: 'inline' | 'a
   const schemaState = useSchemaStore.getState();
   const filesState = useFilesStore.getState();
   const apart = options.assets === 'apart';
+  const texts = apart ? textsApart(filesState.logicFiles, !projectState.isDirty) : new Map<string, never>();
   return {
     savedAt: new Date().toISOString(),
     projectId: projectState.projectId,
@@ -663,16 +672,16 @@ export function captureSession(view: ViewMode, options: { assets?: 'inline' | 'a
         // What the file was read as is the editor's own, and is not kept: it holds the page a second time.
         { ...file, baseline: undefined, elements: Array.from(file.elements.entries()) },
       ]),
-      logicFiles: Array.from(filesState.logicFiles.entries()),
+      logicFiles: Array.from(filesState.logicFiles.entries()).map(([id, file]) => [id, texts.has(id) ? { ...file, content: '' } : file]),
       assetFiles: apart ? [] : Array.from(filesState.assetFiles.entries()).map(([id, asset]) => [id, encodeAsset(asset)] as [string, SerializedAssetFile]),
-      ...(apart ? { assetRefs: captureAssets(filesState.assetFiles).refs } : {}),
+      ...(apart ? { assetRefs: projectAssets().refs } : {}),
       activeFileId: filesState.activeFileId,
       openTabs: filesState.openTabs,
     },
     source: {
       manifest: projectState.source.manifest,
       manifestBytes: projectState.source.manifestBytes ? bytesToBase64(projectState.source.manifestBytes) : null,
-      extraEntries: Array.from(projectState.source.extraEntries.entries()).map(([path, bytes]) => [path, bytesToBase64(bytes)]),
+      extraEntries: Array.from(projectState.source.extraEntries.entries()).map(([path, bytes]) => [path, apart && extraAssetId(path, bytes) !== null ? '' : bytesToBase64(bytes)]),
       mainFileId: projectState.source.mainFileId,
       xdbPaths: Array.from(projectState.source.xdbPaths.entries()),
       // The .xdb files as they came are not here: a session is written again
@@ -773,6 +782,15 @@ export function readQuarantinedSession(): QuarantinedSession | null {
   return { quarantinedAt: '', error: RECOVERY_UNREAD, payload: raw };
 }
 
+/** As the page starts: the files of the stored session that are in the browser's database, if any (storedAssets.ts). */
+export function filesOfStoredSession(): Promise<void> | null {
+  try {
+    return assetsApart(window.localStorage, readLocalStorage(SESSION_STORAGE_KEY), readQuarantinedSession()?.payload ?? null);
+  } catch {
+    return null;
+  }
+}
+
 /** Whether Recovery keeps a session, as the Download window shows it: one test, wherever it is asked. */
 function recoveryKeepsOne(): boolean {
   return readQuarantinedSession() !== null;
@@ -811,6 +829,7 @@ export async function exportQuarantinedSession(shown: Pick<QuarantinedSession, '
   const name = `softn-builder-session-${record.quarantinedAt.replace(/[:.]/g, '-') || 'quarantined'}.json`;
   // Whole: the session with the assets that were set aside with it put back into it.
   const assets = readLocalStorage(QUARANTINE_ASSETS_KEY);
+  await fetchAssetsApart(record.payload, assets);
   const payload = assets === null ? record.payload : joinStoredSession(record.payload, assets).raw;
   if (isDesktop()) {
     await saveDesktopFile(new TextEncoder().encode(payload), name, undefined, 'recovery');

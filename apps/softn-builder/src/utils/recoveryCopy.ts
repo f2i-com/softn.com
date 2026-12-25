@@ -38,9 +38,10 @@
 import { useFilesStore } from '../stores/filesStore';
 import { useProjectStore } from '../stores/projectStore';
 import { flushCanvasToActiveFile } from './buildProjectBundle';
-import { captureSession, recoveryOf, setAsideBeforeWriting, SESSION_STORAGE_KEY, type BuilderSession, type RecoveryMark, type ViewMode } from './openProject';
+import { captureSession, projectAssets, recoveryOf, setAsideBeforeWriting, SESSION_STORAGE_KEY, type BuilderSession, type RecoveryMark, type ViewMode } from './openProject';
 import { notePersistedRevision } from './saveProject';
-import { TAB_ID, captureAssets, missingAssetsSentence, storeAssets, type AssetStore, type AssetsKept } from './storedAssets';
+import { NEVER_FITS, TAB_ID, extraAssetId, missingAssetsSentence, storeAssets, storeAssetsApart, type AssetStore, type AssetsKept } from './storedAssets';
+import { contentStoreHere } from './assetContents';
 
 /** A small record of which tab wrote the copy last, so another tab hears of it without reading the copy. */
 export const RECOVERY_OWNER_KEY = 'softn.builder.session.owner.v1';
@@ -50,8 +51,11 @@ export { TAB_ID, recoveryOf, type RecoveryMark };
 export type RecoverySession = BuilderSession & { recovery?: RecoveryMark };
 
 export type RecoveryWrite =
-  /** `setAside`: the project whose unsaved work this copy would have replaced, kept in Recovery. */
-  | { kind: 'written'; projectId: string; revision: number; assets: 'kept' | 'left-out'; setAside?: string }
+  /**
+   * `setAside`: the project whose unsaved work this copy would have replaced, kept in Recovery.
+   * `later`: the assets are on their way to the browser's database, and whether they got there.
+   */
+  | { kind: 'written'; projectId: string; revision: number; assets: 'kept' | 'left-out'; later?: Promise<boolean>; setAside?: string }
   /**
    * Nothing written: the store holds `keeping`'s unsaved work, which could not be set aside (no room for a second
    * copy of it, or Recovery already holds another), and this copy would have written over it. Asked again at the
@@ -70,8 +74,6 @@ export interface RecoveryDeps {
   unsaved?: boolean;
 }
 
-/** More bytes than any browser's store takes of a page, written as text: not made ready only to be refused. */
-const NEVER_FITS = 8_000_000;
 /** The characters a browser's store takes of a page, all of its entries together. */
 const STORE_CHARACTERS = 5_000_000;
 
@@ -86,15 +88,16 @@ export function writeRecoveryCopy(deps: RecoveryDeps): RecoveryWrite {
   try {
     (deps.flush ?? flushCanvasToActiveFile)();
     const storage = deps.storage ?? window.localStorage;
-    // Files the Builder does not show are in the text. The assets are not, and a project just opened is kept with them or not at all.
+    // Small files the Builder does not show are in the text. The assets are not, and a project just opened is kept with them or not at all.
     const { extraEntries } = useProjectStore.getState().source;
-    const assetFiles = deps.unsaved === false ? [...useFilesStore.getState().assetFiles.values()].map((asset) => asset.data) : [];
-    if (bytesIn(extraEntries.values()) + bytesIn(assetFiles) > NEVER_FITS) return { kind: 'failed', error: new Error('The project is larger than the browser’s store.'), large: true };
+    const assetFiles = deps.unsaved === false && !contentStoreHere() ? [...useFilesStore.getState().assetFiles.values()].map((asset) => asset.data) : [];
+    const extras = [...extraEntries].filter(([path, bytes]) => !contentStoreHere() || extraAssetId(path, bytes) === null).map(([, bytes]) => bytes);
+    if (bytesIn(extras) + bytesIn(assetFiles) > NEVER_FITS) return { kind: 'failed', error: new Error('The project is larger than the browser’s store.'), large: true };
     // The first write since a link opened a project over work that was not saved: set aside, or nothing is written.
     const before = setAsideBeforeWriting(storage);
     if (before.kind === 'held') return { kind: 'held', keeping: before.keeping, reason: before.reason };
     const setAside = before.kind === 'set-aside' ? before.name : undefined;
-    const assets = captureAssets(useFilesStore.getState().assetFiles);
+    const assets = projectAssets();
     const session: RecoverySession = {
       ...captureSession(deps.view, { assets: 'apart' }),
       ...(deps.unsaved === false ? {} : { recovery: { tab: TAB_ID, unsaved: true, assets: 'kept' } }),
@@ -109,6 +112,7 @@ export function writeRecoveryCopy(deps: RecoveryDeps): RecoveryWrite {
     // Then the assets, when they are not the set the store has. Refused, the
     // text is kept all the same, and the offer says what is not in it.
     const kept = storeAssets(storage, assets).kind === 'refused' ? 'left-out' : 'kept';
+    const later = kept === 'left-out' ? storeAssetsApart(storage, assets) : null;
     try {
       storage.setItem(RECOVERY_OWNER_KEY, JSON.stringify({ tab: TAB_ID, savedAt: session.savedAt }));
     } catch {
@@ -116,12 +120,12 @@ export function writeRecoveryCopy(deps: RecoveryDeps): RecoveryWrite {
     }
     const project = useProjectStore.getState();
     // A project just opened is kept whole or not at all.
-    if (kept === 'left-out' && deps.unsaved === false && text.length + (bytesIn(assetFiles) * 4) / 3 > STORE_CHARACTERS) {
+    if (kept === 'left-out' && later === null && deps.unsaved === false && text.length + (bytesIn(assetFiles) * 4) / 3 > STORE_CHARACTERS) {
       return { kind: 'failed', error: new Error('The project is larger than the browser’s store.'), large: true };
     }
     // A save that began before this and ends after it leaves this copy alone (saveProject.ts).
     notePersistedRevision(session.projectId ?? project.projectId, session.revision ?? project.revision);
-    return { kind: 'written', projectId: session.projectId ?? project.projectId, revision: session.revision ?? project.revision, assets: kept, ...(setAside === undefined ? {} : { setAside }) };
+    return { kind: 'written', projectId: session.projectId ?? project.projectId, revision: session.revision ?? project.revision, assets: kept, ...(later === null ? {} : { later }), ...(setAside === undefined ? {} : { setAside }) };
   } catch (error) {
     return { kind: 'failed', error };
   }

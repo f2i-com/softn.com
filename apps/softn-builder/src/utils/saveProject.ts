@@ -43,9 +43,9 @@ import { useProjectStore } from '../stores/projectStore';
 import { useFilesStore } from '../stores/filesStore';
 import { exportBundleToFile, saveBundleToFile } from './bundleExporter';
 import { buildProjectBundle, bundleFileName, flushCanvasToActiveFile } from './buildProjectBundle';
-import { captureSession, setAsideBeforeWriting, setAsideWords, SESSION_STORAGE_KEY, type BuilderSession, type ViewMode } from './openProject';
+import { captureSession, projectAssets, setAsideBeforeWriting, setAsideWords, SESSION_STORAGE_KEY, type BuilderSession, type ViewMode } from './openProject';
 import type { BundleFileHandle } from './desktop';
-import { captureAssets, storeAssets, type AssetStore, type CapturedAssets } from './storedAssets';
+import { storeAssets, storeAssetsApart, type AssetStore, type CapturedAssets } from './storedAssets';
 import { captureSavedPoint, forgetSavedPoint, keepSavedPoint, type SavedPoint } from './savedPoint';
 import { requestHostedSave } from '@softn/editor-shared/hostedEditor';
 
@@ -150,7 +150,7 @@ export async function saveProject(deps: SaveDeps): Promise<SaveOutcome> {
     kept = captureSavedPoint();
     // The assets as they are now, with the text that names them: written
     // together when the file is done, whatever the project holds by then.
-    assets = captureAssets(useFilesStore.getState().assetFiles);
+    assets = projectAssets();
     bundlePromise = build();
   } catch (error) {
     // Invalid or unserializable project state is a reported save failure,
@@ -232,7 +232,7 @@ export async function saveProject(deps: SaveDeps): Promise<SaveOutcome> {
       sessionStored = true;
       // The text first: a store that then refuses the assets has still kept it.
       // A set the store refused while the work went on is asked for again here.
-      sessionAssets = storeAssets(storage, assets, { again: true }).kind === 'refused' ? 'left-out' : 'kept';
+      sessionAssets = storeAssets(storage, assets, { again: true }).kind !== 'refused' || (await storeAssetsApart(storage, assets)) ? 'kept' : 'left-out';
     } catch (e) {
       if (e instanceof HeldSession) sessionHeld = { keeping: e.keeping, reason: e.reason };
       else sessionError = e;

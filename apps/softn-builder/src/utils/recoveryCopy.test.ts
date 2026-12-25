@@ -95,6 +95,24 @@ describe('the copy of unsaved work', () => {
     expect(useProjectStore.getState().name).toBe('Field Notes');
   });
 
+  it('names a large file kept beside the project as it does an asset, and puts it back in its place', () => {
+    const extraEntries = new Map([['notes.txt', new Uint8Array(20).fill(65)], ['land/north.bin', new Uint8Array(90_000).fill(3)], ['last.txt', new Uint8Array(5).fill(66)]]);
+    useProjectStore.getState().setSource({ ...useProjectStore.getState().source, extraEntries });
+    edit();
+    expect(writeRecoveryCopy({ view: 'design' })).toMatchObject({ kind: 'written', assets: 'kept' });
+    expect(stored()!.length).toBeLessThan(60_000);
+    const joined = joinStoredSession(stored()!, window.localStorage.getItem(SESSION_ASSETS_KEY));
+    expect(joined.assets).toEqual({ total: 1, missing: 0 });
+    const copy = prepareSessionSnapshot(joined.raw);
+    expect([...copy.project.source.extraEntries].map(([path, bytes]) => [path, bytes.byteLength, bytes[0]])).toEqual([['notes.txt', 20, 65], ['land/north.bin', 90_000, 3], ['last.txt', 5, 66]]);
+    if (copy.files.kind !== 'state') throw new Error('a stored session comes back as the files it held');
+    expect(copy.files.assetFiles.size).toBe(0);
+    // Without its bytes it is not in the project as an empty file, and is counted.
+    const without = joinStoredSession(stored()!, null);
+    expect(without.assets).toEqual({ total: 1, missing: 1 });
+    expect([...prepareSessionSnapshot(without.raw).project.source.extraEntries.keys()]).toEqual(['notes.txt', 'last.txt']);
+  });
+
   it('names the project\'s assets and holds none of them: they are a record of their own, put back when it is restored', () => {
     asset('small.png', 2000);
     edit();
