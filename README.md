@@ -7,7 +7,7 @@
 **Web apps and games in one file. They run in a sandbox, right in your browser.**
 
 [![Core License: Apache-2.0](https://img.shields.io/badge/Core_License-Apache_2.0-35e0c0?style=flat-square)](LICENSE)
-[![ZIPP Engine](https://img.shields.io/badge/ZIPP-v0.0.55-ff8a4c?style=flat-square)](https://github.com/f2i-com/zipp.org)
+[![ZIPP Engine](https://img.shields.io/badge/ZIPP-v0.0.56-ff8a4c?style=flat-square)](https://github.com/f2i-com/zipp.org)
 [![XDB SQLite WASM](https://img.shields.io/badge/XDB_SQLite_3-v0.1.4-4c9aff?style=flat-square)](crates/softn-xdb)
 [![Node](https://img.shields.io/badge/Node-%3E%3D24.19-8b94a2?style=flat-square)](package.json)
 
@@ -385,7 +385,7 @@ Supports two-way `:bind={value}`, event modifiers (`.prevent`, `.stop`, `.self`,
 
 ## Scripting Engine (ZIPP) & XDB
 
-- **Engine pinning:** The compiled ZIPP WASM modules live outside git and are installed into `packages/@softn/core/wasm-zipp/` from the release tagged in `apps/softn-host-rust/Cargo.toml` (`ZIPP v0.0.55`), verified against `SHA256SUMS` (`npm run fetch:zipp` / `npm run fetch:zipp -- --check`).
+- **Engine pinning:** The compiled ZIPP WASM modules live outside git and are installed into `packages/@softn/core/wasm-zipp/` from the release tagged in `apps/softn-host-rust/Cargo.toml` (`ZIPP v0.0.56`), verified against `SHA256SUMS` (`npm run fetch:zipp` / `npm run fetch:zipp -- --check`).
 - **Tiers:** Lite JS (~835 KiB Brotli), full JS + Python (`javascript-python-base`, ~1.92 MB Brotli), JS-only variant for FormLogic (`wasm-zipp-web/`), and optional on-demand Torch package (`wasm-zipp-torch/`).
 - **XDB:** Synchronous local-first reactive collections (`db.create`, `db.query`, `db.update`, `db.delete`, `db.startSync`) backed by IndexedDB in the browser and `crates/softn-xdb` (SQLite + CRDT sync) on native hosts.
 - **Media, Games & `accel`:** Includes bundle audio (`softn.audio.*`), capability-gated 16-bit WAV `<Microphone>` / `softn.mic.*`, `<Loop frame>`, `<Controls>`, `<DPad>`, `<PixelCanvas>`, gapless `<AudioStream>`, `<Scene3D>`, and closed-arithmetic host acceleration (`accel.*`) for emulators such as SoftDOS.
@@ -432,7 +432,7 @@ Downloadable demo bundles are pinned in `apps/softn-web/public/demos/index.json`
 
 | Layer | Protection |
 | :--- | :--- |
-| **VM Sandboxing** | ZIPP (`v0.0.55`) WASM / Rust `safe-sandbox` VM — no `eval()`, no `new Function()`, no native OS PHP/Python/shell execution, no ambient host access. |
+| **VM Sandboxing** | ZIPP (`v0.0.56`) WASM / Rust `safe-sandbox` VM — no `eval()`, no `new Function()`, no native OS PHP/Python/shell execution, no ambient host access. |
 | **Backend Sandboxing** | Both local Worker backends (`LocalBackendTransport`) and multi-user server backends (`softn-api`, `softn-server`, `softn-host-php`) execute strictly inside ZIPP `safe-sandbox` against scoped SQLite. |
 | **Bridge & DOM Isolation** | Controlled `window`/`navigator` bridges; v2 containers mount UI inside a closed `ShadowRoot`; optional extension runtimes run in separate Workers with explicit capability gates. |
 | **Storage & Archive Safety** | Per-app storage prefixes and IndexedDB databases; ZIP extraction rejects traversal (`../`), absolute paths, null bytes, duplicate entries, and parser differentials. |

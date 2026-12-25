@@ -21,7 +21,7 @@ section here. Write the section before tagging. Headings are the tag
 - **Scripts that import each other in a circle** see each other's names as they are now, also where one of them gives a name out again under its own.
 - **Builder** keeps projects of any size over a reload, and its preview shows the fonts an app brings.
 - **Publishing from `www.softn.com`** works as from `softn.com`. The page opened, and the upload was refused at its end. A site of your own that answers at both names has the same.
-- Uses **[ZIPP v0.0.55](https://github.com/f2i-com/zipp.org/releases/tag/v0.0.55)**, up from v0.0.54. Leaving a loop early no longer hangs when closing its iterator fails, and classes made more than once, private names and half characters in property names give the right results. Classes, `async` code, iterators, arrays and strings run faster, and so do Python's hot loops.
+- Uses **[ZIPP v0.0.56](https://github.com/f2i-com/zipp.org/releases/tag/v0.0.56)**, up from v0.0.54. Leaving a loop early no longer hangs when closing its iterator fails, and classes made more than once, private names and half characters in property names give the right results. Classes, `async` code, iterators, arrays and strings run faster, and so do Python's hot loops.
 
 ## v0.0.64
 

@@ -259,18 +259,18 @@ as `zipp-torch/`, and every copy of the package in it, found by its exports,
 must be the recorded one.
 
 The following sizes are the staged `.wasm` and `.wasm.br` modules pinned in this
-repository for ZIPP v0.0.55. They exclude the SoftN shell, application source and assets.
-[ZIPP v0.0.55 downloads](https://github.com/f2i-com/zipp.org/releases/tag/v0.0.55)
+repository for ZIPP v0.0.56. They exclude the SoftN shell, application source and assets.
+[ZIPP v0.0.56 downloads](https://github.com/f2i-com/zipp.org/releases/tag/v0.0.56)
 
 | ZIPP module | Use | Wasm bytes | Brotli bytes |
 | --- | --- | ---: | ---: |
-| `javascript-lite` | Default for web starters | 2,815,255 | 854,553 |
-| `javascript` | JavaScript-only runtime option | 4,433,569 | 1,282,899 |
-| `javascript-typescript` | Web apps using TypeScript | 4,765,560 | 1,357,934 |
-| `javascript-rust` | Embedded Rust container backend | 6,396,896 | 1,755,495 |
-| `javascript-php` | Embedded PHP container backend | 6,204,115 | 1,667,384 |
-| `javascript-python-base` | Full engine, loaded on demand | 7,357,096 | 1,917,857 |
-| `torch-package` | Optional package for Python apps that declare torch | 2,163,382 | 403,376 |
+| `javascript-lite` | Default for web starters | 2,815,076 | 854,837 |
+| `javascript` | JavaScript-only runtime option | 4,433,572 | 1,282,812 |
+| `javascript-typescript` | Web apps using TypeScript | 4,765,507 | 1,357,432 |
+| `javascript-rust` | Embedded Rust container backend | 6,396,870 | 1,755,017 |
+| `javascript-php` | Embedded PHP container backend | 6,204,146 | 1,667,113 |
+| `javascript-python-base` | Full engine, loaded on demand | 7,357,104 | 1,917,621 |
+| `torch-package` | Optional package for Python apps that declare torch | 2,163,382 | 403,453 |
 
 ## The JavaScript-only web variant
 

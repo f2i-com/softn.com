@@ -2401,8 +2401,8 @@ dependencies = [
 
 [[package]]
 name = "zipp-bytecode"
-version = "0.0.55"
-source = "git+https://github.com/f2i-com/zipp.org?tag=v0.0.55#d8adfd01a8fb38012ccb0591fe4cdc74859e040d"
+version = "0.0.56"
+source = "git+https://github.com/f2i-com/zipp.org?tag=v0.0.56#43e3d726409bc67192684871497cb52aa1cf6db6"
 dependencies = [
  "num-bigint",
  "rustc-hash",
@@ -2410,8 +2410,8 @@ dependencies = [
 
 [[package]]
 name = "zipp-numparse"
-version = "0.0.55"
-source = "git+https://github.com/f2i-com/zipp.org?tag=v0.0.55#d8adfd01a8fb38012ccb0591fe4cdc74859e040d"
+version = "0.0.56"
+source = "git+https://github.com/f2i-com/zipp.org?tag=v0.0.56#43e3d726409bc67192684871497cb52aa1cf6db6"
 dependencies = [
  "num-bigint",
  "num-traits",
@@ -2419,21 +2419,21 @@ dependencies = [
 
 [[package]]
 name = "zipp-phpparse"
-version = "0.0.55"
-source = "git+https://github.com/f2i-com/zipp.org?tag=v0.0.55#d8adfd01a8fb38012ccb0591fe4cdc74859e040d"
+version = "0.0.56"
+source = "git+https://github.com/f2i-com/zipp.org?tag=v0.0.56#43e3d726409bc67192684871497cb52aa1cf6db6"
 dependencies = [
  "zipp-numparse",
 ]
 
 [[package]]
 name = "zipp-plugin-api"
-version = "0.0.55"
-source = "git+https://github.com/f2i-com/zipp.org?tag=v0.0.55#d8adfd01a8fb38012ccb0591fe4cdc74859e040d"
+version = "0.0.56"
+source = "git+https://github.com/f2i-com/zipp.org?tag=v0.0.56#43e3d726409bc67192684871497cb52aa1cf6db6"
 
 [[package]]
 name = "zipp-pyparse"
-version = "0.0.55"
-source = "git+https://github.com/f2i-com/zipp.org?tag=v0.0.55#d8adfd01a8fb38012ccb0591fe4cdc74859e040d"
+version = "0.0.56"
+source = "git+https://github.com/f2i-com/zipp.org?tag=v0.0.56#43e3d726409bc67192684871497cb52aa1cf6db6"
 dependencies = [
  "bumpalo",
  "rustc-hash",
@@ -2445,7 +2445,7 @@ dependencies = [
 [[package]]
 name = "zipp-regress"
 version = "0.11.1"
-source = "git+https://github.com/f2i-com/zipp.org?tag=v0.0.55#d8adfd01a8fb38012ccb0591fe4cdc74859e040d"
+source = "git+https://github.com/f2i-com/zipp.org?tag=v0.0.56#43e3d726409bc67192684871497cb52aa1cf6db6"
 dependencies = [
  "hashbrown 0.17.1",
  "memchr",
@@ -2453,16 +2453,16 @@ dependencies = [
 
 [[package]]
 name = "zipp-rsparse"
-version = "0.0.55"
-source = "git+https://github.com/f2i-com/zipp.org?tag=v0.0.55#d8adfd01a8fb38012ccb0591fe4cdc74859e040d"
+version = "0.0.56"
+source = "git+https://github.com/f2i-com/zipp.org?tag=v0.0.56#43e3d726409bc67192684871497cb52aa1cf6db6"
 dependencies = [
  "zipp-numparse",
 ]
 
 [[package]]
 name = "zipp-vm"
-version = "0.0.55"
-source = "git+https://github.com/f2i-com/zipp.org?tag=v0.0.55#d8adfd01a8fb38012ccb0591fe4cdc74859e040d"
+version = "0.0.56"
+source = "git+https://github.com/f2i-com/zipp.org?tag=v0.0.56#43e3d726409bc67192684871497cb52aa1cf6db6"
 dependencies = [
  "getrandom 0.3.4",
  "memchr",
