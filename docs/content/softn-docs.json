@@ -1871,7 +1871,7 @@
         "title": "Build a 2D or 3D game with SoftN Game Studio | SoftN Docs",
         "description": "Model and light a scene, draw sprites and levels, add a script or a JavaScript backend, and export a .softn game for SoftN Runtime. Nothing to install."
       },
-      "updatedAt": "2026-12-23",
+      "updatedAt": "2026-12-25",
       "sourceIds": [
         "softn-game-source",
         "softn-studio-source",
@@ -2027,6 +2027,62 @@
             {
               "type": "paragraph",
               "text": "In a script, `game.flat` has `jump()`, `shoot()`, `tileAt(x, y)`, `setTile(x, y, tile)` and `setCheckpoint(x, y)`."
+            }
+          ]
+        },
+        {
+          "id": "change-a-game",
+          "title": "Change a game that somebody made",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "text": "A game can bring its own scripts, 3D models, pictures and sounds. Game Studio opens all of them, and so does Builder."
+            },
+            {
+              "type": "steps",
+              "items": [
+                {
+                  "title": "Open the game",
+                  "text": "Choose Change it above a game in Runtime and pick Game Studio, or choose Project menu, then Open project, and pick a .softn file."
+                },
+                {
+                  "title": "Try its settings",
+                  "text": "In Script, choose Settings. Speeds, prices, colours or names that the game offers are there as sliders and fields. Choose Play to see a change."
+                },
+                {
+                  "title": "Change a script",
+                  "text": "Pick a script in the list beside it and edit it. The game keeps its scripts in folders, and Search files finds one by name."
+                },
+                {
+                  "title": "Replace a model, a picture or a sound",
+                  "text": "Pick the file. A model turns under your pointer and can be looked at one part at a time. Download it, change it in another program such as Blender, then choose Replace with a file."
+                }
+              ]
+            },
+            {
+              "type": "definitions",
+              "items": [
+                {
+                  "term": "Add a setting",
+                  "description": "In Settings, choose Add setting. A script reads the value as game.settings and the name, such as game.settings.topSpeed."
+                },
+                {
+                  "term": "Add a script",
+                  "description": "Choose New script. Another script uses it with an import such as import { hello } from './scripts/script.js'. Tick Runs first if it should run by itself before the game script."
+                },
+                {
+                  "term": "Screens",
+                  "description": "Some games have menus and panels written as .ui and .logic files. Change those. The files screens.js and screens.css are made from them at each Play."
+                },
+                {
+                  "term": "A file you cannot look into",
+                  "description": "A game may keep something in a format of its own. The script that reads it says what it holds."
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "text": "Your copy stays on this device until you download or publish it. The original game does not change."
             }
           ]
         },
@@ -5752,6 +5808,10 @@
                   "Two numbers, for those bytes"
                 ],
                 [
+                  "`{ bundle: \"assets/model.bin\" }`",
+                  "Two numbers, for the bytes of that file of the app’s: they go to the module without passing through the logic"
+                ],
+                [
                   "`{ i64: \"…\" }`",
                   "A 64-bit whole number larger than JavaScript numbers hold exactly"
                 ],
@@ -5798,7 +5858,7 @@
             },
             {
               "type": "paragraph",
-              "text": "With `free: true` SoftN gives an answer’s memory back once it has read it, through the module’s `dealloc(ptr, len)` or `free(ptr)`. `options.timeout` is how long the call may take, in milliseconds. `softn.wasm.read(handle, ptr, length, as)` reads the module’s memory, `as` being `bytes`, `text`, or a number type (`u8`, `i8`, `u16`, `i16`, `u32`, `i32`, `f32`, `f64`, with `length` counted in them), and `softn.wasm.write(handle, ptr, data)` writes a text, `{ base64 }` or numbers such as `{ f32: [1.5, 2] }`."
+              "text": "With `free: true` SoftN gives an answer’s memory back once it has read it, through the module’s `dealloc(ptr, len)` or `free(ptr)`. `options.timeout` is how long the call may take, in milliseconds. `softn.wasm.read(handle, ptr, length, as)` reads the module’s memory, `as` being `bytes`, `text`, or a number type (`u8`, `i8`, `u16`, `i16`, `u32`, `i32`, `f32`, `f64`, with `length` counted in them), and `softn.wasm.write(handle, ptr, data)` writes a text, `{ base64 }`, a file of the app’s as `{ bundle: \"assets/model.bin\" }`, or numbers such as `{ f32: [1.5, 2] }`."
             }
           ]
         },
@@ -5933,6 +5993,26 @@
               "language": "text",
               "code": "/* game.c: clang --target=wasm32 -nostdlib -O2 -Wl,--no-entry -o game.wasm game.c */\n#define IMPORT(name) __attribute__((import_module(\"softn\"), import_name(name)))\n#define EXPORT(name) __attribute__((export_name(name)))\n\nIMPORT(\"present\") void present(const unsigned char *pixels, int width, int height);\n\nstatic unsigned char screen[160 * 120 * 4];\nstatic int x = 80;\n\nEXPORT(\"key\") void key(int code, int down) {\n  if (down && code == 79) x++; /* Right */\n  if (down && code == 80) x--; /* Left */\n}\n\nEXPORT(\"frame\") void frame(double time_ms) {\n  for (int i = 0; i < 160 * 120; i++) {\n    unsigned char *p = &screen[i * 4];\n    p[0] = (i % 160 == x) ? 255 : 0;\n    p[1] = (unsigned char)(time_ms / 10);\n    p[2] = 64;\n    p[3] = 255;\n  }\n  present(screen, 160, 120);\n}",
               "caption": "A program for WasmApp in C, with no C library: a line that moves with the arrow keys."
+            }
+          ]
+        },
+        {
+          "id": "web-apps",
+          "title": "From a game or a web app",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "text": "A game made in Game Studio, and any web app, has the same `softn.wasm`. Its calls answer promises, so a script waits for them with `await`; a function as the last argument is called with the answer as well. `import { wasm } from \"softn:wasm\"` gives the same object. The page and the game go on while the module works."
+            },
+            {
+              "type": "code",
+              "language": "javascript",
+              "code": "const engine = await softn.wasm.load(\"voices/engine.wasm\")\nif (engine.error) throw new Error(engine.error)\n\n// A file of the game goes to the module without passing through the script.\nawait softn.wasm.call(engine.handle, \"learn\", [{ bundle: \"voices/model.bin\" }])\n\nconst spoken = await softn.wasm.call(engine.handle, \"speak\", [\"Contact, north of the ridge.\"])",
+              "caption": "A script of a game: a module from its files, a second file handed to it, and a call with a text."
+            },
+            {
+              "type": "paragraph",
+              "text": "Bytes a script already holds are given as an `ArrayBuffer` or a typed array, up to 3 MB at once, and bytes that come back are base64. What is larger belongs among the app’s files, given as `{ bundle: \"path\" }`. A web app’s modules come from its own files: a small one from an address is fetched first, with the app’s permission for that host, and its bytes given to `load`. A failure is `{ error }` here too, not a rejected promise."
             }
           ]
         },

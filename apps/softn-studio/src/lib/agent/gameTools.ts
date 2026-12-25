@@ -105,9 +105,9 @@ export function replaceScenePlan(input: Input, files: Files) {
   fields(input, ['name', 'template', 'replaceScene']);
   if (input.replaceScene !== true) throw new Error('There is already a game here. Use inspect_game and edit_game, or pass replaceScene true to begin again with another scene.');
   const before = projectFromFiles(files);
-  const { code, language: written, backend, sounds, agent } = before;
+  const { code, language: written, backend, sounds, agent, files: own, preload, manifest, settings: values } = before;
   const next = fromTemplate(input.template, typeof input.name === 'string' ? input.name : before.name);
-  const project = validateProject({ ...next, code, language: written, backend, agent, sounds: { ...sounds, ...next.sounds } });
+  const project = validateProject({ ...next, code, language: written, backend, agent, files: own, preload, manifest, settings: values, sounds: { ...sounds, ...next.sounds } });
   return { project, records: gameFileChanges(files, before, project) };
 }
 
