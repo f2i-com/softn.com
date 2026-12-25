@@ -15,6 +15,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { startServer, runPhp, makeBundle, skip } from './helpers/harness.mjs';
@@ -22,6 +23,19 @@ import { startServer, runPhp, makeBundle, skip } from './helpers/harness.mjs';
 const SITE = 'https://directory.example';
 const STUDIO = 'https://studio.example';
 const ELSEWHERE = 'https://elsewhere.example';
+
+/** A request with a Host of its own, which fetch does not send. */
+function rawRequest(base, { method, path, headers, body }) {
+  const { hostname, port } = new URL(base);
+  return new Promise((resolve, reject) => {
+    const req = http.request({ hostname, port, method, path, headers: { ...headers, 'Content-Length': body?.length ?? 0 } }, (res) => {
+      const parts = [];
+      res.on('data', (part) => parts.push(part)).on('end', () => resolve({ status: res.statusCode, headers: res.headers, text: Buffer.concat(parts).toString('utf8') }));
+    });
+    req.on('error', reject);
+    req.end(body);
+  });
+}
 
 /** A server with a configured origin and one listed editor origin. */
 let s = null;
@@ -206,6 +220,25 @@ test('a page elsewhere cannot have its visitors rate, comment, count plays, sugg
       assert.ok(r.status < 300, `${origin} ${method} ${path}: ${r.status} ${r.text}`);
       if (origin) assert.equal(r.headers.get('access-control-allow-origin'), origin);
     }
+  }
+});
+
+test('a site opened with www in front of its name publishes, rates and counts plays as the site itself', skip, async () => {
+  // softn.com/publish worked and www.softn.com/publish, the same page, was refused at the upload.
+  const { host, protocol } = new URL(SITE);
+  const www = `${protocol}//www.${host}`;
+  const send = async (origin, asked, method, path, body) => {
+    const r = await rawRequest(s.base, { method, path, headers: { Host: asked, Origin: origin, ...(body ? { 'Content-Type': 'application/octet-stream' } : {}) }, body });
+    return { ...r, json: JSON.parse(r.text || 'null') };
+  };
+  const made = await send(www, `www.${host}`, 'POST', '/api/apps', Buffer.from(makeBundle('Sent From Www')));
+  assert.equal(made.status, 201, made.text);
+  assert.equal(made.headers['access-control-allow-origin'], www);
+  assert.equal((await send(www, `www.${host}`, 'POST', `/api/apps/${made.json.app.slug}/runs`)).status, 204);
+  // Its own name only: not as asked by a page of a www that is another server, and not any other name under the site's.
+  for (const [origin, asked] of [[www, host], [`${protocol}//apps.${host}`, `apps.${host}`], [`${protocol}//www.www.${host}`, `www.www.${host}`], [`${protocol}//www.${host}:8443`, `www.${host}:8443`], [ELSEWHERE, new URL(ELSEWHERE).host], [`${protocol}//www.${new URL(ELSEWHERE).host}`, `www.${host}`]]) {
+    const refused = await send(origin, asked, 'POST', `/api/apps/${made.json.app.slug}/runs`);
+    assert.equal(refused.status, 403, `${origin} asking ${asked}: ${refused.text}`);
   }
 });
 

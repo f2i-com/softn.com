@@ -512,7 +512,8 @@ address the site is reached at. Three things depend on it:
   visitor — `POST /api/apps` (publish), `.../remix`, `.../comments`,
   `.../rating`, `.../runs` and `POST /api/categories` — answer a browser page
   on the site's own origin only:
-  `siteOrigin`, the origin the request was addressed to (so a site with no
+  `siteOrigin`, the same name with or without `www.` in front where the site
+  answers at both, the origin the request was addressed to (so a site with no
   configuration works from its own pages), and any origin listed in
   `allowedOrigins` (`["https://studio.example"]`). A page elsewhere gets a
   `403` from them, at the preflight or at the request itself, whichever the

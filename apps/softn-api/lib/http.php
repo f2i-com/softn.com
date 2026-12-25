@@ -182,7 +182,9 @@ final class Limits
  * into it, nor read what they answer. Those routes answer the site's own
  * origin — `siteOrigin` in data/config.json, or failing that the origin
  * this request was addressed to, so a site with no configuration keeps
- * working from its own pages — and the origins `allowedOrigins` lists.
+ * working from its own pages — and the origins `allowedOrigins` lists. A site
+ * that also answers at `www.` in front of its name, or without it, answers
+ * its own pages there as well.
  */
 final class Cors
 {
@@ -224,6 +226,7 @@ final class Cors
             if (is_string($site) && trim($site) !== '') {
                 $hasSiteOrigin = true;
                 if (strcasecmp($origin, rtrim($site, '/')) === 0) return true;
+                if (self::isWwwTwin($origin, trim($site)) && self::isAddressed($origin)) return true;
             }
             $listed = Config::get('allowedOrigins', []);
             foreach (is_array($listed) ? $listed : [] as $o) {
@@ -235,6 +238,33 @@ final class Cors
         }
         if (!$hasSiteOrigin && $requestOrigin !== null && strcasecmp($origin, rtrim($requestOrigin, '/')) === 0) return true;
         return false;
+    }
+
+    /**
+     * Whether two origins are one site with and without `www.`: the same scheme
+     * and port, and names that differ in that alone. Both are the site owner's,
+     * and people arrive at either.
+     */
+    public static function isWwwTwin(string $a, string $b): bool
+    {
+        $a = parse_url(strtolower($a));
+        $b = parse_url(strtolower($b));
+        if (!is_array($a) || !is_array($b) || !isset($a['scheme'], $a['host'], $b['scheme'], $b['host'])) return false;
+        if ($a['scheme'] !== $b['scheme'] || ($a['port'] ?? null) !== ($b['port'] ?? null)) return false;
+        return $a['host'] === 'www.' . $b['host'] || $b['host'] === 'www.' . $a['host'];
+    }
+
+    /**
+     * Whether this request was sent to the name `$origin` has. A page of the
+     * site asks the address it was opened at; where the `www.` name is somebody
+     * else's server, a page there asks this one by its own name and stays a
+     * stranger. Only the name is compared: a proxy may end TLS in front.
+     */
+    private static function isAddressed(string $origin): bool
+    {
+        $asked = self::requestOrigin();
+        $host = parse_url($origin, PHP_URL_HOST);
+        return $asked !== null && is_string($host) && strcasecmp((string) parse_url($asked, PHP_URL_HOST), $host) === 0;
     }
 
     /** The origin this request was addressed to, from its Host and scheme, or null when it has no Host. */
