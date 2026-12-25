@@ -13,7 +13,8 @@
  *
  * Kinds that no browser has in common are none here, as canPlayType() says of them.
  */
-import { MAX_FILE_SAMPLES } from './sound-nodes';
+/** MAX_FILE_SAMPLES of sound-nodes.ts, said again: this file is in the worker of every app, and an import would bring the table of nodes with it, which comes with the first sound. */
+export const FILE_SAMPLES = 128 * 1024 * 1024;
 
 type Bytes = Uint8Array<ArrayBuffer>;
 /** Samples a file holds at most, all its channels together: none for what is no sound. */
@@ -30,7 +31,7 @@ const FLAC_RATES = [0, 88200, 176400, 192000, 8000, 16000, 22050, 24000, 32000, 
 /** What a byte of AAC makes at most: a block of four bytes is 1024 samples, and may be doubled in rate and again in channels. */
 const AAC_BYTE = 1024;
 /** Bytes of AAC that make no more than a file may hold, for its rate. */
-const aacBytes = (own: number, rate: number): number => MAX_FILE_SAMPLES / (AAC_BYTE * Math.max(1, rate / own));
+const aacBytes = (own: number, rate: number): number => FILE_SAMPLES / (AAC_BYTE * Math.max(1, rate / own));
 /** Boxes a file of the MP4 kind may begin with. */
 const MP4_FIRST = /^(?:ftyp|styp|moov|mdat|free|skip|wide|pnot|udta|junk|pict|uuid)$/;
 /** Boxes that hold others, and in which a reader finds the tables of a track. */

@@ -4,7 +4,8 @@
  * Firefox make of files of each kind that ffmpeg wrote.
  */
 import { describe, expect, it } from 'vitest';
-import { measure } from '../src/sound-length';
+import { FILE_SAMPLES, measure } from '../src/sound-length';
+import { MAX_FILE_SAMPLES } from '../src/sound-nodes';
 
 type Part = number | string | readonly Part[];
 const flat = (one: Part): number[] => (typeof one === 'number' ? [one] : typeof one === 'string' ? [...one].map((c) => c.charCodeAt(0)) : one.flatMap(flat));
@@ -106,6 +107,7 @@ describe('how long a sound file is', () => {
   });
 
   it('is for a reader to find out where only it can: an AAC large enough to hold too much comes in pieces too', () => {
+    expect(FILE_SAMPLES).toBe(MAX_FILE_SAMPLES);
     const [raw, packed] = [file(adts(1500)), file(mp4(3000, { size: 193, from: 5000 }), times(3000 * 193 + 5000, 7))];
     expect(measure(file(adts(400)), 48_000).pieces).toEqual([]);
     for (const rate of [48_000, 96_000]) {

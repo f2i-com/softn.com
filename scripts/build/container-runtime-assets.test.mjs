@@ -135,6 +135,13 @@ test('the real package, when built, hosts no engine that core ships', { skip: !f
   }
 });
 
+test('the real worker, when built, begins with one file: what few apps use comes when an app uses it', { skip: !fs.existsSync(path.join(root, 'packages/@softn/container/dist/runtime/container-worker.js')) && 'build @softn/container first' }, () => {
+  const runtime = path.join(root, 'packages/@softn/container/dist/runtime');
+  const worker = fs.readFileSync(path.join(runtime, 'container-worker.js'), 'utf8');
+  assert.deepEqual(worker.match(/^import\s*(?:\{[^}]*\}\s*from\s*)?['"][^'"]+['"]/gm) ?? [], []);
+  assert.ok(/import\(\s*['"]\.\/worker-chunks\//.test(worker), 'and yet it has parts that come later');
+});
+
 test('the digest changes with any hosted file and with the set of them, and with nothing else', (t) => {
   const { runtime } = fixture(t);
   const first = containerRuntimeDigest(runtime);
