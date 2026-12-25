@@ -31,7 +31,7 @@ interface Ran {
  * Run `entry` of `files` through the registry: modules named in `preload` are registered at
  * the start (as the program compiled at the start registers them), the rest when imported.
  */
-async function run(files: Record<string, string>, entry: string, preload: string[] = []): Promise<Ran> {
+async function run(files: Record<string, string>, entry: string, preload: string[] = [], onLog?: (line: string) => void): Promise<Ran> {
   const logs: string[] = [];
   const defined = new Set<string>();
   const has = (p: string) => p in files;
@@ -60,7 +60,7 @@ async function run(files: Record<string, string>, entry: string, preload: string
       setTimeout(() => reply({ url: r.url, blocks, urls: [] }), 0);
     },
   };
-  const context = vm.createContext({ host, console: { log: (...parts: unknown[]) => logs.push(parts.map(String).join(' ')) }, setTimeout });
+  const context = vm.createContext({ host, console: { log: (...parts: unknown[]) => { logs.push(parts.map(String).join(' ')); onLog?.(logs[logs.length - 1]); } }, setTimeout });
   vm.runInContext(ESM_REGISTRY_PREAMBLE, context);
   for (const p of preload) {
     const blocks: string[] = [];
@@ -93,6 +93,27 @@ describe('a module’s imports', () => {
     }, 'main.js');
     expect(ran.error).toBeUndefined();
     expect(ran.logs).toEqual(['3 3 3 3 3 3']);
+  });
+
+  it('are read as they are now in a conditional’s parentheses and a case, which are no parameters', async () => {
+    const files = (body: string, ext: string) => ({
+      ['tea.' + ext]: 'export let tea = null; export function brew() { tea = { warm: 3 }; }',
+      ['main.' + ext]: `import { tea, brew } from "./tea.${ext}"; const of = (t) => t.warm, on = true; brew(); ${body}`,
+    });
+    for (const ext of ['js', 'ts']) for (const body of [
+      'const v = on ? (tea.warm ?? 1) : 2; console.log(v);',
+      'const v = on ? of(tea) : 2, w = [1].map((t) => t); console.log(v);',
+      'const v = on ? of(tea) : 2\nconst next = () => 1\nconsole.log(v)',
+      'const o = { v: on ? (tea.warm) : 2, w: () => 1 }; console.log(o.v);',
+      'switch (tea) { case (tea): console.log(tea.warm); }',
+    ]) expect(await run(files(body, ext), 'main.' + ext), ext + ': ' + body).toMatchObject({ logs: ['3'] });
+  });
+
+  it('leave a TypeScript function’s parameters alone, whatever its return type', () => {
+    for (const code of [
+      'const f = (x: number): Promise<Map<string, number>> => x;', 'const f = (x: number): { a: number } => ({ a: x });', 'const f = c ? (x): number => x : 2;',
+      'const f = (x: T): T extends string ? number : boolean => x;', 'const o = { m(x: number): string { return x } };', 'function f(x: number): void;',
+    ]) expect(transformEsModule('import { x } from "./m";\n' + code, 'https://app.softn.local/a.ts').factoryCode, code).toContain(code);
   });
 
   it('link a cycle: a module’s code reads the other’s const, class and default once they are made', async () => {
@@ -149,6 +170,18 @@ describe('a module’s imports', () => {
     }, 'main.js');
     expect(ran.error).toBeUndefined();
     expect(ran.logs).toEqual(['thrown', 'block', '11 a! T:x E 2']);
+  });
+
+  // The copy such a name is read from was made before the other module had made the value.
+  it('link a cycle where a name of the other module is declared again', async () => {
+    const ran = await run({
+      'sky.js': 'import { rain } from "./rain.js"; export const TONE = "grey"; export default "sky"; export function tell() { return rain("wet"); }',
+      'rain.js': `import { TONE } from "./sky.js"; import sky from "./sky.js";
+        export const rain = (word) => { const own = ["a"].map((TONE) => TONE + "!"); const more = [1].map((sky) => sky + 1); return own[0] + more[0] + " " + word + (() => " " + TONE + " " + sky)(); };`,
+      'main.js': 'import { tell } from "./sky.js"; console.log(tell());',
+    }, 'main.js');
+    expect(ran.error).toBeUndefined();
+    expect(ran.logs).toEqual(['a!2 wet grey sky']);
   });
 
   it('leave properties, keys and members of the same names alone', async () => {
@@ -251,11 +284,9 @@ describe('a module that stops while it runs', () => {
     const files: Record<string, string> = {
       'user.js': 'import { late } from "./late.js"; console.log("read", late);',
       'main.js': `await import("./user.js").catch(() => console.log("not yet"));
-        await new Promise((go) => setTimeout(go, 60));
         await import("./user.js");`,
     };
-    setTimeout(() => { files['late.js'] = 'export const late = "now";'; }, 30);
-    const ran = await run(files, 'main.js');
+    const ran = await run(files, 'main.js', [], (line) => { if (line === 'not yet') files['late.js'] = 'export const late = "now";'; });
     expect(ran.error).toBeUndefined();
     expect(ran.logs).toEqual(['not yet', 'read now']);
   });

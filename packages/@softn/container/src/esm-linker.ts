@@ -1296,6 +1296,31 @@ function angleEnd(tokens: Token[], k: number): number {
   return -1;
 }
 
+/** Words that begin a statement and are in no type. */
+const STATEMENT_WORDS = new Set(['const', 'let', 'var', 'return', 'if', 'for', 'while', 'do', 'switch', 'case', 'break', 'continue', 'throw', 'try', 'function', 'class', 'export']);
+
+/**
+ * Whether the `:` at k, after a `)`, begins a TypeScript return type: a body or an arrow comes
+ * after it. In `c ? f(x) : 2` and `case f(x):` none does, and what the parentheses hold is read.
+ */
+function returnTypeAt(tokens: Token[], k: number): boolean {
+  if (tokens[k]?.type !== 'punct' || tokens[k].value !== ':') return false;
+  let depth = 0;
+  for (let m = k + 1; m < tokens.length; m++) {
+    const v = tokens[m].value;
+    if (tokens[m].type === 'keyword' && STATEMENT_WORDS.has(v)) return false;
+    if (tokens[m].type !== 'punct') continue;
+    if (depth === 0 && (v === '{' || arrowAt(tokens, m))) return true;
+    // A type's arguments, with commas of their own.
+    if (v === '<') m = Math.max(m, angleEnd(tokens, m));
+    if (v === '(' || v === '[') depth++;
+    else if (v === ')' || v === ']') {
+      if (--depth < 0) return false;
+    } else if (depth === 0 && (v === ';' || v === ',' || v === '}')) return false;
+  }
+  return false;
+}
+
 /**
  * Where the module declares one of `names` again in a place of its own (a parameter, a
  * variable, a function or a class, a catch's binding, a TypeScript type's parameter): for each
@@ -1303,7 +1328,7 @@ function angleEnd(tokens: Token[], k: number): number {
  * where the name is read through a binding of its own as before; null for a name the module
  * declares again at its top, which it never reads from its import.
  */
-function declaredAgain(tokens: Token[], code: string, names: Set<string>, counted: (t: Token) => boolean): Map<string, Array<[number, number]> | null> {
+function declaredAgain(tokens: Token[], code: string, names: Set<string>, counted: (t: Token) => boolean, typed: boolean): Map<string, Array<[number, number]> | null> {
   const found = new Map<string, Array<[number, number]> | null>();
   const openers: number[] = [];
   // The span of the statement a declaration at token k is in, from the outermost bracket it is
@@ -1360,7 +1385,7 @@ function declaredAgain(tokens: Token[], code: string, names: Set<string>, counte
               (twoBefore === undefined || twoBefore.value === '{' || twoBefore.value === ',' || twoBefore.value === ';')));
         if (
           before?.value === 'function' || twoBefore?.value === 'function' || member ||
-          (next !== undefined && (next.value === '{' || next.value === ':' || arrowAt(tokens, k + 1)))
+          (next !== undefined && (next.value === '{' || (typed && returnTypeAt(tokens, k + 1)) || arrowAt(tokens, k + 1)))
         ) {
           take(extractDeclaredNames(tokens, open + 1, k), open, false);
         }
@@ -1957,7 +1982,7 @@ export function transformEsModule(code: string, moduleUrl: string): TransformedM
     };
     // A direct `eval` reads the module's names by their names: it is handed the copies.
     if (tokens.some((t, k) => t.value === 'eval' && tokens[k + 1]?.value === '(' && tokens[k - 1]?.value !== '.')) bindings.clear();
-    again = declaredAgain(tokens, code, new Set(bindings.keys()), counted());
+    again = declaredAgain(tokens, code, new Set(bindings.keys()), counted(), typed);
     for (const [n, spans] of again) if (spans === null) bindings.delete(n);
     const { refs, unsure } = importUses(tokens, new Set(bindings.keys()), counted());
     for (const n of unsure) bindings.delete(n);
@@ -2000,7 +2025,9 @@ export function transformEsModule(code: string, moduleUrl: string): TransformedM
           for (const ns of entry.namespaces) parts.push(`const ${ns} = ${entry.mod};`);
           for (const { local, imported } of entry.names) {
             if (bindings.has(local) && !again.has(local)) continue;
-            parts.push(imported === 'default' ? `const ${local} = ${entry.mod}.default;` : `const ${local} = ${entry.mod}[${JSON.stringify(imported)}];`);
+            const value = imported === 'default' ? `${entry.mod}.default` : `${entry.mod}[${JSON.stringify(imported)}]`;
+            // A copy beside the live reads: in a cycle the other module may not have made the value yet.
+            parts.push(again.has(local) ? `let ${local}; __softnWhen(${entry.mod}, function () { ${local} = ${value}; });` : `const ${local} = ${value};`);
           }
           return parts.join(' ');
         })
@@ -2009,7 +2036,7 @@ export function transformEsModule(code: string, moduleUrl: string): TransformedM
   }
 
   const factoryCode =
-    `__softnModules.define(${JSON.stringify(moduleUrl)}, async function (__exports, __import, __meta, __reexport, __softnFixed) { 'use strict';\n` +
+    `__softnModules.define(${JSON.stringify(moduleUrl)}, async function (__exports, __import, __meta, __reexport, __softnFixed, __softnWhen) { 'use strict';\n` +
     (header.length > 0 ? header.join('\n') + '\n' : '') +
     body +
     `\n});\n`;
@@ -2037,6 +2064,15 @@ var __softnModules = (function () {
   }
   // Each module that has run, by its namespace: every name it exports is there.
   var finished = new WeakMap();
+  // Copies of names that could not be read yet, by the namespace of the module (of a cycle) that makes them.
+  var copies = new WeakMap();
+  function when(ns, copy) {
+    try { copy(); } catch (e) {
+      if (finished.has(ns)) throw e;
+      if (!copies.has(ns)) copies.set(ns, []);
+      copies.get(ns).push(copy);
+    }
+  }
   // What each module being run waits for: the modules it has asked for that are still running.
   var waits = Object.create(null);
 
@@ -2211,12 +2247,15 @@ var __softnModules = (function () {
       .then(function () {
         // Not called as the table's own: a module's 'this' is undefined.
         var run = factories[url];
-        return run(ns, childImport, meta, reexport, function (names) { fixed = names; });
+        return run(ns, childImport, meta, reexport, function (names) { fixed = names; }, when);
       })
       .then(function () {
         if (fixed) keep(ns, fixed);
         evaluated[url] = ns;
         finished.set(ns, url);
+        var waiting = copies.get(ns) || [];
+        copies.delete(ns);
+        for (var i = 0; i < waiting.length; i++) waiting[i]();
         delete evaluating[url];
         return ns;
       }, function (err) {
