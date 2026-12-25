@@ -177,7 +177,7 @@ def train(steps):
   checks run in the Builder's and Studio's previews and in Studio's
   validator, because they all compose through `composeBundleSource`.
 - **Loaded on demand.** The engine Softn ships is ZIPP's `javascript-python-base`
-  (6.58 MB raw), which has no torch built in. When a Python app that
+  (7.36 MB raw), which has no torch built in. When a Python app that
   declares torch starts on an engine that does not provide it
   (`pythonPackages()`: not `torchBuiltIn`, not `installed`),
   `PythonLogicAdapter.initializePythonProject` first adds ZIPP's torch
@@ -247,7 +247,7 @@ to at install.
 `dist/core-runtime/` mirror, and bundles the loader as a chunk of its own
 (`zipp_torch-<hash>.js`); an app's `coreWorkerAssetPlugin` copies it to
 `assets/core-runtime/zipp_torch.wasm`. Runtime, Studio and Builder cache
-the full engine (7.27 MB) on demand, and leave the torch package to apps
+the full engine (7.36 MB) on demand, and leave the torch package to apps
 that declare it: the first preview or run fetches it, and it is kept for use
 offline. When an app needs the full engine, the page compiles its hashed asset
 (`zippEngineForWorker` in `zipp-engine-source.ts`)
@@ -259,25 +259,25 @@ as `zipp-torch/`, and every copy of the package in it, found by its exports,
 must be the recorded one.
 
 The following sizes are the staged `.wasm` and `.wasm.br` modules pinned in this
-repository for ZIPP v0.0.54. They exclude the SoftN shell, application source and assets.
-[ZIPP v0.0.54 downloads](https://github.com/f2i-com/zipp.org/releases/tag/v0.0.54)
+repository for ZIPP v0.0.55. They exclude the SoftN shell, application source and assets.
+[ZIPP v0.0.55 downloads](https://github.com/f2i-com/zipp.org/releases/tag/v0.0.55)
 
 | ZIPP module | Use | Wasm bytes | Brotli bytes |
 | --- | --- | ---: | ---: |
-| `javascript-lite` | Default for web starters | 2,760,668 | 838,175 |
-| `javascript` | JavaScript-only runtime option | 4,350,104 | 1,258,162 |
-| `javascript-typescript` | Web apps using TypeScript | 4,708,113 | 1,340,840 |
-| `javascript-rust` | Embedded Rust container backend | 6,313,588 | 1,731,094 |
-| `javascript-php` | Embedded PHP container backend | 6,121,037 | 1,643,979 |
-| `javascript-python-base` | Full engine, loaded on demand | 7,273,790 | 1,895,247 |
-| `torch-package` | Optional package for Python apps that declare torch | 2,163,382 | 403,350 |
+| `javascript-lite` | Default for web starters | 2,815,255 | 854,553 |
+| `javascript` | JavaScript-only runtime option | 4,433,569 | 1,282,899 |
+| `javascript-typescript` | Web apps using TypeScript | 4,765,560 | 1,357,934 |
+| `javascript-rust` | Embedded Rust container backend | 6,396,896 | 1,755,495 |
+| `javascript-php` | Embedded PHP container backend | 6,204,115 | 1,667,384 |
+| `javascript-python-base` | Full engine, loaded on demand | 7,357,096 | 1,917,857 |
+| `torch-package` | Optional package for Python apps that declare torch | 2,163,382 | 403,376 |
 
 ## The JavaScript-only web variant
 
 ZIPP publishes modular WebAssembly tiers per release (as zip bundles before
 0.0.26, under names starting `web`): `javascript-python-base` (JavaScript and
-Python without torch, 7.27 MB raw), `torch-package` (torch as a package for the
-base engine, 2.16 MB), `javascript-php` (6.12 MB), `javascript-rust` (6.31 MB),
+Python without torch, 7.36 MB raw), `torch-package` (torch as a package for the
+base engine, 2.16 MB), `javascript-php` (6.20 MB), `javascript-rust` (6.40 MB),
 `javascript`, the same VM compiled without Python, about 40% smaller than
 `javascript-python-base`, with a 1 MiB stack in place of 16 MiB,
 `javascript-typescript` (that one with TypeScript read as well, since 0.0.31)
