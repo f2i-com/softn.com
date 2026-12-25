@@ -6,6 +6,18 @@ notes, above the downloads table; it refuses to package a tag that has no
 section here. Write the section before tagging. Headings are the tag
 (`## v1.2.3`); anything after the tag on the heading line is ignored.
 
+## v0.0.65
+
+- **Change a game that somebody made.** Game Studio opens any game made with it and shows all of its files: scripts, screens, models, pictures and sounds. Scripts can be edited, models can be turned round and looked at, and any file can be replaced, added or taken out. What you change is there at the next Play and in the game you publish. A new page in the guides shows how.
+- **Settings of a game.** A game can name the things people most like to change, such as speed, colours, words or how hard it is. Game Studio shows them as sliders, switches and fields, and scripts read them from `game.settings`. A game's scripts can lie in several files of its own.
+- **Games and web apps run WebAssembly.** `softn.wasm`, which engine 1 apps have had since v0.0.41, is there for engine 2 as well: a game can bring a module compiled from Rust, C or Zig, such as a speech engine, and call it from its script. A module comes from the app's own files, runs in a worker of its own and reaches nothing else. An app and the apps nested in it share one set of limits.
+- **A module can be given a file.** `{ bundle: "path" }` as an argument of `softn.wasm.call`, or as the data of `softn.wasm.write`, hands over one of the app's files without passing through its logic. An engine 1 app that gave a module an object of exactly that form as JSON now gives it `JSON.stringify(…)` of it.
+- **Games start sooner.** Every shader program is asked for before the first picture, so the graphics driver prepares them side by side. In Chrome on Windows with an empty cache, one large game took 5.0 seconds in place of 8.2.
+- **Large scenes** of a million corners and more arrive whole. They stayed black without a word before.
+- **Pictures in games** are the right way up and keep their colours where they are transparent. An image says it has loaded once it can be read, and reading the pixels of a canvas is many times faster.
+- **Scripts that import each other in a circle** see each other's names as they are now, also where one of them gives a name out again under its own.
+- **Builder** keeps projects of any size over a reload, and its preview shows the fonts an app brings.
+
 ## v0.0.64
 
 - **An update goes on with your data.** When an app from the directory has been updated and the version before it saved something on your device, the first open of the new version asks whether to continue with it or start fresh. It asks before the app starts, and the earlier version keeps its own copy. Until now the update started empty, and Home stopped offering the data once the new version had been opened.

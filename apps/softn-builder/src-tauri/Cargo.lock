@@ -2869,7 +2869,7 @@ dependencies = [
 
 [[package]]
 name = "softn-builder"
-version = "0.0.64"
+version = "0.0.65"
 dependencies = [
  "serde",
  "serde_json",
