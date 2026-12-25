@@ -2504,6 +2504,10 @@
             {
               "type": "paragraph",
               "text": "Games use the browser’s own names too: `requestPointerLock()` holds the mouse just after a click in the app until Escape, and `navigator.getGamepads()` reads connected gamepads while the person is using the app. Neither needs a permission in the manifest."
+            },
+            {
+              "type": "paragraph",
+              "text": "Sound works the same way: `new Audio()`, `<audio>` and `<video>` elements, and Web Audio with `AudioContext`, its nodes and `decodeAudioData()`. As on any web page, an app is heard from the person’s first click or key on. `AudioWorklet` is not available, and recording needs the microphone permission of `softn.mic`."
             }
           ]
         },
@@ -4951,6 +4955,10 @@
             {
               "type": "paragraph",
               "text": "`setVolume` scales current and later playback, and `whenEnded(handle, callback)` reports when a sound finishes. The runtime stops the audio an app started when that app closes."
+            },
+            {
+              "type": "paragraph",
+              "text": "An engine 2 app also has the browser’s own: `new Audio()`, `<audio>` elements and `AudioContext`. A synthesizer, a game’s sound effects or a music player written for a web page runs as it is, and `softn.audio.setVolume()` sets the volume of all of it."
             }
           ]
         },

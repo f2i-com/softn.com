@@ -1227,7 +1227,7 @@ export const GUEST_EXTENSIONS_SOURCE = String.raw`
       self.paused = false;
       self.ended = false;
       var vol = self.muted ? 0 : self.volume;
-      return audio.play(self.src, { volume: vol, loop: !!self.loop, rate: self.playbackRate }).then(function (res) {
+      return audio.play(self.src, { volume: vol, loop: !!self.loop, rate: self.playbackRate, into: self._into }).then(function (res) {
         if (self._playGen !== gen) {
           if (res && res.handle) audio.stop(res.handle);
           return { played: false, reason: 'superseded' };

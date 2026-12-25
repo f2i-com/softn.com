@@ -174,7 +174,7 @@ export interface SoftNContainerHandle {
 }
 
 interface WorkerTransport {
-  post(msg: HostToWorkerMsg): void;
+  post(msg: HostToWorkerMsg, transfer?: Transferable[]): void;
   terminate(): void;
 }
 
@@ -2388,6 +2388,13 @@ export async function mountSoftNContainer(
             }
             return { allowed: true, normalizedUrl: rawUrl };
           },
+          graph: {
+            tell: (news) => currentPatcher?.tellApp('softn:sound', news),
+            keep: (id, channels) => currentTransport?.post({ type: 'sound-samples', id, channels }, channels.map((one) => one.buffer)),
+            warn: (text) => options.onConsole?.('warn', text),
+            // Nobody is there to hear an app that an agent tries.
+            silent: Boolean(agent),
+          },
         });
         if (disposed) audioHost.dispose();
         else if (paused) audioHost.setPaused(true);
@@ -3444,6 +3451,15 @@ export async function mountSoftNContainer(
 
     /** A file the app asked to save is before the person (or the host), unanswered. */
     let saveAsked = false;
+    /** What waits for the operations of the turn under way. */
+    const afterOps: Array<() => void> = [];
+
+    /** What is to be done to the app's sounds, in the order it was asked: at once where the player is here. */
+    const whenAudio = (run: (audio: HostAudioController) => void, failed?: (err: Error) => void): void => {
+      if (audioHost) run(audioHost);
+      else loadAudio().then((audio) => { if (!disposed && owns() && currentPatcher === patcher) run(audio); }, failed ?? (() => undefined));
+    };
+
     const patcher = new HostDomPatcher({
       viewportEl,
       docRootEl,
@@ -3894,6 +3910,7 @@ export async function mountSoftNContainer(
         onThreeOps: (canvas, canvasId, ops) => {
           void handleThreeOps(canvas, canvasId, ops);
         },
+        onSound: (ops, nodeById) => whenAudio((audio) => audio.graph.take(ops, nodeById)),
         // What the page could not do for the app, in its console with what it prints.
         onWarning: (text) => {
           if (owns()) options.onConsole?.('warn', text);
@@ -3989,12 +4006,6 @@ export async function mountSoftNContainer(
         if (!disposed && owns() && currentTransport === transport) {
           transport.post({ type: 'host-reply', requestId: msg.requestId, ok: true, result });
         }
-      };
-
-      /** What is to be done to the app's sounds, in the order it was asked: at once where the player is here. */
-      const whenAudio = (run: (audio: HostAudioController) => void, failed?: (err: Error) => void): void => {
-        if (audioHost) run(audioHost);
-        else loadAudio().then((audio) => { if (!disposed && owns() && currentPatcher === patcher) run(audio); }, failed ?? (() => undefined));
       };
 
       const onWorkerMessage = (msg: WorkerToHostMsg) => {
@@ -4104,6 +4115,7 @@ export async function mountSoftNContainer(
             }
             if (msg.ops.length > 0) {
               patcher.applyOps(msg.ops, msg.turnId === undefined ? undefined : pendingAnswers.get(msg.turnId));
+              for (const go of afterOps.splice(0)) go();
             }
             if (msg.wantsRaf || (!rafInFlight && rafWantedWhileInFlight)) {
               rafWantedWhileInFlight = false;
@@ -4135,6 +4147,10 @@ export async function mountSoftNContainer(
                 audio.closeStream(msg.streamId);
               }
             });
+            break;
+
+          case 'sound-bytes':
+            whenAudio((audio) => audio.graph.bytes(msg.data));
             break;
 
           case 'session-route':
@@ -5387,6 +5403,9 @@ export async function mountSoftNContainer(
                     msg.payload?.options && typeof msg.payload.options === 'object' && !Array.isArray(msg.payload.options)
                       ? (msg.payload.options as AudioPlayOptions)
                       : {};
+                  // A sound made and played in one turn: what it is made of comes with the turn, after what was asked beside it.
+                  const made = /^blob:https:\/\/app\.softn\.local\/([\w-]+)$/i.exec(String(msg.payload?.src ?? ''));
+                  if (made && !archive.getRuntimeBlobUrl(made[1])) await new Promise<void>((go) => { afterOps.push(go); setTimeout(go, 1000); });
                   return audio.play(msg.payload?.src, opts);
                 }
                 if (op === 'stop') return audio.stop(typeof msg.payload?.handle === 'string' ? msg.payload.handle : undefined);
@@ -5660,7 +5679,7 @@ export async function mountSoftNContainer(
             onWorkerMessage(ev.data);
           });
           currentTransport = {
-            post: (m) => worker.postMessage(m),
+            post: (m, transfer) => worker.postMessage(m, transfer ?? []),
             terminate: () => {
               try {
                 worker.postMessage({ type: 'dispose' });
@@ -5799,6 +5818,7 @@ export async function mountSoftNContainer(
     // An app nested in this one is on screen when this one is.
     for (const child of nestedControls) child.setActive(active);
     currentPatcher?.input.setActive(active);
+    currentPatcher?.media.setPaused(paused);
     audioHost?.setPaused(paused);
     if (paused) {
       // A frame already asked of the browser is taken back, and owed.

@@ -50,6 +50,8 @@ import {
 import { namespaceContainerFonts, splitTopLevelCss } from './css-policy';
 import { TypedAhead } from './typed-ahead';
 import { PageInput, type InputOp } from './page-input';
+import { PageMedia } from './page-media';
+import type { SoundOp } from './sound-nodes';
 import { AppPlace, typedInto } from './person-in-app';
 import { RightClicks } from './right-click';
 import {
@@ -67,6 +69,7 @@ import type {
   Canvas2DCmd,
   ContainerPermissions,
   MeasuredBoxTuple,
+  MediaOp,
   ShellOp,
   ThreeSceneOp,
 } from './types';
@@ -223,6 +226,8 @@ export interface DomPatcherCallbacks {
   onExternalLink?: (href: string) => void;
   onCustomTag?: (tag: string) => void;
   onThreeOps?: (canvas: HTMLCanvasElement, canvasId: number, ops: ThreeSceneOp[]) => void;
+  /** What a turn asks of the app's Web Audio, once its tree is in place. */
+  onSound?: (ops: SoundOp[], nodeById: (id: number) => unknown) => void;
   /** The app's script asks to save a file it made, just after a click or a key of the person's in the app. */
   onSaveRequest?: (file: { name: string; type: string; bytes: Uint8Array }) => void;
   /** Something the app is to be told in its console, as a warning: what the page could not do for it. */
@@ -299,6 +304,8 @@ export class HostDomPatcher {
   private readonly seenWindowEvents = new WeakSet<Event>();
   /** The mouse held for the app and the gamepads read for it (page-input.ts). */
   readonly input: PageInput;
+  /** The app's `<audio>` and `<video>`, as its script plays them. */
+  readonly media: PageMedia;
   private readonly typedAhead: TypedAhead;
   private activeDragNodeId: number | null = null;
   private activeDragPointerId: number | null = null;
@@ -510,11 +517,19 @@ export class HostDomPatcher {
       tell: (type, props, answered) => this.callbacks.onEvent(-1, type, props, [], answered),
     });
 
+    this.media = new PageMedia({ nodeById: (id) => this.nodes.get(id), tell: (type, props) => { if (!this.disposed) this.tellApp(type, props); } });
+    this.cleanupFns.push(() => this.media.dispose());
+
     this.typedAhead = new TypedAhead(this.docRootEl, (e) => this.originOf(e));
     this.cleanupFns.push(() => this.typedAhead.dispose());
 
     this.installCoreInputSync();
     this.installResizeObserver();
+  }
+
+  /** Something the page has to say to the app's side of what the browser does for it, as an event no element hears. */
+  tellApp(type: string, props: Record<string, unknown>): void {
+    this.callbacks.onEvent(-1, type, props, []);
   }
 
   /** Update relative-URL resolution base after SPA `history.pushState`/`replaceState`. */
@@ -1076,6 +1091,8 @@ export class HostDomPatcher {
     const started: Array<[string, number, unknown, unknown]> = [];
     const controlled: Array<[string, string]> = [];
     const asks: InputOp[] = [];
+    const sounds: SoundOp[] = [];
+    const plays: MediaOp[] = [];
 
     // A blob the script made an address for is kept before anything else in the turn is
     // read: the same turn that makes the address sets it on an image.
@@ -1285,6 +1302,18 @@ export class HostDomPatcher {
               this.scheduleBoxMeasure();
               break;
             }
+            // An audio or video element told again goes on as it is: one that plays apart from the page is put on it, or moves.
+            if (!ns && (lower === 'audio' || lower === 'video') && told instanceof HTMLMediaElement && told.localName === lower && this.media.has(told)) {
+              toldAgain(id, told);
+              const given = attrs && typeof attrs === 'object' ? (attrs as Record<string, unknown>) : {};
+              for (const attr of Array.from(told.attributes)) if (attr.name !== NODE_ID_ATTR && !(attr.name in given)) told.removeAttribute(attr.name);
+              for (const [k, v] of Object.entries(given)) {
+                // The same address set again would have it begin anew.
+                if (k === 'src' && this.media.has(told)?.src === v) continue;
+                this.applySafeAttribute(told, lower, k, typeof v === 'string' ? v : null);
+              }
+              break;
+            }
             // A `<link>` is a `<style>` here, filled by the host when it names a stylesheet of
             // the app's; the page never fetches what a link names.
             const isLink = !ns && lower === 'link';
@@ -1336,6 +1365,7 @@ export class HostDomPatcher {
               this.releaseNodeResources(before, id);
             }
             this.nodes.set(id, el);
+            if (el instanceof HTMLMediaElement) this.media.adopt(id, el);
             // Measured before: the element it is now is observed and measured (the one before was).
             if (
               (el instanceof HTMLCanvasElement && this.measuredIds.size < HostDomPatcher.MAX_MEASURED_IDS) ||
@@ -1620,6 +1650,14 @@ export class HostDomPatcher {
           case 'input':
             asks.push(op);
             break;
+
+          case 'media':
+            plays.push(op);
+            break;
+
+          case 'sound':
+            sounds.push(op);
+            break;
         }
       }
     } finally {
@@ -1676,6 +1714,8 @@ export class HostDomPatcher {
     this.typedAhead.drawn(answering, this.focusedInApp());
     this.input.checkElement();
     for (const op of asks) this.input.take(op);
+    for (const op of plays) this.media.take(op, this.nodes);
+    if (sounds.length > 0) this.callbacks.onSound?.(sounds, (id) => this.nodes.get(id));
 
     if (this.linkNews.size > 0) {
       const news = [...this.linkNews];
@@ -1693,6 +1733,7 @@ export class HostDomPatcher {
 
   /** Set or remove an attribute the app asked for, by the host's rule (host-policy.ts). */
   private applySafeAttribute(el: Element, lowerTag: string, name: string, val: string | null): void {
+    if (name === 'src' && el instanceof HTMLMediaElement) this.media.given(el, val);
     const lowerName = name.toLowerCase();
     if (lowerName === NODE_ID_ATTR) return;
 
@@ -1975,6 +2016,7 @@ export class HostDomPatcher {
   private releaseNodeResources(node: Node, id?: number): void {
     if (node instanceof Element) this.resizeObserver?.unobserve(node);
     if (node instanceof HTMLImageElement) this.cancelReadable(node);
+    if (node instanceof HTMLMediaElement) this.media.release(node);
     if (node instanceof HTMLIFrameElement && this.frames.has(node)) this.forgetFrame(node);
     const nested = node instanceof HTMLElement ? this.nestedApps.get(node) : undefined;
     if (nested) {
@@ -2214,7 +2256,7 @@ export class HostDomPatcher {
       // The page's own (its scroller, its body, its head) are no one's to forget; nor is a
       // canvas or an image the app lately drew with, on the page or not.
       // A canvas drawn on while on no page is left to its own budget (and to the app's letting go of it).
-      if (id <= 1 || node.isConnected || sheetText.has(id) || this.drawnLately.has(id) || this.offPage2d.has(id)) continue;
+      if (id <= 1 || node.isConnected || sheetText.has(id) || this.drawnLately.has(id) || this.offPage2d.has(id) || this.media.keeps(node)) continue;
       if (!this.offPage.has(id)) {
         found.add(id);
         continue;

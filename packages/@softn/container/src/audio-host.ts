@@ -11,7 +11,10 @@
  *    - Container pause/resume (`setPaused`) and page/mount teardown (`silence` / `dispose`)
  * 2. Gapless `<AudioStream>` Web Audio PCM scheduler (`i16` / `f32` base64 or float array blocks)
  *    with audio-clock cursor scheduling, admission caps, gain/mute control, and clean teardown.
+ * 3. The app's own Web Audio (`AudioContext`), a graph of its own (sound-graph.ts), under the same volume,
+ *    pause and end as the rest.
  */
+import { SoundGraph, type SoundGraphOptions } from './sound-graph';
 
 const MAX_CONCURRENT_SOUNDS = 32;
 const MAX_FINISHED_OUTCOMES = 256;
@@ -57,6 +60,8 @@ export interface AudioPlayOptions {
   volume?: number;
   loop?: boolean;
   rate?: number;
+  /** The node of the app's Web Audio it plays through, in place of by itself. */
+  into?: number;
 }
 
 export interface AudioPlayResult {
@@ -115,6 +120,8 @@ export interface HostAudioControllerOptions {
   resolveVfsBlobUrl?: (path: string) => string | null;
   resolveRuntimeBlobUrl?: (blobId: string) => string | null;
   checkExternalUrl?: (url: string) => { allowed: boolean; normalizedUrl?: string; reason?: string };
+  /** How the app's Web Audio speaks to its side. */
+  graph?: Omit<SoundGraphOptions, 'playing'>;
 }
 
 interface PlayingSound {
@@ -126,6 +133,8 @@ interface PlayingSound {
   pausedByHost?: boolean;
   /** Paused by the app, which goes on with it itself. */
   held?: boolean;
+  /** It plays through the app's Web Audio, which has the volume of everything after it. The function ends that. */
+  through?: () => void;
 }
 
 interface ActiveAudioStream {
@@ -150,6 +159,8 @@ export class HostAudioController {
   private readonly finished = new Map<string, AudioEndOutcome>();
   private readonly unlockers = new Set<() => void>();
   private readonly streams = new Map<string, ActiveAudioStream>();
+  /** The app's Web Audio. */
+  readonly graph: SoundGraph;
   private masterVolume = 1;
   private seq = 0;
   private paused = false;
@@ -159,6 +170,14 @@ export class HostAudioController {
     this.resolveVfsBlobUrl = options.resolveVfsBlobUrl ?? (() => null);
     this.resolveRuntimeBlobUrl = options.resolveRuntimeBlobUrl ?? (() => null);
     this.checkExternalUrl = options.checkExternalUrl ?? (() => ({ allowed: false, reason: 'Network audio blocked' }));
+    this.graph = new SoundGraph({
+      tell: () => undefined,
+      ...options.graph,
+      playing: (handle, id) => {
+        const sound = this.playing.get(handle);
+        if (sound) this.goThrough(sound, id);
+      },
+    });
   }
 
   private resolveAudioSource(rawSrc: unknown): { url: string; remote: boolean; reason?: string } {
@@ -254,6 +273,7 @@ export class HostAudioController {
     const handle = `snd-${++this.seq}`;
     const entry: PlayingSound = { el, volume: own, remote, watchers: [] };
     this.playing.set(handle, entry);
+    if (typeof opts.into === 'number') this.goThrough(entry, opts.into);
 
     el.addEventListener(
       'ended',
@@ -332,6 +352,14 @@ export class HostAudioController {
     }
   }
 
+  /** From now on it plays through the app's Web Audio, at the end of which the volume of everything is. */
+  private goThrough(sound: PlayingSound, id: number): void {
+    this.graph.plug(id, sound.el, (end) => {
+      sound.through = end;
+      sound.el.volume = sound.volume;
+    });
+  }
+
   private armUnlock(handle: string, el: HTMLAudioElement): void {
     if (typeof window === 'undefined' || this.disposed) return;
     const start = () => {
@@ -364,6 +392,7 @@ export class HostAudioController {
       window.removeEventListener('keydown', sound.unlocker, true);
       this.unlockers.delete(sound.unlocker);
     }
+    sound.through?.();
     for (const w of sound.watchers) {
       try {
         w(outcome);
@@ -470,8 +499,9 @@ export class HostAudioController {
     if (typeof value !== 'number' || !Number.isFinite(value)) return { volume: this.masterVolume };
     this.masterVolume = Math.max(0, Math.min(1, value));
     for (const sound of this.playing.values()) {
-      sound.el.volume = sound.volume * this.masterVolume;
+      sound.el.volume = sound.through ? sound.volume : sound.volume * this.masterVolume;
     }
+    this.graph.setVolume(this.masterVolume);
     for (const st of this.streams.values()) {
       this.applyStreamGain(st);
     }
@@ -483,7 +513,7 @@ export class HostAudioController {
     const sound = this.playing.get(handle);
     if (!sound || typeof value !== 'number' || !Number.isFinite(value)) return { changed: false };
     sound.volume = Math.max(0, Math.min(1, value));
-    sound.el.volume = sound.volume * this.masterVolume;
+    sound.el.volume = sound.through ? sound.volume : sound.volume * this.masterVolume;
     return { changed: true };
   }
 
@@ -513,6 +543,7 @@ export class HostAudioController {
   setPaused(paused: boolean): void {
     if (this.disposed || this.paused === paused) return;
     this.paused = paused;
+    this.graph.setPaused(paused);
     for (const [handle, sound] of this.playing.entries()) {
       try {
         if (paused) {
@@ -748,6 +779,7 @@ export class HostAudioController {
 
   silence(): void {
     this.stopAll();
+    this.graph.silence();
     for (const id of [...this.streams.keys()]) {
       this.closeStream(id);
     }

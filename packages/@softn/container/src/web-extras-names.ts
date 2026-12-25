@@ -23,6 +23,10 @@ export const WEB_EXTRA_NAMES = {
   styles: /\bgetComputedStyle\b/,
   pointer: /pointer-?lock/i,
   gamepad: /gamepad/i,
+  media: /<(?:audio|video)\b|['"`](?:audio|video)['"`]/i,
+  sound: /AudioContext/,
+  // The samples of a sound file or a rendering are kept for an app that reads them.
+  samples: /\b(?:getChannelData|copyFromChannel|copyToChannel)\b/,
 } as const;
 
 export type WebExtra = keyof typeof WEB_EXTRA_NAMES;

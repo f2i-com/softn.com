@@ -6,6 +6,8 @@
  */
 import { CANVAS_PATHS_SOURCE } from './guest-canvas-paths';
 import { GAMEPADS_SOURCE, POINTER_LOCK_SOURCE } from './guest-game-input';
+import { MEDIA_SOURCE } from './guest-media';
+import { SAMPLES_SOURCE, SOUND_SOURCE } from './guest-sound';
 import type { WebExtra } from './web-extras-names';
 
 /** Beside the program that asks it, for an app that reads its elements' computed style. */
@@ -1968,7 +1970,7 @@ const STYLES = String.raw`
 const GROUPS: Record<WebExtra, string> = {
   table: TABLE, fields: FIELDS, document: DOCUMENT, css: CSS, performance: PERFORMANCE, text: TEXT, response: RESPONSE,
   streams: STREAMS, channel: CHANNEL, range: RANGE, path: CANVAS_PATHS_SOURCE, xml: XML, styles: STYLES,
-  pointer: POINTER_LOCK_SOURCE, gamepad: GAMEPADS_SOURCE,
+  pointer: POINTER_LOCK_SOURCE, gamepad: GAMEPADS_SOURCE, media: MEDIA_SOURCE, sound: SOUND_SOURCE, samples: SAMPLES_SOURCE,
 };
 /** What a Worker of the app's has a use for: it has no document, and hears no channel of the page's. */
 const FOR_WORKERS: ReadonlySet<WebExtra> = new Set<WebExtra>(['performance', 'text', 'response', 'streams']);

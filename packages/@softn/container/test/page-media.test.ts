@@ -1,0 +1,94 @@
+/** An app's `<audio>` and `<video>`, as its script plays them (compared with a browser in e2e/tests/web-audio.spec.ts): what the page keeps to itself. */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { PageMedia } from '../src/page-media';
+import type { MediaOp } from '../src/types';
+
+let playing: Set<HTMLMediaElement>;
+let refuses: string | null;
+beforeEach(() => {
+  playing = new Set();
+  refuses = null;
+  const proto = HTMLMediaElement.prototype;
+  vi.spyOn(proto, 'play').mockImplementation(function (this: HTMLMediaElement) {
+    if (refuses) return Promise.reject(new DOMException('not yet', refuses));
+    playing.add(this); this.dispatchEvent(new Event('play')); this.dispatchEvent(new Event('playing'));
+    return Promise.resolve();
+  });
+  vi.spyOn(proto, 'pause').mockImplementation(function (this: HTMLMediaElement) { if (playing.delete(this)) this.dispatchEvent(new Event('pause')); });
+  vi.spyOn(proto, 'load').mockImplementation(() => undefined);
+  vi.spyOn(proto, 'paused', 'get').mockImplementation(function (this: HTMLMediaElement) { return !playing.has(this); });
+});
+afterEach(() => { vi.restoreAllMocks(); });
+const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
+
+function page() {
+  const el = document.createElement('audio');
+  document.body.append(el);
+  const nodes = new Map<number, Node>([[4, el], [5, document.createElement('p')]]);
+  const told: Array<Record<string, unknown>> = [];
+  const media = new PageMedia({ nodeById: (id) => nodes.get(id), tell: (_type, props) => told.push(props) });
+  const ask = (...op: unknown[]): void => media.take(['media', ...op] as unknown as MediaOp, nodes);
+  return { el, nodes, media, told, ask, types: () => told.map((one) => one.type ?? (one.no ? `no ${String(one.no)}` : 'yes')) };
+}
+
+describe('an element of the app\'s', () => {
+  it('says nothing for an app that has no use for it', () => {
+    const p = page();
+    p.media.adopt(4, p.el);
+    p.el.dispatchEvent(new Event('ended'));
+    expect(p.told).toEqual([]);
+  });
+
+  it('plays when asked, and says how it went', async () => {
+    const p = page();
+    p.ask(0, 'watch', 0, null);
+    p.el.src = 'blob:x'; p.ask(4, 'play', 1, null);
+    await settle();
+    expect(p.types()).toEqual(['play', 'playing', 'yes']);
+    expect(p.told.at(-1)).toMatchObject({ id: 4, play: 1, state: { seen: 1, paused: false } });
+    refuses = 'NotAllowedError'; p.ask(4, 'play', 2, null);
+    await settle();
+    expect(p.types().at(-1)).toBe('no NotAllowedError');
+    // What is no element of the kind, or is on no page the app has.
+    p.ask(5, 'play', 1, null); p.ask(77, 'play', 1, null); p.ask(5, 'pause', 2, null);
+    expect(p.types().slice(-2)).toEqual(['no NotSupportedError', 'no NotSupportedError']);
+  });
+
+  it('that was given an address the page does not play from says so, and does not wait for ever', async () => {
+    const p = page();
+    p.ask(0, 'watch', 0, null);
+    p.media.given(p.el, 'https://elsewhere.example/a.mp3');
+    p.ask(4, 'play', 1, null);
+    await settle();
+    expect(p.types()).toEqual(['no NotSupportedError', 'error']);
+    expect(playing.size).toBe(0);
+  });
+
+  it('waits while the app is not on screen, which it is not told, and ends with the page', async () => {
+    const p = page();
+    p.ask(0, 'watch', 0, null);
+    p.el.src = 'blob:x'; p.ask(4, 'play', 1, null);
+    await settle();
+    const before = p.told.length;
+    p.media.setPaused(true);
+    expect([playing.size, p.told.length]).toEqual([0, before]);
+    p.media.setPaused(false);
+    await settle();
+    expect([playing.size, p.told.length]).toEqual([1, before]);
+    p.media.dispose();
+    expect([playing.size, p.told.length]).toEqual([0, before]);
+  });
+
+  it('is let go of with the app\'s own, once it is silent', async () => {
+    const p = page();
+    p.el.remove();
+    p.ask(0, 'watch', 0, null);
+    p.el.src = 'blob:x'; p.el.loop = true; p.ask(4, 'play', 1, null);
+    await settle();
+    expect(p.media.keeps(p.el)).toBe(true);
+    p.ask(4, 'gone', 0, null);
+    expect([p.el.loop, playing.size, p.media.keeps(p.el)]).toEqual([false, 1, true]);
+    p.el.pause();
+    expect(p.media.keeps(p.el)).toBe(false);
+  });
+});

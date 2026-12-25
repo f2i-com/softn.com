@@ -1,6 +1,7 @@
 import type { Capability } from '@softn/bundle-format/capabilities';
 import type { ContainerDeviceBridge } from './device-bridge';
 import type { ApplicationRuntimeConfig, ExtensionHostOptions } from './runtimes/types';
+import type { SoundBytes, SoundOp } from './sound-nodes';
 
 /** How the container executes the bundle. */
 export type ContainerMode = 'web' | 'legacy-ui' | 'extension';
@@ -651,6 +652,9 @@ export type ThreeSceneOp =
   | ['dispose', number]
   | ['render', number, number];
 
+/** The element, what is asked of it, a count that goes up with each asking, and with what. */
+export type MediaOp = ['media', number, string, number, unknown];
+
 /** Batched DOM / Canvas / Scene mutation tuple emitted by the Worker at the end of a turn. */
 export type ShellOp =
   | ['e', number, string, Record<string, string>, ('svg' | 'math')?]
@@ -684,7 +688,11 @@ export type ShellOp =
   | ['k2dgone', number]
   | ['3d', number, ThreeSceneOp[]]
   /** The mouse asked for or let go of, the gamepads asked for, a rumble: what is asked, and with what (page-input.ts). */
-  | ['input', string, ...unknown[]];
+  | ['input', string, ...unknown[]]
+  /** What is asked of an `<audio>` or a `<video>`, or that they are to be followed (page-media.ts). */
+  | MediaOp
+  /** What is asked of the app's Web Audio: a context, a node, a value, a start (sound-graph.ts). */
+  | SoundOp;
 
 /** A file an app asks to save. */
 export interface SaveRequest {
@@ -1079,6 +1087,8 @@ export type HostToWorkerMsg =
   /** The app is not on screen (`pause`) or is again (`resume`): its timers wait meanwhile. */
   | { type: 'pause' }
   | { type: 'resume' }
+  /** Samples of a sound file the page read, or of a rendering, for an app that reads them: before the event that says they are there. */
+  | { type: 'sound-samples'; id: number; channels: Array<Float32Array<ArrayBuffer>> }
   | {
       type: 'dispose';
     };
@@ -1094,6 +1104,8 @@ export type WorkerToHostMsg =
   | { type: 'webgl-frame'; canvasId: number; bitmap: ImageBitmap; width: number; height: number }
   /** Fire-and-forget gapless `<AudioStream>` PCM push/update/close command to HostAudioController. */
   | { type: 'audio-stream'; streamId: string; cmd: 'push' | 'update' | 'close'; payload: Record<string, unknown> }
+  /** Samples and files of the app's Web Audio, before the turn that uses them. */
+  | { type: 'sound-bytes'; data: SoundBytes }
   | { type: 'session-route'; urlPath: string }
   | { type: 'session-storage-write'; op: 'set' | 'remove' | 'clear'; key?: string; value?: string }
   | { type: 'console'; level: 'log' | 'info' | 'warn' | 'error'; text: string }

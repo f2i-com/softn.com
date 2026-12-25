@@ -727,6 +727,8 @@ ${
 - \`import js\` gives access to \`js.document\` and \`js.window\` (\`getElementById\`, \`querySelector\`, \`createElement\`, \`addEventListener\`, \`textContent\`, \`className\`, \`style\`).
 ${torch ? PYTHON_TORCH_SECTION : ''}`
     : `## Hosted Zero-Bundle Modules & Built-in APIs (${ts ? 'TypeScript `.ts`' : 'JavaScript `.js`'})
+Sound works as on any web page: \`new Audio('./assets/hit.mp3')\`, \`<audio>\` elements and Web Audio (\`AudioContext\`, oscillators, gains, filters, \`decodeAudioData\`). It is heard from the person's first click or key on, so start or \`resume()\` it there. There is no \`AudioWorklet\`.
+
 You can import these directly with **zero npm install and zero bundler** (note: use \`.ts\` + \`htm\` tagged templates rather than \`.tsx\` JSX):
 1. **Preact + Hooks + HTM** (recommended for reactive UIs):
    \`\`\`ts

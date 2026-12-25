@@ -11,14 +11,14 @@ An app in a web container has no DOM. Its code runs on the ZIPP engine in a Work
 | `guest-bundle.ts` | Modules | Always |
 | `guest-browser-globals.ts` | The rest of `window`, style sheets written by rule, errors nobody caught | Always |
 | `guest-web-apis.ts` | Blobs, forms, requests, custom elements, Workers, `DOMParser` | Always |
-| `guest-web-extras.ts`, `guest-canvas-paths.ts`, `guest-game-input.ts` | What few apps call, in groups | A group whose names the app's files contain |
+| `guest-web-extras.ts`, `guest-canvas-paths.ts`, `guest-game-input.ts`, `guest-media.ts`, `guest-sound.ts` | What few apps call, in groups | A group whose names the app's files contain |
 | `guest-indexeddb.ts`, `guest-webgl.ts`, `guest-worker-scope.ts` and others | One API each | As above |
 
 Every line that is always compiled is paid for by every app at every start, about 0.2 ms for a thousand characters of source. A new API that most apps never call goes in `guest-web-extras.ts`.
 
 ### Groups
 
-`web-extras-names.ts` has a pattern for each group: `table`, `fields`, `document`, `css`, `performance`, `text`, `response`, `streams`, `channel`, `range`, `path`, `xml`, `styles`, `pointer` and `gamepad`. `worker-runtime.ts` tests the app's files against them and compiles the groups that match. To add one:
+`web-extras-names.ts` has a pattern for each group: `table`, `fields`, `document`, `css`, `performance`, `text`, `response`, `streams`, `channel`, `range`, `path`, `xml`, `styles`, `pointer`, `gamepad`, `media`, `sound` and `samples`. `worker-runtime.ts` tests the app's files against them and compiles the groups that match. To add one:
 
 1. Add its pattern to `web-extras-names.ts` and its source to `guest-web-extras.ts`. A group must run without the others; `guest-web-extras.test.ts` starts an app with each alone.
 2. A pattern should name what only that API has. `.rows` matches a great deal of data code, and is only acceptable because its group is small.
@@ -90,6 +90,31 @@ An answer is what the browser would give, or `''` where only the page can know i
 - A sheet switched off (`sheet.disabled`, `link.disabled`, `media`) counts for nothing, here and on the page.
 
 The answers are held to Chromium's by `test/web-battery` and `e2e/tests/web-battery.spec.ts`.
+
+## Sound
+
+An app has `new Audio()`, `<audio>` and `<video>` elements it can play, and Web Audio: `AudioContext`, `OfflineAudioContext` and their nodes. None of them needs a permission, as none of them hears anything.
+
+| File | What it does |
+|---|---|
+| `guest-sound.ts` | Web Audio in the app: groups `sound` and `samples` |
+| `guest-media.ts` | `play()`, `pause()`, the time, the volume and the events of an element: group `media` |
+| `sound-nodes.ts` | The nodes, parameters and attributes there are, for both sides |
+| `worker-sound.ts` | Carries samples and files between the two |
+| `sound-graph.ts` | The real contexts and nodes, on the page |
+| `page-media.ts` | The real elements, on the page |
+
+A context, a node or a parameter in the app is a stand-in. What the app asks of it is checked there as a browser checks it, and sent with the turn as `['sound', what, …]`. The page checks it again and does it to the real one. An app that writes its own operations gets no further than one that calls the API: only what `sound-nodes.ts` names is made, called or set.
+
+- **Time.** `currentTime` runs in the app, from what the page last said of its clock, 20 ms ahead of it. A sound asked for "now" is on the page before that moment, and is heard whole.
+- **Values.** What a parameter reads during a ramp is worked out in the app.
+- **Samples.** A buffer the app makes lies in the app, and is sent when it is played and has changed. What `decodeAudioData` and `startRendering` give stays on the page. Its samples come to the app only if its files name `getChannelData`, `copyFromChannel` or `copyToChannel`.
+- **An analyser** answers with what it saw when it was last asked, which in a picture of the sound is one frame ago.
+- **A ScriptProcessor** plays the blocks it fills, about 80 ms ahead. Its input is silent. There is no `AudioWorklet`, as no code of the app's runs on the page, and nothing that records.
+
+The page has the last word. An app's sound begins with the person's first click or key, as the browser wants it. It is silent while the app is not on screen (`setActive`), which the app is not told, follows `softn.audio.setVolume()`, and ends with the app's page. An app has at most 6 contexts, 16,384 nodes and half a gigabyte of samples at a time.
+
+`e2e/tests/web-audio.spec.ts` runs one program in the browser itself and in an app, and both must say the same.
 
 ## The mouse and gamepads
 

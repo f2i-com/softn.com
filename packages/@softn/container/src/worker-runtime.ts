@@ -13,6 +13,7 @@
  */
 
 import { shellPrelude } from '../../core/src/document-shell/shell-source';
+import { WorkerSound } from './worker-sound';
 import { bytesToBase64, mimeTypeFor, piecesSize, piecesToBytes, readRunnableModule, resolveVfsPath, VIRTUAL_ORIGIN } from './archive';
 import { matchBackendTarget, type BackendRoutingConfig, type ParsedBackendTarget } from './backend-transport';
 import { CanvasAsk } from './canvas-ask';
@@ -588,6 +589,15 @@ const DB_SYNC_OPS = [
  */
 const WARNING_MARK = '⁣softn:warn⁣';
 
+/**
+ * The document's classes by the names they are found under. The build shortens the names
+ * inside their source, and an element said it was an "N": a framework that asks what an
+ * object is, and an app that prints one, read that.
+ */
+const CLASS_NAMES = `(function () { var call = function (Class, name) { if (typeof Class !== 'function' || Class.name === name || Class.name.length > 2) return; try { Object.defineProperty(Class, 'name', { value: name, configurable: true }); } catch (e) {} };
+Object.getOwnPropertyNames(globalThis).forEach(function (name) { if (/^[A-Z]{2}|^[A-Z][a-z]/.test(name)) call(globalThis[name], name); });
+var page = globalThis.document && document.documentElement; if (page) call(page.constructor, 'HTMLElement'); })();`;
+
 /** A warning and an error are one stream to the engine: a warning is written with a mark in front, which the console drain reads and takes off. */
 const WARNINGS_MARKED = `(function () { var c = globalThis.console; if (!c || typeof c.error !== 'function') return; var error = c.error; c.warn = function () { var a = Array.prototype.slice.call(arguments); a.unshift(${JSON.stringify(WARNING_MARK)}); return error.apply(c, a); }; })();`;
 
@@ -614,6 +624,7 @@ function guestRecord(record: DbRecord): DbRecord {
 
 export class ContainerWorkerSession {
   private readonly postToHost: (msg: WorkerToHostMsg, transfer?: Transferable[]) => void;
+  private readonly sound: WorkerSound;
   private webglHost: WebGLWorkerHost | null = null;
   private threeHost: ThreeWorkerHost | null = null;
   private guestThreeNativeSource: string | null = null;
@@ -972,6 +983,7 @@ export class ContainerWorkerSession {
     fallbackGlueFactory?: () => Promise<Record<string, unknown>>
   ) {
     this.postToHost = postToHost;
+    this.sound = new WorkerSound((data, transfer) => { if (!this.disposed) this.postToHost({ type: 'sound-bytes', data }, transfer); });
     this.fallbackGlueFactory = fallbackGlueFactory;
   }
 
@@ -1079,6 +1091,9 @@ export class ContainerWorkerSession {
         break;
       case 'db-changed':
         this.queueTurn(() => this.takeRecords(msg.collections), null);
+        break;
+      case 'sound-samples':
+        this.sound.keep(msg.id, msg.channels);
         break;
       case 'pause':
         this.paused = true;
@@ -1543,6 +1558,7 @@ export class ContainerWorkerSession {
         GUEST_BROWSER_GLOBALS_SOURCE,
         // Blob, XMLHttpRequest, WebSocket, images, customElements: over what the three above set up.
         GUEST_WEB_APIS_SOURCE,
+        CLASS_NAMES,
         // What few apps call, for one whose files name it: a table's rows, streams, XML, the styles its sheets give.
         ...(extrasSource ? [extrasSource] : []),
         // IndexedDB, loaded dynamically ONLY when the app references IndexedDB APIs.
@@ -4556,6 +4572,7 @@ export class ContainerWorkerSession {
         }
         if (kind === 'session') {
           const sub = String(args[0] ?? '');
+          if (sub === 'sound') return this.sound.call(args.slice(1));
           if (sub === 'init') {
             return Object.fromEntries(this.sessionStore);
           }
