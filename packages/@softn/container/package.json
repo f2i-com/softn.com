@@ -50,6 +50,10 @@
       "types": "./dist/runtimes.d.ts",
       "default": "./dist/runtimes.js"
     },
+    "./screens": {
+      "types": "./dist/screens.d.ts",
+      "default": "./dist/screens.js"
+    },
     "./package.json": "./package.json"
   },
   "scripts": {

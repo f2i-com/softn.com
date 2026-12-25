@@ -1,6 +1,6 @@
 /**
  * Enough of IndexedDB for the hand-off protocol to run under Node: open with
- * a version and an upgrade, object stores with out-of-line keys, get, put,
+ * a version and an upgrade, object stores with out-of-line keys, get, getKey, put,
  * delete and a forward cursor, and transactions that commit once no request
  * is pending — or abort on demand, so a claim whose transaction never
  * commits can be shown not to count as a delivery.
@@ -78,6 +78,9 @@ class FakeObjectStore {
   tx!: FakeTransaction;
   get(key: string): FakeRequest<unknown> {
     return this.tx.run(() => clone(this.data.get(key)));
+  }
+  getKey(key: string): FakeRequest<string | undefined> {
+    return this.tx.run(() => (this.data.has(key) ? key : undefined));
   }
   put(value: unknown, key: string): FakeRequest<string> {
     return this.tx.run(() => {

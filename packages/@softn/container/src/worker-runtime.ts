@@ -345,6 +345,8 @@ const MAX_REMOTE_PICTURE_BYTES = 32 * 1024 * 1024;
 const MAX_PICTURE_PIXELS = 32 * 1024 * 1024;
 const MAX_MIRROR_PICTURES = 1024;
 /** The most characters of the pictures' names and addresses kept in all (a `data:` address is megabytes). */
+/** Pictures are decoded with the colours the file has, not multiplied by its alpha (see `pictureForUpload`). */
+const PICTURE_DECODING: ImageBitmapOptions = { premultiplyAlpha: 'none' };
 const MAX_PICTURE_ADDRESS_CHARS = 64 * 1024 * 1024;
 /** The most names of pictures let go of that are remembered as such. */
 const MAX_FORGOTTEN_PICTURES = 4096;
@@ -367,7 +369,9 @@ const MAX_EARLY_PICTURE_BYTES = 4 * 1024 * 1024;
 const MAX_PICTURE_WAIT_MS = 500;
 const HOLD_WINDOW_MS = 2000;
 const MAX_HELD_IN_WINDOW_MS = 600;
-/** The most pixels in one answer of getImageData's (as numbers, four a pixel): the bridge carries 16 MB of text. */
+/** The longest the load of an image on no page is set aside for its picture's decoding. */
+const MAX_IMAGE_ASIDE_MS = 15_000;
+/** The most pixels in one answer of getImageData's: the bridge carries 16 MB of text. */
 const MAX_PIXELS_AN_ANSWER = 900_000;
 /** The longest `data:` address handed back, for the same reason. */
 const MAX_DATA_URL_LENGTH = 15 * 1024 * 1024;
@@ -983,6 +987,7 @@ export class ContainerWorkerSession {
       case 'event':
         this.queueTurn(() => this.handleEvent(msg.turnId, msg.nodeId, msg.eventType, msg.props, msg.syncChanges), this.pictureLoading(msg.eventType, msg.nodeId, msg.props));
         break;
+        if (msg.eventType === 'softn:image' && this.imageAside(msg)) break;
       case 'sync':
         this.queueTurn(() => this.handleSync(msg.changes), null);
         break;
@@ -2006,7 +2011,7 @@ export class ContainerWorkerSession {
   }
 
   private handleEvent(
-    turnId: number,
+    turnId: number | undefined,
     nodeId: number,
     eventType: string,
     props: Record<string, unknown>,
@@ -2029,14 +2034,14 @@ export class ContainerWorkerSession {
     } catch (err) {
       // Flush only already-queued DOM ops rendered before the handler threw (without
       // re-pumping microtasks or sending a duplicate reply if drainTurn already answered).
-      if (!this.disposed && this.lastRepliedTurnId !== turnId) {
+      if (!this.disposed && (turnId === undefined || this.lastRepliedTurnId !== turnId)) {
         this.flushQueuedOpsForTurn(turnId);
       }
       this.reportGuestError('event', err);
     }
   }
 
-  private flushQueuedOpsForTurn(turnId: number): void {
+  private flushQueuedOpsForTurn(turnId?: number): void {
     const allOps: ShellOp[] = [];
     if (!this.engineStopped() && this.engine) {
       try {
@@ -2051,7 +2056,7 @@ export class ContainerWorkerSession {
         // Ignore secondary flush failure; still answer turnId below.
       }
     }
-    this.lastRepliedTurnId = turnId;
+    if (turnId !== undefined) this.lastRepliedTurnId = turnId;
     this.postToHost({ type: 'ops', ops: allOps, turnId, eventBits: 0 });
   }
 
@@ -2072,6 +2077,28 @@ export class ContainerWorkerSession {
 
   private pumpTurns(): void {
     while (!this.holding && this.turnsWaiting.length > 0 && !this.disposed) {
+  /**
+   * The load of an image on no page (`new Image()`), set aside until the Worker has decoded its
+   * picture. Nothing waits behind it. (Held like a load on the page, a game that loaded a dozen
+   * large pictures at once used up what may be held, and read some of them back empty.)
+   */
+  private imageAside(msg: { turnId: number; nodeId: number; eventType: string; props: Record<string, unknown>; syncChanges?: unknown[] }): boolean {
+    const decoding = this.pictureLoading(msg.eventType, msg.nodeId, msg.props);
+    if (!decoding || (msg.syncChanges && msg.syncChanges.length > 0)) return false;
+    // The page is answered now: it stops an app that is slow to answer.
+    this.postToHost({ type: 'ops', ops: [], turnId: msg.turnId, eventBits: 0 });
+    let told = false;
+    const tell = () => {
+      clearTimeout(timer);
+      if (told || this.disposed) return;
+      told = true;
+      this.queueTurn(() => this.handleEvent(undefined, msg.nodeId, msg.eventType, msg.props), null);
+    };
+    const timer = setTimeout(tell, MAX_IMAGE_ASIDE_MS);
+    decoding.then(tell, tell);
+    return true;
+  }
+
       const next = this.turnsWaiting[0];
       if (next.waitFor) {
         const waitFor = next.waitFor;
@@ -5509,8 +5536,8 @@ export class ContainerWorkerSession {
     const h = Math.max(1, Math.floor(Number(args[7]) || 0));
     if (w * h > MAX_PIXELS_AN_ANSWER) return { refused: 'large' };
     const data = mirror.ctx.getImageData(Math.floor(Number(args[4]) || 0), Math.floor(Number(args[5]) || 0), w, h).data;
-    // As numbers, which the app's side reads at once (as base64, it read them a byte at a time).
-    return { pixels: Array.from(data), lacking };
+    // As base64, which the engine reads by itself: as numbers, a picture of 1024 by 1024 took most of a second.
+    return { pixels: bytesToBase64(new Uint8Array(data.buffer, data.byteOffset, data.byteLength)), lacking };
   }
 
   /** The Worker's copy of a canvas, made when the app first draws on it or reads it; the most lately used kept longest. */
@@ -5919,7 +5946,7 @@ export class ContainerWorkerSession {
                 reply.headers && typeof reply.headers['content-type'] === 'string'
                   ? reply.headers['content-type']
                   : 'application/octet-stream';
-              return createImageBitmap(new Blob([rawBytes as BlobPart], { type: ct }));
+              return createImageBitmap(new Blob([rawBytes as BlobPart], { type: ct }), PICTURE_DECODING);
             })
             .then(took, lost);
         }
@@ -5936,7 +5963,7 @@ export class ContainerWorkerSession {
             // Where a redirect took it: read only from a site the app may read from.
             if (response.redirected && !this.mayReadRemotePicture(response.url)) throw new Error('redirected elsewhere');
             // Read a part at a time and held to its size as it comes (a size said first is not always there, nor true).
-            return createImageBitmap(await blobWithin(response, MAX_REMOTE_PICTURE_BYTES));
+            return createImageBitmap(await blobWithin(response, MAX_REMOTE_PICTURE_BYTES), PICTURE_DECODING);
           })
           .then(took, lost);
       });
@@ -5965,7 +5992,7 @@ export class ContainerWorkerSession {
       }
       const copy = new Uint8Array(rawBytes.byteLength);
       copy.set(rawBytes);
-      return createImageBitmap(new Blob([copy], { type: rawType })).then(took, lost);
+      return createImageBitmap(new Blob([copy], { type: rawType }), PICTURE_DECODING).then(took, lost);
     });
   }
 

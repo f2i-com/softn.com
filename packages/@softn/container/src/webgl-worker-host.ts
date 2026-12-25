@@ -14,7 +14,7 @@
  */
 
 import { safeMipmaps } from './mipmaps';
-import { base64ToBytes, bytesToBase64, canvasSide } from './worker-gpu-utils';
+import { base64ToBytes, bytesToBase64, canvasSide, pictureForUpload } from './worker-gpu-utils';
 
 const MAX_WEBGL_CONTEXTS = 16;
 const MAX_WEBGL_HANDLES = 32_768;
@@ -514,7 +514,8 @@ export class WebGLWorkerHost {
         return other ? other.canvas : null;
       }
       case '$img':
-        return resolvers?.getImageBitmap?.(String(arg[1])) ?? null;
+        return pictureForUpload(resolvers?.getImageBitmap?.(String(arg[1])) ?? null,
+          !!entry.gl.getParameter(entry.gl.UNPACK_FLIP_Y_WEBGL) || !!entry.gl.getParameter(entry.gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL));
       case '$imagedata': {
         const w = Math.max(1, Math.min(4096, Math.floor(Number(arg[1]) || 1)));
         const h = Math.max(1, Math.min(4096, Math.floor(Number(arg[2]) || 1)));

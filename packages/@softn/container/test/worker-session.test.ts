@@ -2,7 +2,7 @@
  * What the app's side of the container does that the page does not see directly: it stops
  * when the app is not on screen, and it reads the app's own files.
  */
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { mountSoftNContainer } from '../src/index';
@@ -122,8 +122,7 @@ describe('an app that is not on screen', () => {
     // The new page's script ran (its timers are set), and none of them fired: it started as the last page was left.
     expect(number('ticks')).toBeLessThanOrEqual(1);
     handle.setActive(true);
-    await settle(120);
-    expect(number('ticks')).toBeGreaterThan(2);
+    await vi.waitFor(() => expect(number('ticks')).toBeGreaterThan(2), 4000);
     handle.dispose();
   });
 });

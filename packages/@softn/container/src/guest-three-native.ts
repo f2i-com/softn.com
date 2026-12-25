@@ -238,6 +238,9 @@ export const GUEST_THREE_NATIVE_SOURCE = String.raw`
     return 'u8';
   }
 
+  // Characters of shapes and pictures that go to the worker in one message.
+  var DATA_PORTION = 8 * 1024 * 1024;
+
   function encodeTypedArray(v) {
     var u8 = new Uint8Array(v.buffer, v.byteOffset, v.byteLength);
     return { tc: taTypeCode(v), b64: bytesToB64(u8) };
@@ -408,6 +411,8 @@ export const GUEST_THREE_NATIVE_SOURCE = String.raw`
       this._ops = [];
       this._pendingDeletes = [];
       this._drawnOps = [];
+      this._dataSize = 0;
+      this._sentAhead = false;
       this._renderSeq = 0;
       this._disposed = false;
       this._animCb = null;
@@ -492,6 +497,34 @@ export const GUEST_THREE_NATIVE_SOURCE = String.raw`
       }
       this._f32Pos = need;
       return off;
+    };
+
+    // One message to the worker holds about 32 million characters, and the first picture of a large
+    // scene has more: nothing of it arrived, and nothing was ever drawn. Its shapes and pictures go
+    // ahead in portions. They stand by themselves; what is drawn with them follows.
+    NativeWebGLRenderer.prototype._pushData = function (op, size) {
+      this._ops.push(op);
+      this._dataSize += size;
+      if (this._dataSize < DATA_PORTION) return;
+      var ahead = [], rest = 0;
+      for (var i = 0; i < this._ops.length; i++) {
+        var one = this._ops[i];
+        if (one[0] === 'geo' || (one[0] === 'tex' && one[2].kind === 'data')) ahead.push(one);
+        else this._ops[rest++] = one;
+      }
+      this._ops.length = rest;
+      this._dataSize = 0;
+      this._sentAhead = true;
+      this._send(ahead, '');
+    };
+    NativeWebGLRenderer.prototype._send = function (ops, f32B64) {
+      try {
+        return host.callSync('three', 'frame', String(this._rid), JSON.stringify(ops), f32B64) === true;
+      } catch (e) {
+        if (!this._sendFailed && g.console) g.console.error('Three.js: a part of the picture is too large to be drawn, or could not be sent: ' + (e && e.message || e));
+        this._sendFailed = true;
+        return false;
+      }
     };
 
     // Changed spans of an existing attribute share the transform stream.
@@ -623,6 +656,17 @@ export const GUEST_THREE_NATIVE_SOURCE = String.raw`
       return null;
     };
 
+    // Given to a texture when it is first met, sent or not: two that were not sent yet are not the same one.
+    NativeWebGLRenderer.prototype._texId = function (tex) {
+      var id = this._texIds.get(tex);
+      if (!id) {
+        id = this._nextTexId++;
+        this._texIds.set(tex, id);
+        hookDispose(tex, 'tex');
+      }
+      return id;
+    };
+
     NativeWebGLRenderer.prototype._uniformSig = function (v, depth) {
       if (v === null || v === undefined) return 'n';
       var t = typeof v;
@@ -631,7 +675,7 @@ export const GUEST_THREE_NATIVE_SOURCE = String.raw`
       if (v.isVector3) return 'v3:' + v.x + ',' + v.y + ',' + v.z;
       if (v.isVector4) return 'v4:' + v.x + ',' + v.y + ',' + v.z + ',' + v.w;
       if (v.isColor) return 'c:' + v.r + ',' + v.g + ',' + v.b;
-      if (v.isTexture) return 'tex:' + (this._texIds.get(v) || 0) + ':' + v.version;
+      if (v.isTexture) return 'tex:' + this._texId(v) + ':' + v.version;
       if (v.isMatrix3 || v.isMatrix4) return 'm:' + v.elements.join(',');
       if (ArrayBuffer.isView(v)) {
         var bytes = new Uint8Array(v.buffer, v.byteOffset, v.byteLength);
@@ -666,12 +710,7 @@ export const GUEST_THREE_NATIVE_SOURCE = String.raw`
           st.ox === (offset ? offset.x : 0) && st.oy === (offset ? offset.y : 0) &&
           st.minFilter === tex.minFilter && st.magFilter === tex.magFilter &&
           st.generateMipmaps === !!tex.generateMipmaps && st.flipY === !!tex.flipY) return st.id;
-      var id = st ? st.id : this._texIds.get(tex);
-      if (!id) {
-        id = this._nextTexId++;
-        this._texIds.set(tex, id);
-        hookDispose(tex, 'tex');
-      }
+      var id = st ? st.id : this._texId(tex);
 
       var spec = {
         colorSpace: tex.colorSpace,
@@ -683,6 +722,7 @@ export const GUEST_THREE_NATIVE_SOURCE = String.raw`
         magFilter: tex.magFilter,
         generateMipmaps: !!tex.generateMipmaps,
         flipY: !!tex.flipY,
+        premultiplyAlpha: !!tex.premultiplyAlpha,
         anisotropy: tex.anisotropy || 1,
       };
       if (img && img.tagName === 'CANVAS') {
@@ -735,7 +775,7 @@ export const GUEST_THREE_NATIVE_SOURCE = String.raw`
         return 0;
       }
 
-      this._ops.push(['tex', id, spec]);
+      this._pushData(['tex', id, spec], spec.kind === 'data' ? spec.b64.length : 0);
       // Do not retain the upload payload or pending canvas commands.
       this._texState.set(tex, {
         id:id, version:tex.version, colorSpace:spec.colorSpace, wrapS:spec.wrapS, wrapT:spec.wrapT,
@@ -868,7 +908,18 @@ export const GUEST_THREE_NATIVE_SOURCE = String.raw`
         }
       }
 
-      this._ops.push(['geo', id, spec]);
+      var size = spec.index ? spec.index.b64.length : 0;
+      for (var sized in encAttrs) size += encAttrs[sized].b64.length;
+      if (size >= DATA_PORTION && hasAttrDelta) {
+        for (var single in encAttrs) {
+          var alone = {};
+          alone[single] = encAttrs[single];
+          this._pushData(['geo', id, { instanced: spec.instanced, drawRange: spec.drawRange, attrs: alone }], alone[single].b64.length);
+        }
+        delete spec.attrs;
+        size = spec.index ? spec.index.b64.length : 0;
+      }
+      this._pushData(['geo', id, spec], size);
       this._geoState.set(geo, {
         id:id, seq:this._renderSeq, start:dr.start, count:dr.count, instanceCount:geo.instanceCount,
         attrCount:attrNames.length, attrVers:nextVers, groups:spec.groups || [],
@@ -1441,6 +1492,8 @@ export const GUEST_THREE_NATIVE_SOURCE = String.raw`
       this._ops.length = 0;
       this._f32Pos = 0;
       this._drawnOps.length = 0;
+      this._dataSize = 0;
+      this._sentAhead = false;
       this._renderSeq++;
 
       var cid = this.domElement && this.domElement.__softnNode ? this.domElement.__softnNode : 0;
@@ -1491,11 +1544,11 @@ export const GUEST_THREE_NATIVE_SOURCE = String.raw`
       // Other Three apps can rely on repeated renders for custom effects.
       this.softnFrameReused = !!(scene.userData && scene.userData.softnRetainFrame === true &&
         this.autoClear && this._presentedScene === sceneId && this._presentedCamera === cameraId &&
-        !this._ops.length && !this._pendingDeletes.length && this._renderSeq % SWEEP_EVERY !== 0);
+        !this._ops.length && !this._sentAhead && !this._pendingDeletes.length && this._renderSeq % SWEEP_EVERY !== 0);
       // The temporal filter averages a run of pictures. Draw that many more
       // before the last one may stand, or edges would freeze half smoothed.
       var film = scene.userData && scene.userData.softnLens;
-      if (this._ops.length) this._settle = !film ? 0 : film.autoExposure ? 90 : film.edges === 'temporal' ? 24 : 0;
+      if (this._ops.length || this._sentAhead) this._settle = !film ? 0 : film.autoExposure ? 90 : film.edges === 'temporal' ? 24 : 0;
       else if (this.softnFrameReused && this._settle > 0) {
         this._settle--;
         this.softnFrameReused = false;
@@ -1524,10 +1577,7 @@ export const GUEST_THREE_NATIVE_SOURCE = String.raw`
         var used = this._f32.subarray(0, this._f32Pos);
         f32B64 = bytesToB64(new Uint8Array(used.buffer, used.byteOffset, used.byteLength));
       }
-      var ran = false;
-      try {
-        ran = host.callSync('three', 'frame', String(this._rid), JSON.stringify(this._ops), f32B64) === true;
-      } catch (e) {}
+      var ran = this._send(this._ops, f32B64);
       this._presentedScene = ran ? sceneId : 0;
       if (!this._reportedBackend) this._checkBackend();
       this._presentedCamera = ran ? cameraId : 0;

@@ -582,8 +582,7 @@ export const GUEST_EXTENSIONS_SOURCE = String.raw`
     if (error.name !== 'SecurityError') { try { error.name = 'SecurityError'; } catch (e) {} }
     return error;
   }
-  // The pixels come as numbers, which the engine reads at once: as base64, they were read
-  // here a byte at a time, a megabyte a second, and a read was held to 400,000 pixels.
+  // The pixels come as base64, which the engine reads by itself.
   // Read in bands of as many rows as one answer carries; at most this many pixels in all.
   var PIXELS_AN_ANSWER = 900000;
   var MAX_READ_PIXELS = 8388608;
@@ -611,7 +610,7 @@ export const GUEST_EXTENSIONS_SOURCE = String.raw`
       // No canvas to read from, or one past what is read: the size asked for, with nothing in it.
       if (!answer || !answer.pixels) return new GuestImageData(width, height);
       if (!data) data = new Uint8ClampedArray(width * height * 4);
-      data.set(answer.pixels, at * width * 4);
+      data.set(b64ToBytes(answer.pixels), at * width * 4);
     }
     return new GuestImageData(data, width, height);
   };
@@ -857,6 +856,8 @@ export const GUEST_EXTENSIONS_SOURCE = String.raw`
     return out;
   }
   function b64ToBytes(b64) {
+    // The engine's own decoder passes over spaces itself. Taking them out first was most of the time a big file took to read.
+    if (from64) { try { return from64.call(Uint8Array, String(b64)); } catch (e) {} }
     var text = String(b64).replace(/[\s]+/g, '');
     if (from64 || text.length < DECODED_BY_WORKER || typeof host === 'undefined' || typeof host.callSync !== 'function') return b64ToBytesHere(text);
     var pad = text.charAt(text.length - 1) === '=' ? (text.charAt(text.length - 2) === '=' ? 2 : 1) : 0;

@@ -12,10 +12,11 @@
  */
 
 import { safeMipmaps } from './mipmaps';
-import { base64ToBytes, bytesToBase64, canvasSide } from './worker-gpu-utils';
+import { base64ToBytes, bytesToBase64, canvasSide, pictureForUpload } from './worker-gpu-utils';
 import type { WebGLExecResolvers, WebGLFramePayload } from './webgl-worker-host';
 import { GltfPlayback } from './gltf-playback';
 import { StudioModelCache } from './studio-model-cache';
+import { programsFirst } from './programs-first';
 import { SceneColorPass } from './scene-color';
 import { validEnvironment } from './studio-sky';
 import { validSky, validSkyLook } from './sky-dome';
@@ -715,7 +716,10 @@ export class ThreeWorkerHost {
             ? opts.powerPreference
             : 'default',
       });
-      if(!gpu)safeMipmaps(renderer.getContext());
+      if(!gpu) {
+        safeMipmaps(renderer.getContext());
+        programsFirst(renderer);
+      }
       renderer.setSize(w, h, false);
     } catch {
       if(gpu){
@@ -1217,6 +1221,7 @@ export class ThreeWorkerHost {
     const canvas=new OffscreenCanvas(entry.canvas.width,entry.canvas.height);
     const next=new three.WebGLRenderer({canvas:canvas as unknown as HTMLCanvasElement,alpha:true,antialias:entry.antialias});
     safeMipmaps(next.getContext());
+    programsFirst(next);
     next.setPixelRatio(old.getPixelRatio());
     next.setSize(size.x,size.y,false);
     next.setClearColor(old.getClearColor(new three.Color()),old.getClearAlpha());
@@ -1389,7 +1394,7 @@ export class ThreeWorkerHost {
       tex = new THREE.DataTexture(surfaceMap(request.kind,request.map,request.color,request.second), surfaceSide, surfaceSide);
       entry.textures.set(id, tex);
     } else if (kind === 'img') {
-      const bmp = typeof spec.ref === 'string' ? (resolvers?.getImageBitmap?.(spec.ref) ?? null) : null;
+      const bmp = typeof spec.ref === 'string' ? pictureForUpload(resolvers?.getImageBitmap?.(spec.ref) ?? null, spec.flipY === true || spec.premultiplyAlpha === true) : null;
       if (!tex) {
         // Made now, with its picture or before it has come (TextureLoader's texture is the
         // app's at once, its picture later): a material sent with it is bound to it, and it
@@ -1397,7 +1402,7 @@ export class ThreeWorkerHost {
         tex = new THREE.Texture((bmp ?? undefined) as unknown as HTMLImageElement);
         entry.textures.set(id, tex);
       } else if (bmp) {
-        tex.image = bmp;
+        tex.image = bmp as unknown as HTMLImageElement;
       }
     }
     if (!tex) return;
@@ -1410,6 +1415,7 @@ export class ThreeWorkerHost {
     if (typeof spec.magFilter === 'number') tex.magFilter = spec.magFilter as import('three').MagnificationTextureFilter;
     if (typeof spec.generateMipmaps === 'boolean') tex.generateMipmaps = spec.generateMipmaps;
     if (typeof spec.flipY === 'boolean') tex.flipY = spec.flipY;
+    if (typeof spec.premultiplyAlpha === 'boolean') tex.premultiplyAlpha = spec.premultiplyAlpha;
     if (typeof spec.anisotropy === 'number') tex.anisotropy = spec.anisotropy;
     // Uploaded when it has a picture (one asked to upload without, Three.js warns of every frame).
     if (tex.image) tex.needsUpdate = true;

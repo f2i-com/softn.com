@@ -64,6 +64,8 @@ class StandInCanvas {
         if (name === 'getImageData') return (_x: number, _y: number, w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4), width: w, height: h });
         return (...args: unknown[]) => {
           calls.push([name, ...args]);
+          // A picture of the same size, drawn whole: one that is turned over on its way to WebGL.
+          if (name === 'drawImage' && args[0] instanceof StandInCanvas && args[0].width === this.width && args[0].height === this.height) this.pixels.set(args[0].pixels);
         };
       },
       set: (t, name, value) => {

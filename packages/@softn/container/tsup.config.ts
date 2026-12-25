@@ -83,7 +83,7 @@ const runtimeThreeVendorPlugin = {
 };
 
 export default defineConfig([
-  // 1. NPM / Workspace Library Entries (`dist/index.js`, `dist/mount.js`, `dist/archive.js`, `dist/esm-linker.js`, `dist/backend.js`, `dist/runtime-needs.js`)
+  // 1. NPM / Workspace Library Entries (`dist/index.js`, `dist/mount.js`, `dist/archive.js`, `dist/esm-linker.js`, `dist/backend.js`, `dist/runtime-needs.js`, `dist/screens.js`)
   {
     entry: {
       index: 'src/index.ts',
@@ -94,6 +94,7 @@ export default defineConfig([
       backend: 'src/backend-entry.ts',
       'runtime-needs': 'src/runtime-needs-entry.ts',
       runtimes: 'src/runtimes/index.ts',
+      screens: 'src/screens-entry.ts',
     },
     platform: 'browser',
     format: ['esm'],

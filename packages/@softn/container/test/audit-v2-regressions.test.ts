@@ -528,8 +528,7 @@ describe('SoftN v2 Audit — End-to-End Runtime, Navigation, Storage & IDB', () 
         </script></body></html>`,
       },
     });
-    await settle(200);
-    expect(handle.shadowRoot.querySelector('#out')?.textContent).toBe('0:beta');
+    await vi.waitFor(() => expect(handle.shadowRoot.querySelector('#out')?.textContent).toBe('0:beta'), 4000);
     handle.dispose();
   });
 

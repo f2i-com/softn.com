@@ -227,6 +227,58 @@ describe('ThreeWorkerHost sky and sunlight', () => {
     } finally { restore(); }
   });
 
+  // One message holds some 32 million characters. A first picture with more never arrived, and
+  // since each shape is sent once, the scene stayed empty without a word.
+  it('sends the shapes of a large scene ahead of its picture, in portions', () => {
+    const { host, frames, guest, restore } = guestWithHost();
+    try {
+      vm.runInContext(`
+        var r = __softnTryNativeWebGLRenderer({ canvas: { __softnNode: 9, width: 8, height: 8, style: {} } });
+        var shape = function (count, names) {
+          var attributes = {};
+          names.forEach(function (n, i) { attributes[n] = { array: new Float32Array(count * 3).fill(i + 1), itemSize: 3, count: count, version: 0 }; });
+          return { attributes: attributes, index: null, groups: [], drawRange: { start: 0, count: Infinity } };
+        };
+        var small = shape(4, ['position']), usual = [1, 2, 3].map(function () { return shape(300000, ['position']); }), large = shape(300000, ['position', 'normal', 'color']);
+        var scene = object3d({ isScene: true, background: null, fog: null, userData: {}, children: [small].concat(usual, [large]).map(function (geometry) {
+          return object3d({ isMesh: true, geometry: geometry, material: null }); }) });
+        var cam = object3d({ isPerspectiveCamera: true, fov: 50, aspect: 1, near: .1, far: 100, zoom: 1 });
+        r.render(scene, cam);
+      `, guest);
+      const drawn = frames.map((ops) => ops.filter(([op]) => op === 'render').length);
+      expect(drawn.length).toBeGreaterThan(2);
+      expect(drawn).toEqual([...drawn.slice(1).fill(0), 1]);
+      for (const ops of frames) expect(JSON.stringify(ops).length).toBeLessThan(16 * 1024 * 1024);
+      // Whole on the other side, in the shape's own parts.
+      const { geometries } = (host as unknown as { renderers: Map<number, { geometries: Map<number, { attributes: Record<string, { array: Float32Array }> }> }> }).renderers.get(1)!;
+      expect([...geometries.values()].map(({ attributes }) => Object.entries(attributes).map(([name, { array }]) => [name, array.length, array.at(-1)]))).toEqual([
+        [['position', 12, 1]], [['position', 900000, 1]], [['position', 900000, 1]], [['position', 900000, 1]],
+        [['position', 900000, 1], ['normal', 900000, 2], ['color', 900000, 3]],
+      ]);
+      // Only a shape changed, and all of it went ahead: the picture is still drawn anew.
+      frames.length = 0;
+      vm.runInContext("scene.userData.softnRetainFrame = true; r.autoClear = true; r.render(scene, cam); r.render(scene, cam);", guest);
+      const still = frames.length;
+      vm.runInContext("for (var n in large.attributes) large.attributes[n].version++; r.render(scene, cam);", guest);
+      expect(frames.slice(still).flat().map(([op]) => op)).toEqual(['geo', 'geo', 'geo', 'geo', 'render']);
+    } finally { restore(); }
+  });
+
+  it('says so, once, when a picture cannot be sent', () => {
+    const { guest, restore } = guestWithHost();
+    try {
+      const said: string[] = [];
+      Object.assign(guest, { console: { error: (text: string) => said.push(text) } });
+      vm.runInContext(`
+        var r = __softnTryNativeWebGLRenderer({ canvas: { __softnNode: 9, width: 8, height: 8, style: {} } });
+        host.callSync = function () { throw Error('string of 40000000 characters'); };
+        var scene = object3d({ isScene: true, background: null, fog: null, userData: {} }), cam = object3d({ isPerspectiveCamera: true, fov: 50, aspect: 1, near: .1, far: 100, zoom: 1 });
+        r.render(scene, cam); r.render(scene, cam);
+      `, guest);
+      expect(said).toEqual([expect.stringMatching(/too large.*40000000/)]);
+    } finally { restore(); }
+  });
+
   it('offsets a WebGPU shadow by the map it really has', () => {
     const { host, entry } = hostWithRenderer();
     const gpu = { lights: Three };
@@ -327,6 +379,20 @@ describe('ThreeWorkerHost textures', () => {
     expect(map?.image).toBe(bitmap);
     // Uploaded once it has its picture.
     expect(map?.version).toBeGreaterThan(0);
+  });
+
+  it('hands a picture that is to be flipped over on a canvas, which WebGL flips', () => {
+    // It ignores flipY for an ImageBitmap: every picture of TextureLoader was upside down.
+    const { host, entry } = hostWithRenderer();
+    const scope = globalThis as { OffscreenCanvas?: unknown }, had = scope.OffscreenCanvas;
+    class Canvas { constructor(public width: number, public height: number) {} getContext() { return { drawImage() {} }; } }
+    scope.OffscreenCanvas = Canvas;
+    try {
+      const bitmap = { width: 2, height: 2, close() {} } as unknown as ImageBitmap, resolvers = { getImageBitmap: () => bitmap };
+      host.frame(1, [['tex', 1, { kind: 'img', ref: 'cors:a.png', flipY: true }], ['tex', 2, { kind: 'img', ref: 'cors:a.png', flipY: false }]], '', resolvers);
+      expect(entry.textures.get(1)?.image).toBeInstanceOf(Canvas);
+      expect(entry.textures.get(2)?.image).toBe(bitmap);
+    } finally { scope.OffscreenCanvas = had; }
   });
 
   it('updates a DataTexture in place, so the materials and the background drawn with it show the new data', () => {
@@ -638,6 +704,29 @@ describe('a material or geometry many meshes share', () => {
       const colors = [...entry.materials.values()].map((m) => m.color?.r);
       expect(colors).toContain(0.25);
       expect([...entry.materials.values()].some((m) => m.uniforms?.t?.value === 2)).toBe(true);
+    } finally {
+      restore();
+    }
+  });
+
+  it('is sent again when a shader has another texture in place of one it was drawn with once', () => {
+    const { frames, guest, restore } = guestWithHost();
+    try {
+      const { r, shader, scene, cam, loaded } = vm.runInContext(`
+        var r = __softnTryNativeWebGLRenderer({ canvas: { __softnNode: 9, width: 8, height: 8, style: {} } });
+        var texture = function (value) { return { isTexture: true, isDataTexture: true, version: 1, colorSpace: '', image: { width: 1, height: 1, data: new Uint8Array([value, 0, 0, 255]) } }; };
+        var shader = { isShaderMaterial: true, version: 0, opacity: 1, side: 0, blending: 1, visible: true, vertexShader: 'v', fragmentShader: 'f', uniforms: { names: { value: texture(1) } } };
+        var scene = object3d({ isScene: true, background: null, fog: null, children: [object3d({ isMesh: true, geometry: { attributes: {}, drawRange: { start: 0, count: Infinity }, groups: [], index: null }, material: shader })] });
+        var cam = object3d({ isPerspectiveCamera: true, fov: 50, aspect: 1, near: 0.1, far: 100, zoom: 1 });
+        ({ r: r, shader: shader, scene: scene, cam: cam, loaded: texture(2) });
+      `, guest) as { r: { render: (s: unknown, c: unknown) => void }; shader: { uniforms: { names: { value: unknown } } }; scene: unknown; cam: unknown; loaded: unknown };
+      r.render(scene, cam);
+      // Both pictures are new to the renderer's books at the time, and of the same version.
+      shader.uniforms.names.value = loaded;
+      r.render(scene, cam);
+      expect(frames[1].filter((op) => op[0] === 'tex' || op[0] === 'mu').map((op) => op[0])).toEqual(['tex', 'mu']);
+      r.render(scene, cam);
+      expect(frames[2].filter((op) => op[0] === 'tex' || op[0] === 'mu')).toEqual([]);
     } finally {
       restore();
     }

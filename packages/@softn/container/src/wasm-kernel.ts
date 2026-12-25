@@ -162,7 +162,6 @@ export async function compileLegacyUiArchive(
   runtimeUrl = '/runtime/',
   pagePath?: string
 ): Promise<CompiledLegacyUiBundle> {
-  const kernel = await loadSoftnWasmKernel(runtimeUrl);
   const filesObj: Record<string, string> = {};
   const mainEntry = archive.manifest.main;
   for (const relPath of archive.names()) {
@@ -179,10 +178,21 @@ export async function compileLegacyUiArchive(
       filesObj[relPath] = text;
     }
   }
-  const wasmArchive = kernel.SoftNArchive.fromFilesJson(
-    JSON.stringify(filesObj),
-    archive.manifest.name || archive.digest
-  );
+  return compileScreens(filesObj, archive.manifest.name || archive.digest, runtimeUrl, pagePath);
+}
+
+/**
+ * The same for files that are no archive yet: the `.ui` page the manifest names (or `pagePath`),
+ * with the logic, styles and components it brings along.
+ */
+export async function compileScreens(
+  files: Record<string, string>,
+  appId: string,
+  runtimeUrl = '/runtime/',
+  pagePath?: string
+): Promise<CompiledLegacyUiBundle> {
+  const kernel = await loadSoftnWasmKernel(runtimeUrl);
+  const wasmArchive = kernel.SoftNArchive.fromFilesJson(JSON.stringify(files), appId);
   try {
     const raw = wasmArchive.compileLegacyUiBundleJson(pagePath);
     return JSON.parse(raw) as CompiledLegacyUiBundle;

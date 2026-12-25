@@ -54,4 +54,22 @@ describe("the fonts of an app's own stylesheets", () => {
     expect(fonts()).not.toMatch(/FaceOne"/);
     expect(fonts().length).toBeLessThanOrEqual(512 * 1024);
   });
+
+  it('puts them in the page that the app stands in, when a host shows it in a frame', async () => {
+    const frame = document.createElement('iframe');
+    document.body.appendChild(frame);
+    const page = frame.contentDocument!, host = page.createElement('div');
+    page.body.appendChild(host);
+    handle = await mountSoftNContainer(host, {
+      isolation: 'inline',
+      persistStorage: false,
+      permissionMode: 'deny',
+      engineWasm: { lite: LITE_WASM },
+      source: { 'index.html': APP },
+    });
+    await expect.poll(() => page.head.querySelector('style[data-softn-fonts]')?.textContent ?? '', { timeout: 10_000 }).toMatch(/FaceThree/);
+    expect(document.head.querySelector('style[data-softn-fonts]')).toBeNull();
+    handle.dispose();
+    expect(page.head.querySelector('style[data-softn-fonts]')).toBeNull();
+  });
 });

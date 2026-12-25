@@ -333,6 +333,49 @@ describe('a canvas read back at once', () => {
     }
   });
 
+  // What may be held in two seconds was used up by the first few, and a game that loads its
+  // pictures at once read the others back empty; and a click waited behind each held load.
+  it('has every one of many pictures loaded at once, and nothing waits for them', async () => {
+    const scope = globalThis as { createImageBitmap?: unknown; Image: unknown };
+    const { createImageBitmap: hadBitmap, Image: hadImage } = scope;
+    scope.createImageBitmap = standInImageBitmap(300);
+    // This test's page loads no picture by itself.
+    scope.Image = function () {
+      const img = document.createElement('img');
+      Object.defineProperties(img, { naturalWidth: { value: 2 }, naturalHeight: { value: 2 }, complete: { value: true } });
+      Object.defineProperty(img, 'src', { set: () => { setTimeout(() => img.dispatchEvent(new Event('load')), 0); } });
+      return img;
+    };
+    const names = Array.from({ length: 12 }, (_, i) => `picture-${i}.png`);
+    const picture = (i: number) => encodePng(2, 2, new Uint8Array(Array.from({ length: 4 }, () => [10 + i, 0, 0, 255]).flat()));
+    try {
+      const { handle, said, result } = await open({
+        ...Object.fromEntries(names.map((name, i) => [name, picture(i)])),
+        'index.html': `<!doctype html><html><body><button id="go">go</button><p id="out">waiting</p><script>
+          var read = [], left = 12, early = null;
+          document.getElementById('go').onclick = function () { early = read.length; };
+          for (var i = 0; i < 12; i++) (function (i) {
+            var img = new Image();
+            img.onload = function () {
+              var c = document.createElement('canvas'), ctx = c.getContext('2d');
+              c.width = c.height = 2;
+              ctx.drawImage(img, 0, 0);
+              read.push(ctx.getImageData(1, 1, 1, 1).data[0] - i);
+              if (--left === 0) document.getElementById('out').textContent = JSON.stringify({ read: read.join(' '), early: early });
+            };
+            img.src = 'picture-' + i + '.png';
+          })(i);
+        </script></body></html>`,
+      });
+      setTimeout(() => (handle.shadowRoot.querySelector('#go') as HTMLElement).click(), 100);
+      expect(await result()).toEqual({ read: Array(12).fill(10).join(' '), early: 0 });
+      expect(said.filter((line) => line.includes('lacks it') || line.startsWith('failed'))).toEqual([]);
+      handle.dispose();
+    } finally {
+      Object.assign(scope, { createImageBitmap: hadBitmap, Image: hadImage });
+    }
+  });
+
   it('reads back a canvas drawn with a picture from another site asked for with CORS, fetched without cookies, and not one asked for without', async () => {
     // A picture from another site made every canvas it was drawn into unreadable here, even
     // one the app asked for with crossorigin from a site that allows it, which a browser reads.

@@ -3372,7 +3372,9 @@ export async function mountSoftNContainer(
 
     let staticFontFaces = prepared.styles.map((s) => extractSanitizedFontFaces(s, fontScope.prefix)).filter(Boolean).join('\n');
     const syncHostFonts = () => {
-      if (disposed || typeof document === 'undefined' || !document.head) return;
+      // The page the app stands in, which is not this script's when a host shows it in a frame (Builder's preview).
+      const page = boxEl.ownerDocument;
+      if (disposed || !page?.head) return;
       const parts: string[] = [];
       if (staticFontFaces) parts.push(staticFontFaces);
       for (const css of dynamicFontSheets.values()) {
@@ -3385,9 +3387,9 @@ export async function mountSoftNContainer(
         return;
       }
       if (!hostFontStyleEl) {
-        hostFontStyleEl = document.createElement('style');
+        hostFontStyleEl = page.createElement('style');
         hostFontStyleEl.setAttribute('data-softn-fonts', appId);
-        document.head.appendChild(hostFontStyleEl);
+        page.head.appendChild(hostFontStyleEl);
       }
       if (hostFontStyleEl.textContent !== combined) {
         hostFontStyleEl.textContent = combined;
