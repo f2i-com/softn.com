@@ -1,5 +1,6 @@
 import { Box3, Matrix4, type Object3D } from 'three';
 import { levelState, type LevelSession, type PlayerStats } from './levels';
+import { settingValues } from './settings';
 import { AdaptiveResolution } from './resolution';
 import { createRenderer, disposeGameRenderer, frameCamera, GameScene, movementYaw, pictureHeight, renderGameFrame } from './scene';
 import { objectBounds } from './bounds';
@@ -120,6 +121,8 @@ export class Game extends GameScene {
   manualPlayer = false;
   /** Freeze simulation clocks but keep the update hook alive for menus. */
   paused = false;
+  /** Set it while your script reads its files: the long frames of that time then say nothing about the speed of this computer. */
+  loading = false;
   readonly keys = new Set<string>();
   /** Keys, a touch stick, the pointer and a gamepad together. Read it in `update`. */
   readonly input:PlayerInput;
@@ -355,6 +358,8 @@ export class Game extends GameScene {
       camera.updateProjectionMatrix();
     }
   }
+  /** The values of the project's game settings, by ID. */
+  readonly settings: ReturnType<typeof settingValues>;
   time = 0;
   physicsMs = 0;
   speed: number;
@@ -386,6 +391,7 @@ export class Game extends GameScene {
     this.interactive = nodes.filter(n=>n.interaction);
     this.solids = nodes.filter(n => n.role === 'solid');
     this.speed = project.speed;
+    this.settings = settingValues(project.settings);
     this.navigation=new NavigationWorld(project,this.objects);
     if(project.flat)this.flat=new FlatWorld(this,project.flat);
     this.hasGoal=!!project.flat && nodes.some(n=>n.flat?.touch==='goal' ||
@@ -523,7 +529,7 @@ export class Game extends GameScene {
     this.clearInput();
     this.speed = this.project.speed;
     this.platforms = undefined;
-    this.manualPlayer = this.paused = false;
+    this.manualPlayer = this.paused = this.loading = false;
     this.score = this.time = this.velocityY = this.jumpHeight = 0;
     this.resetTransforms(this.project);
     this.lastPlace = undefined;
@@ -1023,7 +1029,7 @@ export function startGameDriver(project:GameProject,hooks:GameHooks,canvas:HTMLC
       }
       // Resolution changes must never reset a script-driven camera.
       const interval=last===undefined ? 0 : now-last;
-      if(resolution.update(interval))applyResolution();
+      if(resolution.update(game.loading ? 0 : interval))applyResolution();
       const trace=hooks.frameTiming;
       const begin=trace || budget ? performance.now() : 0;
       budget?.begin(begin,interval);

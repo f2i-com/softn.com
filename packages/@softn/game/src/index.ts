@@ -7,6 +7,8 @@ export * from './weather';
 export { defaultSunColor, maxShadowDistance, minShadowDistance, startingLight, sunDirection, type ShadowSettings, type SunDirection } from './shadows';
 export * from './animation-lod';
 export * from './levels';
+export * from './files';
+export { maxSettings, settingIdProblem, settingTakes, settingValues, type GameSetting } from './settings';
 export * from './project';
 export { createFlatProject, flatTemplates, kitSheet, kitSprites, kitTiles, createFlatPiece, flatPieces, levelFromText, levelPieces, levelTiles,
   type FlatPiece, type FlatTemplate, type KitSprite, type LevelText } from './flat-kit';

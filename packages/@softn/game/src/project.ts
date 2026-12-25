@@ -1,5 +1,7 @@
 import { validateLandscape, type LandscapeSettings } from './terrain-stream';
 import { validateGameBackend, type GameBackend } from './backend';
+import { maxScriptText, validateFiles, type GameFile } from './files';
+import { validateSettings, type GameSetting } from './settings';
 export * from './backend';
 import { validateWeather, type WeatherSettings } from './weather';
 import { validateSun, type ShadowSettings, type SunDirection } from './shadows';
@@ -207,6 +209,14 @@ export interface GameProject {
   /** Optional source text for the SoftN guest. The JS SDK never evaluates project data. */
   code?: string;
   language?: 'js' | 'ts';
+  /** Values set in the editor. Scripts read them as `game.settings`. */
+  settings?: GameSetting[];
+  /** The game's own files next to the scene, by path: more scripts, pictures, models, data. */
+  files?: Record<string, GameFile>;
+  /** Scripts among the files that run before the game script, in this order. */
+  preload?: string[];
+  /** What the manifest of an exported game says beyond the scene: version, description, author, icon. */
+  manifest?: Record<string, unknown>;
   /** Short local audio clips as base64 data URLs, keyed by stable ID. */
   sounds?: Record<string, string>;
   /** Repeats for as long as the level is open. */
@@ -296,7 +306,7 @@ export function validateProject(value: unknown): GameProject {
       (p.sharePrimitives !== undefined && typeof p.sharePrimitives !== 'boolean') ||
       (p.instancing !== undefined && typeof p.instancing !== 'boolean') ||
       (p.gpuCulling !== undefined && typeof p.gpuCulling !== 'boolean') ||
-      (p.code !== undefined && (typeof p.code !== 'string' || p.code.length > 100000)) ||
+      (p.code !== undefined && (typeof p.code !== 'string' || p.code.length > maxScriptText)) ||
       (p.language !== undefined && p.language !== 'js' && p.language !== 'ts')) {
     throw new Error('Invalid Game Studio project or unsupported version.');
   }
@@ -315,6 +325,12 @@ export function validateProject(value: unknown): GameProject {
       }
     }
   }
+  if (p.settings !== undefined) validateSettings(p.settings);
+  if (p.files !== undefined || p.preload !== undefined) validateFiles(p.files ?? {}, p.preload, !!p.backend);
+  if (p.manifest !== undefined && (!p.manifest || typeof p.manifest !== 'object' || Array.isArray(p.manifest) || JSON.stringify(p.manifest).length > 65536)) {
+    throw new Error('Invalid details for the manifest.');
+  }
+  if (p.backend && p.manifest?.backend) throw new Error('This game already has a backend of its own. Edit it among the files of the game.');
   if(p.levelMenu!==undefined && typeof p.levelMenu!=='boolean')throw new Error('Invalid level menu setting.');
   if(p.levels!==undefined) validateLevels(p.levels);
   if(p.landscape!==undefined) validateLandscape(p.landscape);
@@ -484,6 +500,10 @@ export function archiveScene(project: GameProject) {
   delete scene.backend;
   delete scene.levels;
   delete scene.levelMenu;
+  // They lie next to the scene in the archive. The running game needs none of it.
+  delete scene.files;
+  delete scene.preload;
+  delete scene.manifest;
   const modelIds=new Map<string,string>();
   const mesh=bakeNavigationMesh(project) ?? project.navigation?.mesh;
   if(scene.navigation || mesh)scene.navigation={...scene.navigation,mesh,show:undefined};

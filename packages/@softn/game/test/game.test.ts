@@ -60,7 +60,7 @@ describe('project format', () => {
     const node = makeNode('box', 'one');
     for (const invalid of [
       { version: 2 }, { name: '' }, { background: 'red' }, { radius: 0 }, { sun: NaN },
-      { speed: Infinity }, { language: 'unknown' }, { code: ' '.repeat(100001) },
+      { speed: Infinity }, { language: 'unknown' }, { code: ' '.repeat(1000001) },
       { nodes: [node, node] }, { nodes: Array.from({ length: maxNodes + 1 }, (_, i) => makeNode('box', String(i))) },
       level(makeNode('sphere', 'rival', { role: 'player' })),
     ]) expect(() => validateProject({ ...createProject(), ...invalid })).toThrow();
@@ -633,6 +633,25 @@ describe('scene and canvas lifecycle', () => {
     expect(session.game.camera.position.toArray()).toEqual([2,3,4]);
     expect(frames[0]).toBe('full');
     expect(frames.at(-1)).toBe('performance');
+    session.dispose();
+  });
+
+  it('does not take the long frames of a loading script for a slow computer',()=>{
+    const {canvas,request}=browser();
+    let game:Game|undefined;
+    const session=mountGame(canvas,level(),{start:g=>{game=g;g.loading=true;}});
+    let now=0;
+    const next=(count:number,ms:number)=>{for(let i=0;i<count;i++)request.mock.calls.at(-1)![0](now+=ms);};
+    next(20,130);
+    expect(session.renderScale).toBe(1);
+    game!.loading=false;
+    next(3,130);
+    expect(session.renderScale).toBe(1);
+    // The game is on, and it is slow.
+    next(6,130);
+    expect(session.renderScale).toBe(.5);
+    session.game.restart();
+    expect(session.game.loading).toBe(true);
     session.dispose();
   });
 

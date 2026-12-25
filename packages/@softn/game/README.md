@@ -1337,6 +1337,8 @@ For a custom controller set `game.manualPlayer = true` in `start`. This leaves t
 
 Set `game.paused = true` for a menu. Simulation time, motion, weather and physics stop advancing. The update hook still runs with delta zero so it can read keys and resume. Call `game.clearInput()` when changing modes. Restart clears both flags before calling `start`.
 
+Set `game.loading = true` in `start` while your script reads files of its own, and `false` when the game can be played. Frames are long in that time. Without the flag they count as a slow computer, and play begins in a lower resolution.
+
 The Script tab accepts an ES module. Each exported hook is optional. A selected object's stable ID appears at the bottom of the Script view. Object names can change independently.
 
 ```js
@@ -1366,6 +1368,18 @@ export function win(game) {
 - Use `game.physics.impulse('ball', [0, 6, 0])` to launch a body. An optional third argument applies the impulse at a world point. Also available are `velocity(id)`, `setVelocity(id, [x,y,z])` and `grounded(id)`. Export `contact(game, event)` to respond to `begin` and `end`. The event has `a`, `b` and `normal`. The ground can have a null ID.
 - Read `game.animationState('butterfly')` and call `game.setAnimation('butterfly', { clip: 0, time: 0, playing: true, speed: 1.5 })` to play an imported clip. Clip indices start at zero. Use -1 to play the custom pose keys. Restart restores the project's playback settings.
 - Script callbacks run before the corresponding Logic event. The graph supports 64 nodes and rejects cycles. Each frame event runs once per step, and movement and rotation along that path are scaled by the frame duration.
+
+### More scripts, files and settings
+
+A project can hold more than its game script. **Script** lists all of it: the settings, `game.js`, other scripts, and files such as models, pictures, sounds and tables. The same files stand in `project.files` by their path. They are part of undo, of the draft in this browser and of the exported `.softn`.
+
+- **New script** adds a module. Import it with its path: `import { hello } from './scripts/script.js'`. **Runs first** runs a script before the game script without an import (`project.preload`).
+- **Add files** takes any file. Read one by its path with `fetch('models/boat.glb')`. The Script tab shows pictures and `.glb` models, plays sounds and edits text. A model can be added to the scene as well.
+- **Settings** are values to change without touching a script. Each has an ID, a value and optionally a name, a group, a help text, limits, a list of choices or a colour (`project.settings`). A script reads `game.settings.topSpeed`. They also appear in **Scene settings**.
+- `ui/main.ui` and what lies in `ui/` and `logic/` are SoftN screens over the game. `screens.js` and `screens.css` are made from them at each Play and export, unless you wrote a `screens.js` of your own.
+- The names that an export writes itself, such as `scene.json` and `sdk.js`, are taken. A game holds up to 4,000 files.
+
+A game whose scene is scenery only and which has settings or scripts of its own opens on the Script tab, because its scripts build the world when it plays.
 
 ### Find a mistake
 

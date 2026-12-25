@@ -1,4 +1,4 @@
-const slowMs=38,pressureMs=48,recoveryMs=90*16;
+const slowMs=38,pressureMs=48,recoveryMs=90*16,calm=7;
 
 /** Frame intervals include asynchronous GPU / presentation time, which
  * measuring the duration of renderer.render() alone misses. */
@@ -9,6 +9,7 @@ export class AdaptiveResolution {
   private stalls=0;
   private pressure=0;
   private recovery=0;
+  private steady=0;
   private retryMs=recoveryMs;
   private probeMs=0;
   private skip=2;
@@ -25,7 +26,7 @@ export class AdaptiveResolution {
     this.stalls=ms>=500 && ms<15000 ? this.stalls+1 : 0;
     if(this.stalls>=3 && this.scale>.5)return this.reduce(.5);
     if(!(ms>0 && ms<1500)){
-      this.slow=this.severe=this.pressure=this.recovery=this.probeMs=0;
+      this.slow=this.severe=this.pressure=this.recovery=this.steady=this.probeMs=0;
       this.retryMs=recoveryMs;
       this.skip=2;
       return false;
@@ -43,9 +44,12 @@ export class AdaptiveResolution {
     // Occasional jitter delays recovery instead of erasing a whole run.
     // Cap credit per frame so neither high nor low refresh rushes a resize.
     if(this.scale<1)this.recovery=Math.max(0,this.recovery+(ms<21 ? Math.min(ms,16) : -ms));
+    // A display that shows 30 pictures a second (a remote desktop, a phone that saves its battery) never has a
+    // quick frame. Ten seconds without a slow one are as good a reason to try, or a stutter while loading stays for good.
+    if(this.scale<1)this.steady=ms>slowMs ? 0 : this.steady+ms;
     if(this.scale>.5 && (this.slow>=4 || this.pressure>=pressureMs)){
       return this.reduce(this.severe>=3 ? .5 : this.scale-.25);
-    }else if(this.scale<1 && this.recovery>=this.retryMs){
+    }else if(this.scale<1 && (this.recovery>=this.retryMs || this.steady>=calm*this.retryMs)){
       this.scale+=.25;
       this.probeMs=1000;
     }else return false;
@@ -62,7 +66,7 @@ export class AdaptiveResolution {
   }
 
   private resetWindow(){
-    this.stalls=this.slow=this.severe=this.pressure=this.recovery=0;
+    this.stalls=this.slow=this.severe=this.pressure=this.recovery=this.steady=0;
     this.skip=2;
     return true;
   }

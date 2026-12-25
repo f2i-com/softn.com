@@ -37,6 +37,28 @@ it('recognizes alternating missed refreshes without penalizing a stable 30 FPS c
   expect(r.scale).toBe(.75);
 });
 
+it('gets its resolution back on a display that shows 30 pictures a second',()=>{
+  const r=new AdaptiveResolution();
+  const seconds=(count:number,ms:number)=>{for(let i=0;i<count*1000/ms;i++)r.update(ms);};
+  // The game loads: some long frames.
+  seconds(1,130);
+  expect(r.scale).toBe(.5);
+  seconds(8,1000/32);
+  expect(r.scale).toBe(.5);
+  seconds(2.3,1000/32);
+  expect(r.scale).toBe(.75);
+  // Too much for this computer: it waits twice as long before it tries again.
+  for(let i=0;i<8;i++)r.update(45);
+  expect(r.scale).toBe(.5);
+  seconds(15,1000/32);
+  expect(r.scale).toBe(.5);
+  seconds(7,1000/32);
+  expect(r.scale).toBe(.75);
+  // One slow frame now and then keeps it where it is.
+  for(let i=0;i<20;i++){seconds(5,1000/32);r.update(60);}
+  expect(r.scale).toBe(.75);
+});
+
 it('requires sustained severe pressure to fall straight to half resolution',()=>{
   const moderate=new AdaptiveResolution(),severe=new AdaptiveResolution();
   for(const ms of [16,16,42,42,42,120])moderate.update(ms);
