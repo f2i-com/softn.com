@@ -124,6 +124,38 @@ describe('softn.wasm from an app’s logic', () => {
     expect(urls[0]).toMatch(/^blob:/);
   });
 
+  it('gives a module one of the app’s files, as an argument and into its memory', async () => {
+    const runtime = makeRuntime();
+    const result = await runtime.loadScript(
+      script(`
+        let shouted = ''
+        let refused = ''
+        let asJson = ''
+        let written = 0
+        let read = ''
+        function go() {
+          softn.wasm.load('assets/calc.wasm', function (m) {
+            softn.wasm.call(m.handle, 'shout', [{ bundle: 'data/words.txt' }], { returns: 'text' }, function (r) { shouted = r.value })
+            softn.wasm.call(m.handle, 'shout', [{ bundle: 'data/none.txt' }], { returns: 'text' }, function (r) { refused = r.error })
+            softn.wasm.call(m.handle, 'shout', [{ bundle: 'data/words.txt', x: 'y' }], { returns: 'text' }, function (r) { asJson = r.value })
+            softn.wasm.call(m.handle, 'alloc', [16], function (p) {
+              softn.wasm.write(m.handle, p.value, { bundle: 'data/words.txt' }, function (w) {
+                written = w.written
+                softn.wasm.read(m.handle, p.value, 13, 'text', function (r) { read = r.value })
+              })
+            })
+          })
+        }
+      `)
+    );
+    await result.functions.go();
+    await vi.waitFor(() => expect(runtime.state.read).toBe('one two three'), 4000);
+    expect(runtime.state.shouted).toBe('ONE TWO THREE');
+    expect(runtime.state.refused).toContain('no file "data/none.txt"');
+    expect(runtime.state.asJson).toBe('{"BUNDLE":"DATA/WORDS.TXT","X":"Y"}');
+    expect(runtime.state.written).toBe(13);
+  });
+
   it('runs a WASI command with stdin, arguments and the app’s own file', async () => {
     const runtime = makeRuntime();
     const result = await runtime.loadScript(

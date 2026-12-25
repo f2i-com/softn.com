@@ -1476,6 +1476,32 @@ test('an app runs Workers of its own: a script file, a module and a blob of scri
   }
 });
 
+test('a web app calls the WebAssembly modules among its own files: numbers, text and a file handed over, in a worker of their own', async ({ page }, testInfo) => {
+  const log = watchConsole(page, testInfo);
+  await keepShadowRoots(page);
+  const calc = fs.readFileSync(new URL('../../packages/@softn/core/test/fixtures/wasm/calc.wasm', import.meta.url));
+  try {
+    await openBundle(
+      page,
+      'Modules.softn',
+      containerBundle({
+        'index.html': '<!doctype html><html><body><p id="out">waiting</p><script type="module" src="app.js"></script></body></html>',
+        'app.js': `import { wasm } from 'softn:wasm';
+const out = [], m = await wasm.load('parts/calc.wasm');
+out.push(m.error ?? m.kind, (await wasm.call(m.handle, 'add', [2, 40])).value);
+out.push((await wasm.call(m.handle, 'shout', [{ bundle: 'data/words.txt' }], { returns: 'text' })).value);
+out.push(/read from its own files/.test((await wasm.load('https://example.com/calc.wasm')).error));
+document.getElementById('out').textContent = out.join(' · ');`,
+        'parts/calc.wasm': calc,
+        'data/words.txt': 'one two three',
+      })
+    );
+    await expect.poll(() => textIn(page, '#out'), { timeout: 60_000 }).toMatch(/^\w+ · 42 · ONE TWO THREE · true$/);
+  } finally {
+    await log.attach('modules');
+  }
+});
+
 test('the shared folder is served as files that may be kept: found, typed, and missing ones are 404s', async ({ request }) => {
   // The folder's address, from the runtime's own script: whatever digest this build has.
   const html = await (await request.get('/web/')).text();

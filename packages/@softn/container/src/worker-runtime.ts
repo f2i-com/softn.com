@@ -270,6 +270,7 @@ const BUILTIN_MODULES = [
   'softn:backend',
   'softn:api',
   'softn:audio',
+  'softn:wasm',
   'softn:sqlite',
   'softn:bundle',
   'softn:files',
@@ -284,6 +285,7 @@ const BUILTIN_MODULES = [
 ];
 
 const ALLOWED_AUDIO_OPS = new Set(['play', 'pause', 'resume', 'stop', 'stopAll', 'setVolume', 'setGain', 'setRate', 'whenEnded']);
+const ALLOWED_WASM_OPS = new Set(['load', 'call', 'run', 'read', 'write', 'release', 'releaseAll']);
 const MAX_AUDIO_STREAM_PAYLOAD_CHARS = 3 * 1024 * 1024;
 const MAX_PENDING_HOST_REQS = 256;
 
@@ -343,10 +345,10 @@ const IDB_READ_PIECE = 6_000_000;
 /** The largest picture from another site fetched for the copies. */
 const MAX_REMOTE_PICTURE_BYTES = 32 * 1024 * 1024;
 const MAX_PICTURE_PIXELS = 32 * 1024 * 1024;
-const MAX_MIRROR_PICTURES = 1024;
-/** The most characters of the pictures' names and addresses kept in all (a `data:` address is megabytes). */
 /** Pictures are decoded with the colours the file has, not multiplied by its alpha (see `pictureForUpload`). */
 const PICTURE_DECODING: ImageBitmapOptions = { premultiplyAlpha: 'none' };
+const MAX_MIRROR_PICTURES = 1024;
+/** The most characters of the pictures' names and addresses kept in all (a `data:` address is megabytes). */
 const MAX_PICTURE_ADDRESS_CHARS = 64 * 1024 * 1024;
 /** The most names of pictures let go of that are remembered as such. */
 const MAX_FORGOTTEN_PICTURES = 4096;
@@ -985,9 +987,9 @@ export class ContainerWorkerSession {
         if (this.agentMode) this.queueTurn(() => this.toApp('__softnContainerAgent', [JSON.stringify(msg)]), null);
         break;
       case 'event':
+        if (msg.eventType === 'softn:image' && this.imageAside(msg)) break;
         this.queueTurn(() => this.handleEvent(msg.turnId, msg.nodeId, msg.eventType, msg.props, msg.syncChanges), this.pictureLoading(msg.eventType, msg.nodeId, msg.props));
         break;
-        if (msg.eventType === 'softn:image' && this.imageAside(msg)) break;
       case 'sync':
         this.queueTurn(() => this.handleSync(msg.changes), null);
         break;
@@ -2075,8 +2077,6 @@ export class ContainerWorkerSession {
     this.pumpTurns();
   }
 
-  private pumpTurns(): void {
-    while (!this.holding && this.turnsWaiting.length > 0 && !this.disposed) {
   /**
    * The load of an image on no page (`new Image()`), set aside until the Worker has decoded its
    * picture. Nothing waits behind it. (Held like a load on the page, a game that loaded a dozen
@@ -2099,6 +2099,8 @@ export class ContainerWorkerSession {
     return true;
   }
 
+  private pumpTurns(): void {
+    while (!this.holding && this.turnsWaiting.length > 0 && !this.disposed) {
       const next = this.turnsWaiting[0];
       if (next.waitFor) {
         const waitFor = next.waitFor;
@@ -3602,6 +3604,19 @@ export class ContainerWorkerSession {
         void this.requestHost('audio.op', { ...payload, op }).then(
           (result) => this.resolveCallbackAndFlush(callId, result),
           (err) => this.resolveCallbackAndFlush(callId, { played: false, error: err instanceof Error ? err.message : String(err) })
+        );
+        return;
+      }
+
+      case 'wasm.op': {
+        const op = String(args[0] ?? '');
+        if (!ALLOWED_WASM_OPS.has(op)) {
+          this.resolveCallbackAndFlush(callId, { error: `softn.wasm has no "${op}"` });
+          return;
+        }
+        void this.requestHost('wasm.op', { op, args: args.slice(1).map((arg) => String(arg ?? '')) }).then(
+          (result) => this.resolveCallbackAndFlush(callId, result),
+          (err) => this.resolveCallbackAndFlush(callId, { error: err instanceof Error ? err.message : String(err) })
         );
         return;
       }

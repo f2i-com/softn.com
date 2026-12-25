@@ -35,6 +35,8 @@ export interface ContainerRuntimeNeeds {
   workerFeatures?: string[];
   /** Whether the app declares hardware/device capabilities requiring `device-bridge`. */
   device?: boolean;
+  /** Whether the app ships WebAssembly modules, which its scripts run with `softn.wasm`. */
+  wasm?: boolean;
   /** Whether the app is a legacy SoftN v1 `.ui` bundle compiled on-demand by `pkg/softn_wasm_bg.wasm`. */
   legacyUi?: boolean;
   /** Sibling proprietary ZIPP runtime extension ID required by `manifest.applicationRuntime`, if declared. */
@@ -64,6 +66,8 @@ const MODEL_FILE = /\.(?:glb|gltf)$/i;
 const USES_WEBGL = /\b(?:webgl2?|experimental-webgl|WebGLRenderingContext|WebGL2RenderingContext|WebGLRenderer|OrbitControls|GLTFLoader)\b|\bTHREE\s*\.\s*[A-Z]|['"](?:three(?:\/[^'"]*)?|softn-vendor:three|babylonjs|@babylonjs\/core|pixi\.js|regl|twgl\.js|playcanvas)['"]|getContext\s*\(\s*(?!['"]2d['"])/;
 const USES_IDB = /\b(?:indexedDB|webkitIndexedDB|mozIndexedDB|IDBKeyRange|IDBDatabase|IDBRequest|IDBTransaction|IDBObjectStore|IDBIndex|IDBCursor|Dexie|localforage|openDB)\b|\bnew\s+(?:Worker|SharedWorker)\s*\(|\bSharedWorker\b|['"](?:idb|dexie|localforage)['"]/;
 const USES_REACT = /['"](?:react|react-dom(?:\/client)?|react\/jsx(?:-dev)?-runtime|softn-vendor:react[^'"]*)['"]/;
+/** Code that may reach `softn.wasm`, as a member or as its module. */
+const USES_WASM = /['"]softn:wasm['"]|\bsoftn\s*(?:\?\.|\.)\s*wasm\b|\bwasm\s*(?:\?\.|\.)\s*(?:load|call|run|read|write|release)/;
 const USES_WORKER = /\b(?:new\s+Worker|SharedWorker)\s*\(/;
 const USES_VENDORS = /['"](?:preact(?:\/[^'"]*)?|htm|marked|softn-vendor:(?:preact|htm|marked|three)[^'"]*)['"]/;
 const DEVICE_CAPS = new Set(['camera', 'bluetooth', 'location', 'haptics', 'notifications']);
@@ -207,6 +211,7 @@ export async function containerRuntimeNeeds(
     if (scripts.some(([, text]) => USES_WORKER.test(text))) workerFeatures.push('worker');
     if (needs.three || scripts.some(([, text]) => USES_VENDORS.test(text))) workerFeatures.push('vendors');
     if (workerFeatures.length > 0) needs.workerFeatures = workerFeatures;
+    if (scripts.some(([, text]) => USES_WASM.test(text))) needs.wasm = true;
     if (archive.requestedCapabilities.some((cap) => DEVICE_CAPS.has(cap))) needs.device = true;
 
     // Detect embedded sibling extension binaries (e.g. `.swf`, `.exe`, `.apk`, `.ipa`,
@@ -292,7 +297,7 @@ export async function containerRuntimeNeeds(
  * it the copy in the runtime folder (`vendor/three.js`) is the one a scene would load.
  */
 export async function preloadContainerFeatures(
-  needs: Pick<ContainerRuntimeNeeds, 'three' | 'models' | 'extensions' | 'sqlite' | 'device'>,
+  needs: Pick<ContainerRuntimeNeeds, 'three' | 'models' | 'extensions' | 'sqlite' | 'device' | 'wasm'>,
   options: { runtimeUrl?: string; hostThree?: () => Promise<unknown>; hostGltfLoader?: () => Promise<unknown> } = {}
 ): Promise<string[]> {
   // An app's sounds are played by a part of its own (softn-app.ts), whatever the app is.
@@ -319,6 +324,10 @@ export async function preloadContainerFeatures(
   }
   if (needs.sqlite) {
     wanted.push(['local-backend', () => import('./local-backend-transport')]);
+  }
+  if (needs.wasm) {
+    // The chunk of the calls, and the one that starts a module.
+    wanted.push(['WebAssembly', () => import('./wasm-apps').then((mod) => mod.preloadWasmHost())]);
   }
   if (needs.device) {
     wanted.push(['device-bridge', () => import('./device-bridge')]);

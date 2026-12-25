@@ -13,9 +13,28 @@
  * must be able to tell that answer from a failed call.
  */
 
-import type { PendingHostCall } from '../script-runtime-types';
 import type { WasmArg, WasmFile, WasmHost, WasmReturns } from '../wasm/wasm-host';
-import type { HostGate } from './permissions';
+
+/** A call from the app's logic (PendingHostCall), of which only the arguments matter here. */
+export interface WasmHostCall {
+  args: string[];
+}
+
+/** One of the app's files, as this reads it: a Blob, or its bytes, which calls then share and nothing here changes. */
+export type WasmBundleFile = Pick<Blob, 'size' | 'arrayBuffer'> | Uint8Array;
+
+const sizeOf = (file: WasmBundleFile): number => ('size' in file ? file.size : file.byteLength);
+const bytesIn = async (file: WasmBundleFile): Promise<Uint8Array> => ('size' in file ? new Uint8Array(await file.arrayBuffer()) : file);
+
+/** What the calls and writes of one app that are not answered yet may hold in the page, together. */
+const MAX_HELD_BYTES = 256 * 1024 * 1024;
+
+/** What this needs of the app's gate (HostGate). Told by itself, so that @softn/container shares this file without the rest of the runtime. */
+export interface WasmGate {
+  checkPermission(capability: string): void;
+  checkNetHost(url: string): void;
+  disposed(): boolean;
+}
 
 /** The largest module, as the host's limit (64 MB): checked before a file is read whole. */
 const MAX_MODULE_BYTES = 64 << 20;
@@ -173,6 +192,11 @@ function argsOf(value: unknown): WasmArg[] {
   });
 }
 
+/** The path of an argument that is a file of the app's own: `{ bundle: "assets/model.bin" }` and nothing else. */
+function fileNamed(arg: unknown): string | null {
+  return isRecord(arg) && typeof arg.bundle === 'string' && Object.keys(arg).length === 1 ? validateBundleSourcePath(arg.bundle) : null;
+}
+
 /** What can cross back to the app's logic: bytes as base64. */
 function forLogic(value: unknown): unknown {
   if (value instanceof Uint8Array) return toBase64(value);
@@ -267,6 +291,8 @@ function writeValues(kind: (typeof NUMBER_KINDS)[number], values: unknown[]): Ui
 export class AppWasm {
   /** The app's modules, made at its first call (wasm/wasm-host.ts). */
   private host: WasmHost | null = null;
+  /** Bytes the calls and writes not answered yet hold (MAX_HELD_BYTES). */
+  private held = 0;
   /** Modules being fetched from an address, stopped when the app closes. */
   private readonly fetches = new Set<AbortController>();
 
@@ -275,9 +301,11 @@ export class AppWasm {
    * @param appId The app's identity: its logic reaches only its own `<WasmApp>` programs.
    */
   constructor(
-    private readonly gate: HostGate,
-    private readonly readBundleFile: (path: string) => Promise<Blob | null>,
-    private readonly appId: () => string | undefined
+    private readonly gate: WasmGate,
+    private readonly readBundleFile: (path: string) => Promise<WasmBundleFile | null>,
+    private readonly appId: () => string | undefined,
+    /** The hosts of the apps that share this one's limits: an app and those nested in it. */
+    private readonly peers?: Set<WasmHost>
   ) {}
 
   /** The app's host, made on its first use; asked again after the chunk's import whether the app is still open. */
@@ -285,7 +313,7 @@ export class AppWasm {
     if (this.host) return this.host;
     const { WasmHost } = await import('../wasm/wasm-host');
     if (this.gate.disposed()) throw new Error('The app has closed');
-    this.host ??= new WasmHost({ appId: this.appId() });
+    this.host ??= new WasmHost({ appId: this.appId(), peers: this.peers });
     return this.host;
   }
 
@@ -303,8 +331,8 @@ export class AppWasm {
       const path = source.bundle.replace(/^\.\//, '');
       const blob = await this.readBundleFile(path);
       if (!blob) throw new Error(`This app has no file "${path}"`);
-      if (blob.size > MAX_MODULE_BYTES) throw new Error(`"${path}" is ${(blob.size / 1048576).toFixed(1)} MB; a module may be at most 64 MB`);
-      return { bytes: new Uint8Array(await blob.arrayBuffer()), name: baseName(path) };
+      if (sizeOf(blob) > MAX_MODULE_BYTES) throw new Error(`"${path}" is ${(sizeOf(blob) / 1048576).toFixed(1)} MB; a module may be at most 64 MB`);
+      return { bytes: await bytesIn(blob), name: baseName(path) };
     }
     const controller = new AbortController();
     this.fetches.add(controller);
@@ -392,10 +420,10 @@ export class AppWasm {
         const bundlePath = validateBundleSourcePath(content.bundle);
         const blob = await this.readBundleFile(bundlePath);
         if (!blob) throw new Error(`This app has no file "${content.bundle}" to give the module as "${path}"`);
-        if (blob.size > remaining) {
+        if (sizeOf(blob) > remaining) {
           throw new Error(`Total files passed to WASM module exceed ${MAX_WASI_TOTAL_BYTES / (1024 * 1024)} MB`);
         }
-        const bytes = new Uint8Array(await blob.arrayBuffer());
+        const bytes = await bytesIn(blob);
         totalBytes += bytes.byteLength;
         files.push({ path, bytes });
       } else {
@@ -407,13 +435,55 @@ export class AppWasm {
     return files;
   }
 
+  /** One of the app's files, for an argument or a write: copied to the module past the app's logic. */
+  private async fileBytes(path: string, hold: (bytes: number) => void, left = MAX_MODULE_BYTES): Promise<Uint8Array> {
+    const blob = await this.readBundleFile(path);
+    if (!blob) throw new Error(`This app has no file "${path}"`);
+    if (sizeOf(blob) > left) throw new Error(`"${path}" is ${(sizeOf(blob) / 1048576).toFixed(1)} MB; a call gives a module at most 64 MB of files`);
+    hold(sizeOf(blob));
+    return bytesIn(blob);
+  }
+
+  private async callArgs(given: unknown, hold: (bytes: number) => void): Promise<WasmArg[]> {
+    const list = given === undefined || given === null ? [] : Array.isArray(given) ? given : [given];
+    const paths = list.map(fileNamed);
+    const args = argsOf(list.map((arg, i) => (paths[i] === null ? arg : null)));
+    for (const arg of args) if (arg !== null && typeof arg === 'object') hold('bytes' in arg ? arg.bytes.byteLength : arg.text.length);
+    let left = MAX_MODULE_BYTES;
+    for (let i = 0; i < args.length; i++) {
+      const path = paths[i];
+      if (path === null) continue;
+      const bytes = await this.fileBytes(path, hold, left);
+      left -= bytes.byteLength;
+      args[i] = { bytes };
+    }
+    return args;
+  }
+
+  /**
+   * Does `work` with what it holds counted, until it is answered: a module that is busy keeps
+   * every later call waiting with its bytes, and an app may ask any number of them at once.
+   */
+  private async holding<T>(work: (hold: (bytes: number) => void) => Promise<T>): Promise<T> {
+    let mine = 0;
+    try {
+      return await work((bytes) => {
+        if (this.held + bytes > MAX_HELD_BYTES) throw new Error(`The calls not answered yet hold ${Math.round(this.held / 1048576)} MB; wait for some of them before giving a module more`);
+        this.held += bytes;
+        mine += bytes;
+      });
+    } finally {
+      this.held -= mine;
+    }
+  }
+
   private failed(kind: string, error: unknown): { error: string } {
     const text = messageOf(error);
     console.warn(`[SoftN] softn.${kind}: ${text}`);
     return { error: text };
   }
 
-  async load(call: PendingHostCall): Promise<unknown> {
+  async load(call: WasmHostCall): Promise<unknown> {
     let source: Source;
     try {
       source = sourceOf(call.args[0]);
@@ -423,9 +493,8 @@ export class AppWasm {
     this.allowed(source);
     try {
       const options = objectOf(call.args[1], 'options');
-      const { bytes, name } = await this.bytesOf(source);
-      const files = await this.filesOf(options.files);
       const host = await this.getHost();
+      const { bytes, name, files } = await host.reading('module', async () => ({ ...(await this.bytesOf(source)), files: await this.filesOf(options.files) }));
       return await host.load(bytes, {
         name,
         memoryMB: numberOption(options.memory),
@@ -439,26 +508,29 @@ export class AppWasm {
     }
   }
 
-  async call(call: PendingHostCall): Promise<unknown> {
+  async call(call: WasmHostCall): Promise<unknown> {
     try {
       const [handle, name, argsText, optionsText] = call.args;
       const options = objectOf(optionsText, 'options');
       const returns = options.returns === undefined ? 'number' : String(options.returns);
       if (!RETURNS.includes(returns as WasmReturns)) throw new Error(`returns is one of ${RETURNS.join(', ')}; not "${returns}"`);
+      const given = parseJson(argsText, 'arguments');
       const host = await this.getHost();
-      const value = await host.call(String(handle ?? ''), String(name ?? ''), argsOf(parseJson(argsText, 'arguments')), {
-        returns: returns as WasmReturns,
-        free: options.free === true || typeof options.free === 'string' ? (options.free as boolean | string) : false,
-        alloc: typeof options.alloc === 'string' ? options.alloc : null,
-        timeoutMs: numberOption(options.timeout),
-      });
+      const value = await this.holding(async (hold) =>
+        host.call(String(handle ?? ''), String(name ?? ''), await this.callArgs(given, hold), {
+          returns: returns as WasmReturns,
+          free: options.free === true || typeof options.free === 'string' ? (options.free as boolean | string) : false,
+          alloc: typeof options.alloc === 'string' ? options.alloc : null,
+          timeoutMs: numberOption(options.timeout),
+        })
+      );
       return { value: forLogic(value) };
     } catch (error) {
       return this.failed('wasm.call', error);
     }
   }
 
-  async run(call: PendingHostCall): Promise<unknown> {
+  async run(call: WasmHostCall): Promise<unknown> {
     let source: Source;
     try {
       source = sourceOf(call.args[0]);
@@ -468,10 +540,9 @@ export class AppWasm {
     this.allowed(source);
     try {
       const options = objectOf(call.args[1], 'options');
-      const { bytes, name } = await this.bytesOf(source);
-      const files = await this.filesOf(options.files);
       const stdin = options.stdin === undefined || options.stdin === null ? null : bytesOfValue(options.stdin, 'stdin');
       const host = await this.getHost();
+      const { bytes, name, files } = await host.reading('run', async () => ({ ...(await this.bytesOf(source)), files: await this.filesOf(options.files) }));
       const result = await host.run(bytes, {
         name,
         args: stringList(options.args, 'args'),
@@ -497,7 +568,7 @@ export class AppWasm {
     }
   }
 
-  async read(call: PendingHostCall): Promise<unknown> {
+  async read(call: WasmHostCall): Promise<unknown> {
     try {
       const [handle, ptr, length, as] = call.args;
       const host = await this.getHost();
@@ -508,24 +579,26 @@ export class AppWasm {
     }
   }
 
-  async write(call: PendingHostCall): Promise<unknown> {
+  async write(call: WasmHostCall): Promise<unknown> {
     try {
       const [handle, ptr, dataText] = call.args;
       const data = parseJson(dataText, 'data');
-      let bytes: Uint8Array | null = null;
-      if (isRecord(data)) {
-        const kind = NUMBER_KINDS.find((k) => Array.isArray(data[k]));
-        if (kind) bytes = writeValues(kind, data[kind] as unknown[]);
-      }
-      bytes ??= bytesOfValue(data, 'write: the data');
       const host = await this.getHost();
-      return { written: await host.write(String(handle ?? ''), Number(ptr), bytes) };
+      const path = fileNamed(data);
+      const written = await this.holding(async (hold) => {
+        if (path !== null) return host.write(String(handle ?? ''), Number(ptr), await this.fileBytes(path, hold));
+        const kind = isRecord(data) ? NUMBER_KINDS.find((k) => Array.isArray(data[k])) : undefined;
+        const bytes = kind ? writeValues(kind, (data as Record<string, unknown[]>)[kind]) : bytesOfValue(data, 'write: the data');
+        hold(bytes.byteLength);
+        return host.write(String(handle ?? ''), Number(ptr), bytes);
+      });
+      return { written };
     } catch (error) {
       return this.failed('wasm.write', error);
     }
   }
 
-  release(call: PendingHostCall): unknown {
+  release(call: WasmHostCall): unknown {
     return { released: this.host?.release(String(call.args[0] ?? '')) ?? false };
   }
 

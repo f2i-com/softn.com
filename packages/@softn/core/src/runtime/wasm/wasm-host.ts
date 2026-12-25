@@ -702,6 +702,8 @@ export interface WasmHostOptions {
   limits?: Partial<WasmLimits>;
   /** The app whose logic this host serves: it reaches only that app's programs. */
   appId?: string;
+  /** Hosts that share one limit of modules and one of commands, this one among them: an app's and those of the apps nested in it. */
+  peers?: Set<WasmHost>;
 }
 
 /** An app's modules: loaded, called, read, written, run and released. */
@@ -716,6 +718,7 @@ export class WasmHost {
   readonly #busy = new Set<WorkerChannel>();
   readonly #createWorker: WasmWorkerFactory;
   readonly #appId: string | undefined;
+  readonly #peers: Set<WasmHost>;
   /** Counts this host out of the page's kept compilations (see holdCompiled). */
   readonly #releaseCompiled = holdCompiled();
   #disposed = false;
@@ -724,17 +727,41 @@ export class WasmHost {
     this.limits = { ...DEFAULT_WASM_LIMITS, ...options.limits };
     this.#createWorker = options.createWorker ?? blobWasmWorker;
     this.#appId = options.appId;
+    this.#peers = options.peers ?? new Set();
+    this.#peers.add(this);
   }
 
   #checkOpen(): void {
     if (this.#disposed) throw new Error('The app has closed');
   }
 
-  async load(bytes: Uint8Array, options: WasmLoadOptions): Promise<WasmLoadResult> {
+  #checkRoom(what: 'module' | 'run'): void {
     this.#checkOpen();
-    if (this.#modules.size + this.#loading >= this.limits.maxModules) {
+    let used = 0;
+    for (const host of this.#peers) used += what === 'module' ? host.#modules.size + host.#loading : host.#running;
+    if (what === 'module' && used >= this.limits.maxModules) {
       throw new Error(`An app keeps at most ${this.limits.maxModules} modules loaded at once; release one first (softn.wasm.release)`);
     }
+    if (what === 'run' && used >= this.limits.maxRuns) {
+      throw new Error(`An app runs at most ${this.limits.maxRuns} commands at once; wait for one to finish`);
+    }
+  }
+
+  /** Reads what a module or a run starts from, its place held meanwhile: for one that has no place, nothing is read. */
+  async reading<T>(what: 'module' | 'run', read: () => Promise<T>): Promise<T> {
+    this.#checkRoom(what);
+    if (what === 'module') this.#loading++;
+    else this.#running++;
+    try {
+      return await read();
+    } finally {
+      if (what === 'module') this.#loading--;
+      else this.#running--;
+    }
+  }
+
+  async load(bytes: Uint8Array, options: WasmLoadOptions): Promise<WasmLoadResult> {
+    this.#checkRoom('module');
     this.#loading++;
     let channel: WorkerChannel | null = null;
     try {
@@ -833,10 +860,7 @@ export class WasmHost {
 
   /** Runs a WASI command once, start to exit, in a worker of its own. */
   async run(bytes: Uint8Array, options: WasmRunOptions): Promise<WasmRunResult> {
-    this.#checkOpen();
-    if (this.#running >= this.limits.maxRuns) {
-      throw new Error(`An app runs at most ${this.limits.maxRuns} commands at once; wait for one to finish`);
-    }
+    this.#checkRoom('run');
     this.#running++;
     let channel: WorkerChannel | null = null;
     try {
@@ -894,6 +918,7 @@ export class WasmHost {
     if (this.#disposed) return;
     this.releaseAll();
     this.#disposed = true;
+    this.#peers.delete(this);
     for (const channel of this.#busy) channel.kill(new Error('The app has closed'));
     this.#busy.clear();
     this.#releaseCompiled();

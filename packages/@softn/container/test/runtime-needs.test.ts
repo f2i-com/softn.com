@@ -14,6 +14,14 @@ describe('what an app needs of the runtime, from its files', () => {
     expect(needs).toEqual({ tiers: ['lite'], three: false, models: false, extensions: [] });
   });
 
+  it('what runs WebAssembly modules, for a script that calls them in whichever way', async () => {
+    const wasm = async (code: string) => (await containerRuntimeNeeds({ 'index.html': page('<script type="module" src="app.js"></script>'), 'app.js': code })).wasm;
+    expect(await wasm("import { wasm } from 'softn:wasm';")).toBe(true);
+    expect(await wasm("const w = globalThis.softn?.wasm; w.load('a.wasm');")).toBe(true);
+    expect(await wasm("const { wasm } = softn; wasm.load('a.wasm');")).toBe(true);
+    expect(await wasm("document.title = 'wasm is a word';")).toBeUndefined();
+  });
+
   it('every tier a page of the app starts on, each once', async () => {
     const needs = await containerRuntimeNeeds({
       'index.html': page('<a href="./prices.html">Prices</a><script>document.title = "home";</script>'),

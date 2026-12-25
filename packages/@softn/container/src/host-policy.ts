@@ -9,6 +9,7 @@
  * two lists (one for the first page, one for later changes), each missing what the other had,
  * and trusted the tag of an operation as written.
  */
+import type { WasmHost } from '../../core/src/runtime/wasm/wasm-host';
 import type { ContainerArchive } from './archive';
 import { ARTIFACT_ID_RE, ARTIFACT_SCHEME } from './bundle-service';
 import type { ContainerPermissions } from './types';
@@ -155,10 +156,12 @@ export interface EmbedBudget {
   apps: number;
   /** When each of the latest nested apps was started, the oldest first. */
   starts: number[];
+  /** What runs the WebAssembly modules of each of these apps: they share one app's limits. */
+  wasm: Set<WasmHost>;
 }
 
 export function newEmbedBudget(): EmbedBudget {
-  return { frames: 0, apps: 0, starts: [] };
+  return { frames: 0, apps: 0, starts: [], wasm: new Set() };
 }
 
 /**

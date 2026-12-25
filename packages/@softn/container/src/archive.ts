@@ -819,6 +819,26 @@ export class ContainerArchive {
     return zip.readTransient(rawName) ?? null;
   }
 
+  /** The file `path` names, where the page may have it: a name of the archive's is that file or nothing (nameOf), anything else an address. */
+  private frontendName(path: string, basePath?: string): string | null {
+    if (basePath === undefined && this.normalizedNames.has(path)) return this.isFrontendPath(path) ? path : null;
+    return this.resolveFrontendExistingPath(path, basePath);
+  }
+
+  /** A file as the page may read it (a backend's own files are none of the page's), or null. */
+  readFrontendBytes(path: string): Uint8Array | null {
+    const resolved = this.disposed ? null : this.frontendName(path);
+    return resolved ? this.frontendBytes(resolved) : null;
+  }
+
+  private frontendBytes(resolved: string): Uint8Array | null {
+    if (resolved === 'manifest.json' && (this.manifest.backend || (this.manifest.databases?.length ?? 0) > 0)) {
+      const text = this.readText(resolved);
+      return text !== null ? ARCHIVE_ENCODER.encode(this.redactManifestForFrontend(text)) : null;
+    }
+    return this.readBytes(resolved);
+  }
+
   /**
    * An address the page can load a file of the app's from: a `blob:` URL, minted once.
    *
@@ -837,21 +857,11 @@ export class ContainerArchive {
    */
   getBlobUrl(path: string, basePath?: string): string | null {
     if (this.disposed || typeof URL.createObjectURL !== 'function') return null;
-    // A name of the archive's is that file or nothing (nameOf); anything else is an address.
-    const resolved =
-      basePath === undefined && this.normalizedNames.has(path)
-        ? this.isFrontendPath(path) ? path : null
-        : this.resolveFrontendExistingPath(path, basePath);
+    const resolved = this.frontendName(path, basePath);
     if (!resolved) return null;
     const existing = this.blobUrls.get(resolved);
     if (existing) return existing;
-    let bytes: Uint8Array | null;
-    if (resolved === 'manifest.json' && (this.manifest.backend || (this.manifest.databases?.length ?? 0) > 0)) {
-      const text = this.readText(resolved);
-      bytes = text !== null ? ARCHIVE_ENCODER.encode(this.redactManifestForFrontend(text)) : null;
-    } else {
-      bytes = this.readBytes(resolved);
-    }
+    const bytes = this.frontendBytes(resolved);
     if (!bytes) return null;
     const url = this.mintUrl(bytes, mimeTypeFor(resolved));
     this.blobUrls.set(resolved, url);

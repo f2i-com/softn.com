@@ -97,6 +97,59 @@ describe('a module from an address', () => {
     expect(answer.error).toMatch(/not fetched through a redirect/);
     expect(seen[0]).toMatchObject({ redirect: 'error', referrerPolicy: 'no-referrer', credentials: 'omit' });
     expect(seen[0].signal).toBeInstanceOf(AbortSignal);
+    app.dispose();
+  });
+});
+
+describe('what an app asks for at once', () => {
+  const gate = { checkPermission: () => {}, checkNetHost: () => {}, disposed: () => false };
+  /** An app of files, all of one size, which tells how many were read. */
+  const files = (size: number) => {
+    const read: string[] = [];
+    const app = new AppWasm(gate, async (path) => ({ size, arrayBuffer: async () => { read.push(path); await new Promise((done) => setTimeout(done, 5)); return new ArrayBuffer(8); } }), () => undefined);
+    return { app, read };
+  };
+
+  it('reads no more modules than it may keep, and no more commands than it may run', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { app, read } = files(8);
+    const loads = (await Promise.all(Array.from({ length: 40 }, (_, i) => app.load({ args: [`m${i}.wasm`, '{}'] })))) as { error: string }[];
+    expect(read.length).toBe(8);
+    expect(loads.filter((r) => /at most 8 modules/.test(r.error)).length).toBe(32);
+    read.length = 0;
+    const runs = (await Promise.all(Array.from({ length: 40 }, (_, i) => app.run({ args: [`r${i}.wasm`, '{}'] })))) as { error: string }[];
+    expect(read.length).toBe(4);
+    expect(runs.filter((r) => /at most 4 commands/.test(r.error)).length).toBe(36);
+    // Those that failed gave their places back.
+    read.length = 0;
+    await app.load({ args: ['again.wasm', '{}'] });
+    expect(read).toEqual(['again.wasm']);
+    app.dispose();
+  });
+
+  it('holds at most 256 MB for calls not answered yet, and takes more once they are', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { app, read } = files(60 * MB);
+    const call = () => app.call({ args: ['wasm-none', 'take', '[{"bundle":"model.bin"}]', '{}'] }) as Promise<{ error: string }>;
+    const all = await Promise.all([...Array.from({ length: 12 }, call), app.write({ args: ['wasm-none', '0', '{"bundle":"model.bin"}'] }) as Promise<{ error: string }>]);
+    expect(read.length).toBe(4);
+    expect(all.filter((r) => /not answered yet hold 240 MB/.test(r.error)).length).toBe(9);
+    expect((await call()).error).toMatch(/No module is running/);
+    app.dispose();
+  });
+
+  it('counts the modules of an app and of those nested in it together', async () => {
+    const peers = new Set<WasmHost>();
+    const make = () => { const made = new WasmHost({ createWorker: workers.factory, limits: { maxModules: 2 }, peers }); hosts.push(made); return made; };
+    const [outer, inner] = [make(), make()];
+    await outer.load(SPINNER, { name: 'a.wasm' });
+    const { handle } = await inner.load(SPINNER, { name: 'b.wasm' });
+    await expect(outer.load(SPINNER, { name: 'c.wasm' })).rejects.toThrow(/at most 2 modules/);
+    inner.release(handle);
+    await outer.load(SPINNER, { name: 'c.wasm' });
+    await expect(inner.load(SPINNER, { name: 'd.wasm' })).rejects.toThrow(/at most 2 modules/);
+    outer.dispose();
+    await expect(inner.load(SPINNER, { name: 'd.wasm' })).resolves.toMatchObject({ name: 'd.wasm' });
   });
 });
 

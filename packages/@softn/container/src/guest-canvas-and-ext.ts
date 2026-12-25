@@ -1255,10 +1255,89 @@ export const GUEST_EXTENSIONS_SOURCE = String.raw`
     g.Audio = GuestAudio;
     if (g.window) g.window.Audio = GuestAudio;
   }
+  // WebAssembly modules the app ships, each in a worker of its own (wasm-apps.ts). Every answer is
+  // a promise of what a classic app's callback is given: { handle, exports, … }, { value } or { error }.
+  // Every failure is an answer, { error }: what cannot be sent too (make gives what is sent).
+  var wasmOp = function (op, make, callback) {
+    var promise = new Promise(function (resolve) {
+      try {
+        var args = make();
+        var length = args.reduce(function (n, arg) { return n + arg.length; }, 0);
+        if (length > 4000000) throw new Error('A script gives a module at most 3 MB at once: put what is larger among the files of the app and give it as { bundle: "its path" }');
+        host.call('wasm.op', [op].concat(args), resolve);
+      } catch (error) {
+        resolve({ error: error && error.message ? error.message : String(error) });
+      }
+    });
+    if (typeof callback !== 'function') return promise;
+    return promise.then(function (reply) {
+      try { callback(reply); } catch (error) { console.error(error && error.message ? error.message : String(error)); }
+      return reply;
+    });
+  };
+  // NaN and the infinities, which JSON would make null, are marked so that a float gets them; a BigInt is a 64-bit number.
+  var wasmNumbers = function (list) {
+    return Array.from(list, function (n) { return typeof n === 'number' && !isFinite(n) ? { nonFinite: String(n) } : typeof n === 'bigint' ? { i64: String(n) } : n; });
+  };
+  var wasmBytes = function (value) {
+    var bytes = value instanceof ArrayBuffer ? new Uint8Array(value) : ArrayBuffer.isView(value) ? new Uint8Array(value.buffer, value.byteOffset, value.byteLength) : null;
+    if (!bytes) return value;
+    var parts = [];
+    for (var i = 0; i < bytes.length; i += 0x8000) parts.push(String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000)));
+    return { base64: btoa(parts.join('')) };
+  };
+  var wasmOptions = function (options) {
+    if (!options || typeof options !== 'object') return '{}';
+    var sent = Object.assign({}, options);
+    if ('stdin' in sent) sent.stdin = wasmBytes(sent.stdin);
+    if (sent.files && typeof sent.files === 'object' && !Array.isArray(sent.files)) {
+      sent.files = {};
+      Object.keys(options.files).forEach(function (path) { sent.files[path] = wasmBytes(options.files[path]); });
+    }
+    return JSON.stringify(sent);
+  };
+  var wasmSource = function (source) {
+    var given = wasmBytes(source);
+    return given !== null && typeof given === 'object' ? JSON.stringify(given) : String(given);
+  };
+  var wasm = {
+    load: function (source, options, cb) {
+      if (typeof options === 'function') { cb = options; options = {}; }
+      return wasmOp('load', function () { return [wasmSource(source), wasmOptions(options)]; }, cb);
+    },
+    call: function (handle, name, args, options, cb) {
+      if (typeof args === 'function') { cb = args; args = []; options = {}; }
+      if (typeof options === 'function') { cb = options; options = {}; }
+      var list = args === undefined ? [] : Array.isArray(args) ? args : [args];
+      return wasmOp('call', function () { return [String(handle), String(name), JSON.stringify(wasmNumbers(list.map(wasmBytes))), wasmOptions(options)]; }, cb);
+    },
+    run: function (source, options, cb) {
+      if (typeof options === 'function') { cb = options; options = {}; }
+      return wasmOp('run', function () { return [wasmSource(source), wasmOptions(options)]; }, cb);
+    },
+    read: function (handle, ptr, length, as, cb) {
+      if (typeof as === 'function') { cb = as; as = 'bytes'; }
+      return wasmOp('read', function () { return [String(handle), String(ptr), String(length), as == null ? 'bytes' : String(as)]; }, cb);
+    },
+    write: function (handle, ptr, data, cb) {
+      return wasmOp('write', function () {
+        var sent = data === undefined ? '' : wasmBytes(data);
+        if (sent && typeof sent === 'object' && !Array.isArray(sent)) {
+          var marked = {};
+          Object.keys(sent).forEach(function (key) { marked[key] = Array.isArray(sent[key]) || ArrayBuffer.isView(sent[key]) ? wasmNumbers(sent[key]) : sent[key]; });
+          sent = marked;
+        }
+        return [String(handle), String(ptr), JSON.stringify(sent)];
+      }, cb);
+    },
+    release: function (handle, cb) { return wasmOp('release', function () { return [String(handle)]; }, cb); },
+    releaseAll: function (cb) { return wasmOp('releaseAll', function () { return []; }, cb); }
+  };
   g.playSoundFromAsset = function (src, opts) { return audio.play(src, opts || {}); };
   g.softn = g.softn || {};
   g.softn.backend = backend;
   g.softn.audio = audio;
+  g.softn.wasm = wasm;
   if (g.window) {
     g.window.softn = g.softn;
     g.window.playSoundFromAsset = g.playSoundFromAsset;
@@ -1289,6 +1368,12 @@ export const GUEST_EXTENSIONS_SOURCE = String.raw`
       __exports.setRate = audio.setRate;
       __exports.whenEnded = audio.whenEnded;
       __exports.default = audio;
+    });
+
+    __softnModules.define('softn:wasm', async function (__exports) {
+      Object.keys(wasm).forEach(function (name) { __exports[name] = wasm[name]; });
+      __exports.wasm = wasm;
+      __exports.default = wasm;
     });
 
     __softnModules.define('softn:api', async function (__exports) {

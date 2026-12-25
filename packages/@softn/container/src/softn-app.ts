@@ -16,6 +16,7 @@ import { MAX_ZIP_INPUT_BYTES, openBundleArchive, sha256Hex, validateBundleBytes 
 import { base64ToBytes, bytesToBase64, ContainerArchive, VIRTUAL_ORIGIN } from './archive';
 import { openStudioLevel, type StudioPage } from './studio-levels';
 import { bytesWithin } from './capped-body';
+import type { WebAppWasm } from './wasm-apps';
 import type { HostAudioController, AudioPlayOptions, AudioStreamBlock, AudioStreamOpenOptions, AudioStreamUpdateOptions } from './audio-host';
 import { buildBackendRoutingConfig, matchBackendTarget, RemoteBackendTransport } from './backend-transport';
 import { ARTIFACT_SCHEME, ContainerArtifactRegistry, summarizeBundleArtifact } from './bundle-service';
@@ -2355,6 +2356,22 @@ export async function mountSoftNContainer(
   // What plays the app's sounds: fetched once the app is on screen, or with the first sound before that.
   let audioHost: HostAudioController | null = null;
   let audioLoading: Promise<HostAudioController> | null = null;
+  // The app's WebAssembly modules (softn.wasm), of the page on screen: another page starts with none.
+  let wasmHost: WebAppWasm | null = null;
+  let wasmStops = 0;
+  const loadWasm = async (): Promise<WebAppWasm> => {
+    if (wasmHost) return wasmHost;
+    const stops = wasmStops;
+    const mod = await import('./wasm-apps');
+    if (disposed || stops !== wasmStops) throw new Error('The app has closed');
+    // A level of a game has files of its own, and those of the game around it.
+    return (wasmHost ??= new mod.WebAppWasm((path) => levelArchive?.readFrontendBytes(path) ?? archive.readFrontendBytes(path), embedBudget.wasm));
+  };
+  const stopWasm = (): void => {
+    wasmStops++;
+    wasmHost?.dispose();
+    wasmHost = null;
+  };
   const loadAudio = (): Promise<HostAudioController> =>
     (audioLoading ??= import('./audio-host').then(
       ({ HostAudioController: Player }) => {
@@ -2389,6 +2406,7 @@ export async function mountSoftNContainer(
     pendingLevel?.controller.abort();
     pendingLevel=undefined;
     audioHost?.silence();
+    stopWasm();
     clearRaf();
     clearInitWatchdog();
     onSessionStopped = null;
@@ -3183,6 +3201,7 @@ export async function mountSoftNContainer(
       clearRaf();
       clearInitWatchdog();
       audioHost?.silence();
+      stopWasm();
       if (answerNestedSave) {
         const dismissNested = answerNestedSave;
         answerNestedSave = null;
@@ -5382,6 +5401,17 @@ export async function mountSoftNContainer(
               })().then(
                 (res) => { if (!disposed && owns() && currentPatcher === patcher) reply(true, res); },
                 (err) => { if (!disposed && owns() && currentPatcher === patcher) reply(false, undefined, err instanceof Error ? err.message : String(err)); }
+              );
+              break;
+            }
+            if (msg.kind === 'wasm.op') {
+              const args = Array.isArray(msg.payload?.args) ? msg.payload.args : [];
+              const own = () => !disposed && owns() && currentPatcher === patcher;
+              void loadWasm().then(
+                (wasm) => (own() ? wasm.call(String(msg.payload?.op ?? ''), args) : undefined)
+              ).then(
+                (res) => { if (own()) reply(true, res); },
+                (err) => { if (own()) reply(false, undefined, err instanceof Error ? err.message : String(err)); }
               );
               break;
             }
