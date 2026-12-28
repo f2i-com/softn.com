@@ -42,7 +42,7 @@ describe('Hosted /runtime/vendor/ Libraries, Zero-Build TypeScript, softn:db & <
             return html\`
               <div class="counter-box">
                 <span id="val">Count is \${count}</span>
-                <button id="inc" onClick=\${() => setCount(c => c + 1)}>+1</button>
+                <button id="inc" aria-pressed=\${count > 5} onClick=\${() => setCount(c => c + 1)}>+1</button>
               </div>
             \`;
           }
@@ -54,11 +54,14 @@ describe('Hosted /runtime/vendor/ Libraries, Zero-Build TypeScript, softn:db & <
 
     await flushAsync(40);
     expect(handle.shadowRoot.querySelector('#val')?.textContent).toBe('Count is 5');
+    // Preact writes the words: a state left out says nothing to a screen reader.
+    expect(handle.shadowRoot.querySelector('#inc')?.getAttribute('aria-pressed')).toBe('false');
 
     (handle.shadowRoot.querySelector('#inc') as HTMLButtonElement).click();
     await flushAsync(30);
 
     expect(handle.shadowRoot.querySelector('#val')?.textContent).toBe('Count is 6');
+    expect(handle.shadowRoot.querySelector('#inc')?.getAttribute('aria-pressed')).toBe('true');
     handle.dispose();
   });
 

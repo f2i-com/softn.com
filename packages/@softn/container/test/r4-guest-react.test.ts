@@ -426,6 +426,36 @@ describe('an update that changes little', () => {
     handle.dispose();
   });
 
+  it('writes true and false in words where React does (a ticked box was read out as unticked)', async () => {
+    const { handle, q, shows } = await open(`
+      import { useState } from 'react';
+      import { createRoot } from 'react-dom/client';
+      function App() {
+        const [on, setOn] = useState(true);
+        return (<div>
+          <button id="box" role="checkbox" aria-checked={on} aria-label={on ? 'Seen' : undefined} data-on={on} draggable={on} hidden={false}>Box</button>
+          <p id="words" contentEditable={on} spellCheck={false} aria-hidden={null}>words</p>
+          <button id="off" disabled={on} title="t">Off</button>
+          <b id="state">{on ? 'on' : 'off'}</b>
+          <button id="flip" onClick={() => setOn((v) => !v)}>Flip</button>
+        </div>);
+      }
+      createRoot(document.getElementById('root')).render(<App />);
+    `);
+    const said = (selector: string) => Object.fromEntries([...q<Element>(selector)!.attributes].filter((a) => !/^(id|data-softn)/.test(a.name)).map((a) => [a.name.toLowerCase(), a.value]));
+    await shows('#state', 'on');
+    expect(said('#box')).toEqual({ role: 'checkbox', 'aria-checked': 'true', 'aria-label': 'Seen', 'data-on': 'true', draggable: 'true' });
+    expect(said('#words')).toEqual({ contenteditable: 'true', spellcheck: 'false' });
+    // Those that are simply there or not stay so.
+    expect(said('#off')).toEqual({ disabled: '', title: 't' });
+    q<HTMLButtonElement>('#flip')!.click();
+    await shows('#state', 'off');
+    expect(said('#box')).toEqual({ role: 'checkbox', 'aria-checked': 'false', 'data-on': 'false', draggable: 'false' });
+    expect(said('#words')).toEqual({ contenteditable: 'false', spellcheck: 'false' });
+    expect(said('#off')).toEqual({ title: 't' });
+    handle.dispose();
+  });
+
   it('counts and gives out children as React does', async () => {
     const { handle, shows } = await open(`
       import { Children } from 'react';

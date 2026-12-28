@@ -116,6 +116,9 @@ function mountVNode(vnode) {
       el.value = val == null ? '' : String(val);
     } else if (k === 'checked') {
       el.checked = !!val;
+    } else if (val != null && k.charAt(4) === '-') {
+      // aria- and data-: Preact writes the words true and false.
+      el.setAttribute(k, String(val));
     } else if (val !== false && val != null) {
       el.setAttribute(k, val === true ? '' : String(val));
     }

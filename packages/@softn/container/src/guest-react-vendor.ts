@@ -45,6 +45,12 @@ export const GUEST_REACT_VENDOR_SOURCE = String.raw`
         HYPHENATED[n] = n.replace(/[A-Z]/g, function (c) { return '-' + c.toLowerCase(); });
       });
       function attrName(k) { return Object.prototype.hasOwnProperty.call(HYPHENATED, k) ? HYPHENATED[k] : k; }
+      // Where "false" says something of its own, React writes the words. Written as an attribute that is
+      // there or not, a ticked box was read out as unticked, and draggable={true} did nothing.
+      var SAYS_FALSE = { contentEditable: 1, draggable: 1, spellCheck: 1, autoReverse: 1, externalResourcesRequired: 1, focusable: 1, preserveAlpha: 1 };
+      function saysFalse(k) {
+        return k.charCodeAt(4) === 45 && (k.slice(0, 5) === 'aria-' || k.slice(0, 5) === 'data-') || Object.prototype.hasOwnProperty.call(SAYS_FALSE, k);
+      }
       var Fragment = function Fragment(props) { return props ? props.children : null; };
       Fragment.$$softnKind = 'fragment';
       var StrictMode = function StrictMode(props) { return props ? props.children : null; };
@@ -434,10 +440,10 @@ export const GUEST_REACT_VENDOR_SOURCE = String.raw`
             else el.removeAttribute(k.toLowerCase());
           } else if (k === 'autoFocus') {
             if (val && typeof el.focus === 'function') el.focus();
-          } else if (val === false || val === null || val === undefined) {
+          } else if (val === null || val === undefined || (val === false && !saysFalse(k))) {
             el.removeAttribute(attrName(k));
           } else {
-            el.setAttribute(attrName(k), val === true ? '' : String(val));
+            el.setAttribute(attrName(k), val === true && !saysFalse(k) ? '' : String(val));
           }
         }
       }
