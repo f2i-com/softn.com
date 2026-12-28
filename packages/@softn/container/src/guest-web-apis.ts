@@ -702,6 +702,10 @@ export const GUEST_WEB_APIS_SOURCE = String.raw`
   // what it made). The script only asks. The page it is drawn in names the app and the file
   // to the person and saves it if they say so, and not at all without a click of theirs just
   // before.
+  // window.print(): the page prints the app by itself, just after a click or a key of the
+  // person's. (The engine's own print() was in its place, which writes to the console.)
+  if (doc && push) g.print = function () { push(['print']); };
+
   var AnchorClass = g.HTMLAnchorElement;
   if (doc && push && typeof AnchorClass === 'function') {
     var saveSeq = 0;

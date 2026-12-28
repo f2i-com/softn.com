@@ -50,6 +50,7 @@ import {
 } from './sqlite-limits';
 import { isSafeVirtualRoute, loadContainerSession, saveContainerSession, type PersistedContainerSession } from './session-store';
 import { extractSanitizedFontFaces, isExternalUrlAllowed, isPrivateOrLocalHost, prepareHtmlDocument, targetsEmbeddingHost } from './sanitize';
+import { printAlone } from './print-page';
 import { followPage, type PageCanvas } from './page-canvas';
 import { followFacts } from './page-facts';
 import { FRAME_BASE_CSS, PAGE_BASE_CSS } from './ui-css';
@@ -3339,7 +3340,10 @@ async function mountContainer(
 
     let lastBoxW = -1;
     let lastBoxH = -1;
+    let printing = false;
     const syncViewportCssVars = () => {
+      // Printed, the box is as tall as the page: vh stays what it was on the screen.
+      if (printing) return;
       const w = boxEl.clientWidth;
       const h = boxEl.clientHeight;
       if (Math.abs(w - lastBoxW) < 0.5 && Math.abs(h - lastBoxH) < 0.5) return;
@@ -3608,6 +3612,7 @@ async function mountContainer(
                 hostGltfLoader: options.hostGltfLoader,
                 deviceBridge: options.deviceBridge,
                 downloads: options.downloads,
+                printing: options.printing,
                 // A file it asks to save is asked about where this app's own are (askForNested).
                 onSaveRequest: askForNested,
                 theme: options.theme,
@@ -3718,6 +3723,16 @@ async function mountContainer(
             dynamicFontSheets.delete(sheet);
           }
           syncHostFonts();
+        },
+        onPrintRequest: () => {
+          if (disposed || printing || options.printing === 'deny' || agent?.mode === 'headless') return;
+          // Once this turn's changes are on the page: what it prints is what it has just drawn.
+          requestAnimationFrame(() => {
+            if (disposed || printing || !owns()) return;
+            void printAlone(docRootEl, (now) => { printing = now; }).then((began) => {
+              if (!began && owns()) options.onConsole?.('warn', 'The app asked to print, and the page it is shown in may not: its frame needs "allow-modals" in its sandbox.');
+            });
+          });
         },
         onSaveRequest: (file) => {
           // One question at a time: a file asked for while another is unanswered is not
@@ -5100,6 +5115,7 @@ async function mountContainer(
                       hostGltfLoader: options.hostGltfLoader,
                       deviceBridge: options.deviceBridge,
                       downloads: options.downloads,
+                      printing: options.printing,
                       onSaveRequest: askForNested,
                       theme: options.theme,
                       isolation: options.isolation,

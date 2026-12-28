@@ -230,6 +230,8 @@ export interface DomPatcherCallbacks {
   onSound?: (ops: SoundOp[], nodeById: (id: number) => unknown) => void;
   /** The app's script asks to save a file it made, just after a click or a key of the person's in the app. */
   onSaveRequest?: (file: { name: string; type: string; bytes: Uint8Array }) => void;
+  /** The app's script asks to print its page, just after a click or a key of the person's in the app. */
+  onPrintRequest?: () => void;
   /** Something the app is to be told in its console, as a warning: what the page could not do for it. */
   onWarning?: (text: string) => void;
   /** Sanitized `@font-face` rules extracted from a dynamic `<style>`/`<link>` sheet (empty string when cleared/removed). */
@@ -1219,6 +1221,15 @@ export class HostDomPatcher {
             // going down ends in, are not a second word for a second file.
             this.quietUntil = performance.now() + SAME_PRESS_MS;
             this.callbacks.onSaveRequest?.({ name: typeof op[2] === 'string' ? op[2] : '', type: blob.type, bytes: blob.bytes });
+            break;
+          }
+
+          case 'print': {
+            // As a save: at the person's word only, and once for each.
+            if (performance.now() - this.lastActivation > ACTIVATION_MS) break;
+            this.lastActivation = Number.NEGATIVE_INFINITY;
+            this.quietUntil = performance.now() + SAME_PRESS_MS;
+            this.callbacks.onPrintRequest?.();
             break;
           }
 

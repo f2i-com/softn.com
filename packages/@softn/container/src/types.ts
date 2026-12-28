@@ -680,6 +680,8 @@ export type ShellOp =
   | ['canvas-blob', string, number, string, number]
   /** A file the script asks to save: the id of a blob it made an address for, and the name it gives the file. */
   | ['save', string, string]
+  /** The script asks to print the app's page (`window.print()`). */
+  | ['print']
   /** A canvas's drawing since the last turn; 'mirrored' when the Worker has drawn it on its own copy already (the app read the canvas back). */
   | ['k2d', number, number, number, Canvas2DCmd[], 'mirrored'?]
   /** A canvas's size set by the app: it is cleared, even at the size it had, in its place among what was drawn. */
@@ -867,6 +869,14 @@ export interface SoftNContainerOptions {
    * the file as the app made it. The file is saved when this answers true.
    */
   onSaveRequest?: (file: SaveRequest) => boolean | Promise<boolean>;
+  /**
+   * What happens when the app asks to print (`window.print()`). `'allow'` (the default): the
+   * browser's own print dialog, with the app's page by itself, all of it, and nothing of the
+   * embedding page. `'deny'`: nothing. Either way only after a click or a key of the person's
+   * in the app just before. A frame has to be sandboxed with `allow-modals` for the browser to
+   * show the dialog.
+   */
+  printing?: 'allow' | 'deny';
   /**
    * Whether the app's page may hold frames (`<iframe src="https://…">`), such as a video
    * player. `'allow'`: of a site the app declared in `permission.json` (`net`,
