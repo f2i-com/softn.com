@@ -36,6 +36,7 @@ async function patcher() {
   const archive = await ContainerArchive.open({ 'index.html': '<!doctype html><p>x</p>' });
   const heard: Heard[] = [];
   const synced: unknown[][] = [];
+  const sent: string[] = [];
   const made = new HostDomPatcher({
     viewportEl,
     docRootEl,
@@ -47,11 +48,12 @@ async function patcher() {
     callbacks: {
       onEvent: (nodeId, type, props, sync, answered) => heard.push({ nodeId, type, props, sync, answered }),
       onSync: (changes) => synced.push(changes),
+      onFormSubmit: (req) => sent.push(req.encoded),
     },
   });
   made.nodes.set(0, docRootEl);
   made.nodes.set(1, viewportEl);
-  return { made, viewportEl, docRootEl, archive, heard, synced };
+  return { made, viewportEl, docRootEl, archive, heard, synced, sent };
 }
 
 /** A touch point as a browser's Touch reads. */
@@ -228,6 +230,65 @@ describe('what the page tells the app of an event (round 4)', () => {
     click();
     heard[1].answered?.(0);
     expect(top).toBe(0);
+    made.dispose();
+    archive.dispose();
+  });
+
+  it('tells a form’s submit before what the person did after pressing its button, and keeps no form that is gone', async () => {
+    const { made, viewportEl, archive, heard, sent } = await patcher();
+    made.applyOps([
+      ['e', 10, 'form', { id: 'f' }],
+      ['e', 11, 'input', { id: 'field', name: 'a', value: 'x' }],
+      ['e', 12, 'button', { id: 'save' }],
+      ['e', 13, 'button', { id: 'next', type: 'button' }],
+      ['c', 10, [11, 12]],
+      ['c', 1, [10, 13]],
+      ...['click', 'submit', 'keydown', 'pointermove'].map((type) => ['l', type]),
+    ] as ShellOp[]);
+    const on = (id: string) => viewportEl.querySelector<HTMLElement>(id)!;
+    const told = () => heard.map((h) => `${h.type} ${h.nodeId}`);
+    const move = (x: number) => on('#next').dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: x }));
+
+    // Pressed one after the other while the app is busy: a browser would have sent the form in between.
+    on('#save').click();
+    move(1);
+    move(2);
+    on('#next').click();
+    expect(told()).toEqual(['click 12']);
+    heard[0].answered!(0);
+    expect(told()).toEqual(['click 12', 'submit 10', 'pointermove 13', 'pointermove 13', 'click 13']);
+    expect(heard.slice(2, 4).map((h) => h.props.clientX)).toEqual([1, 2]);
+    // The app cancels it, and the page goes nowhere.
+    heard[1].answered!(1);
+    expect(sent).toEqual([]);
+
+    // A press the app cancels sends nothing, and what waited goes on.
+    heard.length = 0;
+    on('#save').click();
+    on('#next').click();
+    heard[0].answered!(1);
+    expect(told()).toEqual(['click 12', 'click 13']);
+
+    // Enter presses the button: what follows waits for the key, the press and the form.
+    heard.length = 0;
+    on('#field').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    on('#next').click();
+    on('#save').click();
+    on('#next').click();
+    heard[0].answered!(0);
+    expect(told()).toEqual(['keydown 11', 'click 12']);
+    heard[1].answered!(0);
+    expect(told()).toEqual(['keydown 11', 'click 12', 'submit 10', 'click 13', 'click 12']);
+    heard[4].answered!(0);
+    expect(told().slice(5)).toEqual(['submit 10', 'click 13']);
+
+    // Taken off the page while the app heard of the submit, it is sent nowhere, as in a browser.
+    made.applyOps([['c', 1, [13]]] as ShellOp[]);
+    heard[5].answered!(0);
+    expect(sent).toEqual([]);
+    made.applyOps([['c', 1, [10, 13]]] as ShellOp[]);
+    heard[2].answered!(0);
+    expect(sent).toEqual(['a=x']);
     made.dispose();
     archive.dispose();
   });

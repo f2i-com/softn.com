@@ -407,6 +407,11 @@ export class HostDomPatcher {
   private quietUntil = 0;
   /** Browser actions deferred until the guest has had a chance to cancel their event. */
   private readonly heldDefaults = new WeakMap<Event, () => void>();
+  /** Presses that send a form once the app's script has not cancelled them. */
+  private readonly formPresses = new WeakSet<Event>();
+  /** Such a press is with the app's script: what the person does meanwhile is told after the form's submit. */
+  private formPressed = false;
+  private readonly toldLater: Array<() => void> = [];
   private readonly rightClicks = new RightClicks();
   /** Attribute values of the app's refused for want of the network, by element and name, as the app wrote them (applyRefusedForNet). */
   private readonly refusedForNet = new WeakMap<Element, Map<string, string>>();
@@ -3205,6 +3210,30 @@ export class HostDomPatcher {
     else action();
   }
 
+  /**
+   * Tell the app's script of an event, in the order a browser would. A browser sends a form
+   * within the press that does it. Here the press goes to the script first, and the submit
+   * follows its answer: a press on something else in between was heard before the submit, and
+   * when it took the form away the script never heard of the submit at all.
+   */
+  private tell(pressesForm: boolean, nodeId: number, eventType: string, props: Record<string, unknown>, syncChanges: unknown[], answered?: (eventBits: number) => void): void {
+    const go = () => {
+      if (!pressesForm) {
+        this.callbacks.onEvent(nodeId, eventType, props, syncChanges, answered);
+        return;
+      }
+      this.formPressed = true;
+      this.callbacks.onEvent(nodeId, eventType, props, syncChanges, (eventBits) => {
+        this.formPressed = false;
+        // The submit is told in here (or, after Enter, the press on the form's button).
+        answered?.(eventBits);
+        while (!this.formPressed && !this.disposed && this.toldLater.length > 0) this.toldLater.shift()!();
+      });
+    };
+    if (this.formPressed) this.toldLater.push(go);
+    else go();
+  }
+
   /** Emit the browser's submit event without requesting a navigation or posting the form. */
   private submitForm(form: HTMLFormElement, submitter: HTMLButtonElement | HTMLInputElement | null): void {
     if (!this.owns(form) || (submitter && (submitter.form !== form || submitter.matches(':disabled')))) return;
@@ -3229,6 +3258,7 @@ export class HostDomPatcher {
     if (!form || !this.owns(form)) return;
     event.preventDefault();
     if (field instanceof HTMLTextAreaElement && key.repeat) return;
+    this.formPresses.add(event);
     this.afterGuestEvent(event, () => {
       if (field.form !== form || !this.owns(field)) return;
       // form.elements omits image submit buttons. Search the form's own tree in document
@@ -3281,7 +3311,10 @@ export class HostDomPatcher {
         params.append(submitter.name, submitter.value);
       }
       const req = { action, method, encoded: params.toString() };
-      this.afterGuestEvent(e, () => this.callbacks.onFormSubmit?.(req));
+      // A form no longer on the page once its submit has been heard goes nowhere, as in a browser.
+      this.afterGuestEvent(e, () => {
+        if (this.owns(form)) this.callbacks.onFormSubmit?.(req);
+      });
     };
     // Every click on a link of the app's is the host's to carry out, never the browser's: the
     // link is an element of the embedding page, so followed natively it would move that
@@ -3310,6 +3343,7 @@ export class HostDomPatcher {
         // activation once in every frame, after the guest can cancel the originating click.
         // Re-resolve live form/button by nodeId in case the click turn re-emitted them via op 'e'.
         e.preventDefault();
+        this.formPresses.add(e);
         this.afterGuestEvent(e, () => {
           const liveFormNode = formId !== null ? this.nodes.get(formId) : undefined;
           const liveBtnNode = buttonId !== null ? this.nodes.get(buttonId) : undefined;
@@ -3615,11 +3649,11 @@ export class HostDomPatcher {
       const field = eventType === 'change' || eventType === 'input' ? fileField(targetEl) : null;
       if (field) {
         void this.filesOf(field).then((files) => {
-          if (!this.disposed) this.callbacks.onEvent(nodeId, eventType, props, [...syncChanges, ...files], answered);
+          if (!this.disposed) this.tell(false, nodeId, eventType, props, [...syncChanges, ...files], answered);
         });
         return;
       }
-      this.callbacks.onEvent(nodeId, eventType, props, syncChanges, answered);
+      this.tell(held !== undefined && this.formPresses.has(e), nodeId, eventType, props, syncChanges, answered);
     };
 
     this.listen(eventType, oncePerEvent(handler), useCapture);
@@ -4031,6 +4065,7 @@ export class HostDomPatcher {
     this.sweptMeasured.clear();
     this.lastMeasuredBoxes.clear();
     this.listenedEvents.clear();
+    this.toldLater.length = 0;
     this.offPage.clear();
     this.clickFocus = null;
     this.clickFocusDeep = null;
