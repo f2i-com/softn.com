@@ -15,7 +15,7 @@
 import { allowedHost } from '@softn/bundle-format/capabilities';
 import { ContainerArchive, addressOfName, readRunnableModule, RUNTIME_BLOB_URL, VIRTUAL_ORIGIN } from './archive';
 import { closeOpenCss, collectFontFaceFamilies, extractFontFaces, namespaceContainerFonts, rewriteCss, transformContainerCss } from './css-policy';
-import { MATH_NS, ROOT_ATTRIBUTE, SVG_NS, createHostElement, flashEmbedSource, hostAttributeValue, hostElementName, isExternalHref, isLinkElement, withholdSavedLogins, type EmbedAllowance, type FontScopeContext } from './host-policy';
+import { MATH_NS, ROOT_ATTRIBUTE, SVG_NS, createHostElement, flashEmbedSource, hostAttributeValue, hostElementName, isContactHref, isExternalHref, isLinkElement, withholdSavedLogins, type EmbedAllowance, type FontScopeContext } from './host-policy';
 import { findInlineScriptStartLines } from './source-map';
 import { SOFTN_UI_CSS } from './ui-css';
 import type {
@@ -596,6 +596,18 @@ export function sanitizeHostAssetUrl(
         return null;
       }
       return parsed.href;
+    } catch {
+      return null;
+    }
+  }
+
+  // A mail address or a phone number, in a link alone: it loads nothing, and the device's own
+  // mail or phone app asks the person before anything is sent or called.
+  if (isLink && isContactHref(trimmed)) {
+    try {
+      // eslint-disable-next-line no-control-regex -- strip embedded ASCII controls before WHATWG URL parsing
+      const parsed = new URL(originalTrimmed.replace(/[\u0000-\u001f\u007f]+/g, ''));
+      return isContactHref(parsed.protocol) && parsed.pathname.trim() ? parsed.href : null;
     } catch {
       return null;
     }
@@ -1327,12 +1339,12 @@ export function prepareHtmlDocument(
       }
     }
 
-    // Every link gets `noopener noreferrer`; an external link opens in a new tab of its own.
+    // Every link gets `noopener noreferrer`; a link to the web opens in a new tab of its own.
     if (isLinkElement(lowerTag)) {
       const linkHref = hostAttrs.href ?? hostAttrs['xlink:href'] ?? '';
       if (linkHref) {
         hostAttrs.rel = 'noopener noreferrer';
-        if (isExternalHref(linkHref)) {
+        if (isExternalHref(linkHref) && !isContactHref(linkHref)) {
           hostAttrs.target = '_blank';
         }
       }

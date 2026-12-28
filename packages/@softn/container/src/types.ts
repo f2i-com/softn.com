@@ -1018,7 +1018,7 @@ export interface SoftNContainerOptions {
   onRouteChange?: (urlPath: string, pushHistory: boolean) => void;
   /** Per-page SEO metadata extracted from the active HTML page (`title`, `description`, `robots`, `lang`). */
   onPageMetaChange?: (meta: ContainerPageMeta) => void;
-  /** Let an embedding host present a web link clicked by the user. */
+  /** Let an embedding host present a link out of the app clicked by the user: a web address, a mail address (`mailto:`) or a phone number (`tel:`). */
   onExternalLink?: (href: string) => void;
   /** Ready callback once initial scripts + `DOMContentLoaded` complete. */
   onReady?: (info: { manifest: ContainerManifest; engineTier: ZippEngineTier; capabilitiesRequested: Capability[] }) => void;

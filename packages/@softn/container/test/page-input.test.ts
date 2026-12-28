@@ -81,6 +81,17 @@ afterEach(() => {
   document.body.innerHTML = '';
 });
 
+it('hands a mail address or a phone number the person clicks to the host, as it does a web address', async () => {
+  const one = await app();
+  for (const href of ['mailto:ada@example.com?subject=Hi', 'tel:+61290004200']) {
+    one.made.applyOps([['a', 12, 'href', href]] as ShellOp[]);
+    click(one.link);
+  }
+  one.made.applyOps([['a', 12, 'href', 'sms:+61290004200']] as ShellOp[]);
+  click(one.link);
+  expect(one.links).toEqual(['mailto:ada@example.com?subject=Hi', 'tel:+61290004200']);
+});
+
 describe('the mouse is an app’s to hold', () => {
   let mouse: ReturnType<typeof useMouseCapture>;
   beforeEach(() => { mouse = useMouseCapture(); });

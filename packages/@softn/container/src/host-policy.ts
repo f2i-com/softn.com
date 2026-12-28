@@ -813,11 +813,14 @@ export function canvasSide(value: unknown): number {
 /** Whether `tag` is a link the person can follow: `a` (HTML or SVG) or an image map's `area`. */
 export const isLinkElement = (tag: string): boolean => tag === 'a' || tag === 'area';
 
-/** Whether `href` leaves the app for the web. */
-export const isExternalHref = (href: string): boolean => {
-  // eslint-disable-next-line no-control-regex -- strip C0 controls/spaces identically to WHATWG URL parser
-  return /^https?:\/\//i.test(href.replace(/[\u0000-\u0020\u007f]+/g, ''));
-};
+// eslint-disable-next-line no-control-regex -- strip C0 controls/spaces identically to WHATWG URL parser
+const hrefAsParsed = (href: string): string => href.replace(/[\u0000-\u0020\u007f]+/g, '');
+
+/** Whether `href` is a mail address or a phone number, which the device's own mail or phone app opens. */
+export const isContactHref = (href: string): boolean => /^(?:mailto|tel):/i.test(hrefAsParsed(href));
+
+/** Whether `href` leaves the app: for the web, or for the device's mail or phone app. */
+export const isExternalHref = (href: string): boolean => /^https?:\/\//i.test(hrefAsParsed(href)) || isContactHref(href);
 
 /**
  * The properties of a 2D canvas context an app's drawing may set, each to a string, a number

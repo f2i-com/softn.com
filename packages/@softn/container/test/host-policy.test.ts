@@ -341,6 +341,59 @@ describe('what an app may put into the page that embeds it', () => {
     handle.dispose();
   });
 
+  it('opens a mail address or a phone number from the page itself, and leaves no empty tab', async () => {
+    const { handle } = await mount({
+      'index.html': `<!doctype html><html><body>
+        <a id="mail" href="mailto:ada@example.org?subject=Hello%20there">mail</a>
+        <a id="phone" href="tel:+61 2 9000 4200" target="_top">phone</a>
+        <a id="spaced" href=" MailTo:ada@example.org">spaced</a>
+        <a id="nobody" href="mailto:">nobody</a>
+        <a id="nothing" href="tel: ">nothing</a>
+        <a id="text" href="sms:+61400000000">text</a>
+        <a id="script" href="java&#10;script:alert(1)//mailto:ada@example.org">script</a>
+        <form id="form" action="mailto:ada@example.org"><button id="button" formaction="mailto:ada@example.org">send</button></form>
+        <img id="picture" src="mailto:ada@example.org">
+        <script>
+          var a = document.createElement('a'); a.id = 'made';
+          a.setAttribute('href', 'tel:0290004200');
+          document.body.appendChild(a);
+        </script></body></html>`,
+    });
+    await settle(100);
+    const at = (id: string): Element => handle.shadowRoot.querySelector(id)!;
+    expect(at('#mail').getAttribute('href')).toBe('mailto:ada@example.org?subject=Hello%20there');
+    expect(at('#phone').getAttribute('href')).toBe('tel:+61 2 9000 4200');
+    expect(at('#spaced').getAttribute('href')).toBe('mailto:ada@example.org');
+    expect(at('#made').getAttribute('href')).toBe('tel:0290004200');
+    for (const id of ['#mail', '#phone', '#spaced', '#made']) {
+      expect(at(id).getAttribute('target'), id).toBeNull();
+      expect(at(id).getAttribute('rel'), id).toBe('noopener noreferrer');
+    }
+    // Nobody to write to or call, another scheme, and every place that is not a link.
+    for (const id of ['#nobody', '#nothing', '#text', '#script']) expect(at(id).hasAttribute('href'), id).toBe(false);
+    expect(at('#form').hasAttribute('action')).toBe(false);
+    expect(at('#button').hasAttribute('formaction')).toBe(false);
+    expect(at('#picture').hasAttribute('src')).toBe(false);
+
+    const opened: unknown[][] = [];
+    const realOpen = window.open;
+    window.open = ((...args: unknown[]) => {
+      opened.push(args);
+      return null;
+    }) as typeof window.open;
+    try {
+      for (const id of ['#mail', '#made']) {
+        const click = new MouseEvent('click', { bubbles: true, cancelable: true, composed: true });
+        at(id).dispatchEvent(click);
+        expect(click.defaultPrevented, id).toBe(true);
+      }
+      expect(opened).toEqual([['mailto:ada@example.org?subject=Hello%20there', '_self'], ['tel:0290004200', '_self']]);
+    } finally {
+      window.open = realOpen;
+    }
+    handle.dispose();
+  });
+
   it('opens a dialog without the browser’s top layer', async () => {
     const { handle } = await mount({
       'index.html': `<!doctype html><html><body><dialog id="d">hello</dialog><script>document.getElementById('d').showModal();</script></body></html>`,

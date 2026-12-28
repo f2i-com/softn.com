@@ -37,6 +37,7 @@ import {
   hostElementName,
   hostTitle,
   isDeclaredElementProperty,
+  isContactHref,
   isExternalHref,
   isLinkElement,
   isNestedAppElement,
@@ -1945,12 +1946,12 @@ export class HostDomPatcher {
     this.letGoOfReadable(img);
   }
 
-  /** A link gets `noopener noreferrer`; an external link opens in a tab of its own with no handle on this page. */
+  /** A link gets `noopener noreferrer`; a link to the web opens in a tab of its own with no handle on this page. */
   private holdLink(el: Element): void {
     const href = linkHrefOf(el);
     if (!href) return;
     el.setAttribute('rel', 'noopener noreferrer');
-    if (isExternalHref(href)) {
+    if (isExternalHref(href) && !isContactHref(href)) {
       el.setAttribute('target', '_blank');
     }
   }
@@ -3174,11 +3175,18 @@ export class HostDomPatcher {
     return null;
   }
 
-  /** A link out of the app: the host's to answer, or a tab of its own. The person has the mouse back for either. */
+  /**
+   * A link out of the app: the host's to answer, or a tab of its own. A mail address or a phone
+   * number is opened from the page itself, which stays: a tab for it would be left empty.
+   * The person has the mouse back for each.
+   */
   private openExternal(href: string): void {
     this.input.release();
     if (this.callbacks.onExternalLink) this.callbacks.onExternalLink(href);
-    else if (typeof window !== 'undefined' && typeof window.open === 'function') window.open(href, '_blank', 'noopener,noreferrer');
+    else if (typeof window !== 'undefined' && typeof window.open === 'function') {
+      if (isContactHref(href)) window.open(href, '_self');
+      else window.open(href, '_blank', 'noopener,noreferrer');
+    }
   }
 
   private followClickedLink(href: string): void {
