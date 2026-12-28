@@ -267,6 +267,47 @@ describe('an update that changes little', () => {
     handle.dispose();
   });
 
+  it('leaves a ref on the element now in the page when it goes from one place to another (it was left null)', async () => {
+    const { handle, q, shows } = await open(`
+      import { useCallback, useEffect, useRef, useState } from 'react';
+      import { createRoot } from 'react-dom/client';
+      const calls = [];
+      function App() {
+        const [step, setStep] = useState(0);
+        const [seen, setSeen] = useState('');
+        const plain = useRef(null);
+        const kept = useRef(null);
+        const left = useRef(null);
+        const right = useRef(null);
+        const called = useCallback((el) => { calls.push(el ? el.id : '-'); kept.current = el; }, []);
+        const name = (ref) => (ref.current ? ref.current.id : 'null');
+        useEffect(() => { setSeen([step, name(plain), name(kept), name(left), name(right)].join(' ')); }, [step]);
+        const first = step % 2 === 0;
+        return (<div>
+          {first ? <i id="one" ref={plain} /> : null}
+          {first ? null : <u id="two" ref={plain} />}
+          {first ? <i id="three" ref={called} /> : null}
+          {first ? null : <u id="four" ref={called} />}
+          <s id="five" ref={first ? left : right} />
+          <s id="six" ref={first ? right : left} />
+          <button id="next" onClick={() => setStep((n) => n + 1)}>Next</button>
+          <b id="seen-refs">{seen}</b>
+          <b id="calls">{seen && calls.join('')}</b>
+        </div>);
+      }
+      createRoot(document.getElementById('root')).render(<App />);
+    `);
+    await shows('#seen-refs', '0 one three five six');
+    q<HTMLButtonElement>('#next')!.click();
+    await shows('#seen-refs', '1 two four six five');
+    // Taken off the old element before it is put on the new one, as React does.
+    expect(q('#calls')!.textContent).toBe('three-four');
+    q<HTMLButtonElement>('#next')!.click();
+    await shows('#seen-refs', '2 one three five six');
+    expect(q('#calls')!.textContent).toBe('three-four-three');
+    handle.dispose();
+  });
+
   it('counts and gives out children as React does', async () => {
     const { handle, shows } = await open(`
       import { Children } from 'react';

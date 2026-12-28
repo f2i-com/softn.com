@@ -135,6 +135,15 @@ export const GUEST_REACT_VENDOR_SOURCE = String.raw`
         }
       }
 
+      // A ref is put on its element once the whole update is in the page, as React does: taken off
+      // every old element first. Children are gone through last to first, so a ref that went to an
+      // element further down was put on it, and then taken off with the old one: it was left null.
+      var pendingRefs = [];
+      function flushRefs() {
+        var list = pendingRefs.splice(0);
+        for (var i = 0; i < list.length; i++) setRef(list[i].ref, list[i].dom);
+      }
+
       function shallowEqual(a, b) {
         if (Object.is(a, b)) return true;
         if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false;
@@ -205,6 +214,7 @@ export const GUEST_REACT_VENDOR_SOURCE = String.raw`
               } catch (err) {
                 g.console && g.console.error && g.console.error(err);
               }
+              flushRefs();
             }
           }
         }
@@ -636,7 +646,7 @@ export const GUEST_REACT_VENDOR_SOURCE = String.raw`
             patchProps(prevRec.dom, prevRec.props, nv.props, prevRec.listeners, isSvg || nv.type === 'svg', nv.type);
             if (prevRec.ref !== nv.ref) {
               setRef(prevRec.ref, null);
-              setRef(nv.ref, prevRec.dom);
+              if (nv.ref) pendingRefs.push({ ref: nv.ref, dom: prevRec.dom });
               prevRec.ref = nv.ref;
             }
             prevRec.props = nv.props;
@@ -660,7 +670,7 @@ export const GUEST_REACT_VENDOR_SOURCE = String.raw`
           if (!nv.props.dangerouslySetInnerHTML) {
             hrec.children = reconcileChildren(el, [], flattenChildren(nv.props.children), null, childSvg, ctxMap);
           }
-          if (nv.ref) setRef(nv.ref, el);
+          if (nv.ref) pendingRefs.push({ ref: nv.ref, dom: el });
           return hrec;
         }
         // Component
@@ -844,7 +854,11 @@ export const GUEST_REACT_VENDOR_SOURCE = String.raw`
             if (!currentRec) {
               while (container.firstChild) container.removeChild(container.firstChild);
             }
-            currentRec = reconcile(container, currentRec, vnode, null, false, Object.create(null));
+            try {
+              currentRec = reconcile(container, currentRec, vnode, null, false, Object.create(null));
+            } finally {
+              flushRefs();
+            }
             if (pendingEffects.length > 0) scheduleEffects();
           },
           unmount: function () {
