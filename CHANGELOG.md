@@ -6,6 +6,15 @@ notes, above the downloads table; it refuses to package a tag that has no
 section here. Write the section before tagging. Headings are the tag
 (`## v1.2.3`); anything after the tag on the heading line is ignored.
 
+## v0.0.66
+
+- **Every section of the site opens sooner.** Agent, Builder and Game Studio show their first screen in under half the time, and the front page about a quarter sooner. A page brings its own styles and the outline of its first screen, and Game Studio fetches a tab or a dialog when it is needed.
+- **Apps start sooner.** What an app runs on is fetched and started while the app itself is still on its way, and an app's page has it ready before Play is pressed. On a line of 10 Mbit/s a small app opens in 0.7 seconds in place of 1.1. An upload of the site no longer has every visitor fetch the engines again when these are the same.
+- **Smaller pictures.** The directory makes copies of an app's picture in four sizes and no longer sends the uploaded one to phones and sharp screens: 60 KB in place of 300 for a large one. Their address is `/api/apps/<slug>/thumbnail.webp?w=200|320|640|960`, and a network such as Cloudflare keeps them for a day without being told to.
+- **A wheel turns where a picture is still to come**, in the directory, on the front page and in Runtime.
+- **For a site of your own:** a content delivery network needs a rule of its own to keep the engines in `/shared/`. `docs/engineering/SITE_LOADING.md` says which, and what is kept how long.
+- Uses **[ZIPP v0.0.56](https://github.com/f2i-com/zipp.org/releases/tag/v0.0.56)**, as v0.0.65 did.
+
 ## v0.0.65
 
 - **Change a game that somebody made.** Game Studio opens any game made with it and shows all of its files: scripts, screens, models, pictures and sounds. Scripts can be edited, models can be turned round and looked at, and any file can be replaced, added or taken out. What you change is there at the next Play and in the game you publish. A new page in the guides shows how.
