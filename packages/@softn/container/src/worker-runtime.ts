@@ -38,6 +38,7 @@ import { GUEST_EXTENSIONS_SOURCE } from './guest-canvas-and-ext';
 import { GUEST_BUNDLE_MODULES_SOURCE } from './guest-bundle';
 import { GUEST_BROWSER_GLOBALS_SOURCE } from './guest-browser-globals';
 import { GUEST_WEB_APIS_SOURCE } from './guest-web-apis';
+import { clockSource } from './guest-clock';
 import { webExtrasNamed, type WebExtra } from './web-extras-names';
 import type { StyleReader } from './style-reader';
 import { BundleBuilderService } from './bundle-service';
@@ -406,7 +407,7 @@ let fixedBytes = 0;
 /** The bytes of the base layers every program has (optional layers like IndexedDB/Three are added only when loaded). */
 function fixedProgramBytes(): number {
   if (fixedBytes === 0) {
-    fixedBytes = [ESM_REGISTRY_PREAMBLE, GUEST_EXTENSIONS_SOURCE, GUEST_BUNDLE_MODULES_SOURCE, GUEST_BROWSER_GLOBALS_SOURCE, GUEST_WEB_APIS_SOURCE, CLASSIC_GLOBALS_HELPER, WARNINGS_MARKED].reduce((sum, part) => sum + utf8Length(part), 0);
+    fixedBytes = [ESM_REGISTRY_PREAMBLE, clockSource(), GUEST_EXTENSIONS_SOURCE, GUEST_BUNDLE_MODULES_SOURCE, GUEST_BROWSER_GLOBALS_SOURCE, GUEST_WEB_APIS_SOURCE, CLASSIC_GLOBALS_HELPER, WARNINGS_MARKED].reduce((sum, part) => sum + utf8Length(part), 0);
   }
   return fixedBytes;
 }
@@ -1544,6 +1545,8 @@ export class ContainerWorkerSession {
         // The engine keeps a bounded number of object layouts, and loading three.js takes them all: those its
         // objects and a game's have are made first, or each is read at three to four times the cost.
         (this.externalThreeLoaded ? this.guestThreeLayouts : '') + ESM_REGISTRY_PREAMBLE,
+        // Before anything makes a date: the person's clock, where that is not UTC.
+        clockSource(),
         // Whether a canvas is read back at once, and if not, why not (what the app is told).
         `globalThis.__softnCanvasMirror = ${this.mirrorCanvases ? 'true' : JSON.stringify(this.namesReadBack ? 'this browser has no OffscreenCanvas for the app’s Worker' : 'the app’s code was not seen to name toDataURL or getImageData')};`,
         // Whether the app's crypto.subtle is there: the Worker's own does its work.
@@ -4914,6 +4917,7 @@ export class ContainerWorkerSession {
     const parts: string[] = [
       `globalThis.__softnWorkerSpec = ${JSON.stringify({ name, href })};`,
       ESM_REGISTRY_PREAMBLE,
+      clockSource(),
       `globalThis.__softnCanvasMirror = ${JSON.stringify('a Worker of the app’s has no canvas to read back')};`,
       `globalThis.__softnSubtle = ${typeof crypto !== 'undefined' && typeof crypto.subtle === 'object' && crypto.subtle !== null};`,
       shellPrelude(JSON.stringify({ body: [], next: 2, url: href })),
