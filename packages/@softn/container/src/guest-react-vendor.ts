@@ -124,6 +124,29 @@ export const GUEST_REACT_VENDOR_SOURCE = String.raw`
         return out;
       }
 
+      // What an element holds, each with the key it is matched by. A list among other children has
+      // keys of its own, as in React: what it holds is matched within it, by key or by its place.
+      // Side by side, two lists with the same keys took over each other's rows, and what came after
+      // a list was made anew when the list grew.
+      function childNodes(input) {
+        if (input === null || input === undefined || typeof input === 'boolean') return [];
+        var out = [];
+        addNodes(Array.isArray(input) ? input : [input], '', out);
+        return out;
+      }
+      function addNodes(list, within, out) {
+        for (var i = 0; i < list.length; i++) {
+          if (Array.isArray(list[i])) {
+            addNodes(list[i], within + '\u0001' + i, out);
+            continue;
+          }
+          var nv = normalizeVNode(list[i]);
+          if (within) nv.key = within + (hasKey(nv) ? '\u0003' + nv.key : '\u0002' + i);
+          out.push(nv);
+        }
+      }
+      function hasKey(x) { return x.key !== null && x.key !== undefined; }
+
       function isChild(c) { return c !== null && c !== undefined && typeof c !== 'boolean'; }
 
       function setRef(ref, value) {
@@ -509,11 +532,11 @@ export const GUEST_REACT_VENDOR_SOURCE = String.raw`
       function normalizeVNode(v) {
         if (v === null || v === undefined || typeof v === 'boolean') return { kind: 'empty' };
         if (typeof v === 'string' || typeof v === 'number' || typeof v === 'bigint') return { kind: 'text', text: String(v) };
-        if (Array.isArray(v)) return { kind: 'fragment', children: flattenChildren(v), key: null };
+        if (Array.isArray(v)) return { kind: 'fragment', children: childNodes(v), key: null };
         if (isValidElement(v)) {
-          if (v.type === PortalType) return { kind: 'portal', container: v.props.container, children: flattenChildren(v.props.children), key: v.key };
-          if (v.type && v.type.$$softnKind === 'fragment') return { kind: 'fragment', children: flattenChildren(v.props.children), key: v.key };
-          if (v.type && v.type.$$softnKind === 'provider') return { kind: 'provider', ctxId: v.type._ctxId, value: v.props.value, children: flattenChildren(v.props.children), key: v.key };
+          if (v.type === PortalType) return { kind: 'portal', container: v.props.container, children: childNodes(v.props.children), key: v.key };
+          if (v.type && v.type.$$softnKind === 'fragment') return { kind: 'fragment', children: childNodes(v.props.children), key: v.key };
+          if (v.type && v.type.$$softnKind === 'provider') return { kind: 'provider', ctxId: v.type._ctxId, value: v.props.value, children: childNodes(v.props.children), key: v.key };
           if (typeof v.type === 'string') return { kind: 'host', type: v.type, props: v.props, ref: v.ref, key: v.key };
           if (typeof v.type === 'function' || (v.type && (v.type.$$softnKind === 'memo' || v.type.$$softnKind === 'forwardRef'))) {
             return { kind: 'comp', type: v.type, props: v.props, ref: v.ref, key: v.key };
@@ -522,14 +545,12 @@ export const GUEST_REACT_VENDOR_SOURCE = String.raw`
         return { kind: 'text', text: String(v) };
       }
 
-      function reconcileChildren(parentDom, prevList, nextRawChildren, beforeNode, isSvg, ctxMap) {
-        var nextVNodes = [];
-        for (var i = 0; i < nextRawChildren.length; i++) nextVNodes.push(normalizeVNode(nextRawChildren[i]));
+      function reconcileChildren(parentDom, prevList, nextVNodes, beforeNode, isSvg, ctxMap) {
         var oldByKey = Object.create(null);
         var oldUnkeyed = [];
         for (var oi = 0; oi < prevList.length; oi++) {
           var orec = prevList[oi];
-          if (orec.key !== null && orec.key !== undefined) oldByKey[orec.key] = orec;
+          if (hasKey(orec)) oldByKey[orec.key] = orec;
           else oldUnkeyed.push(orec);
         }
         var used = [];
@@ -540,7 +561,7 @@ export const GUEST_REACT_VENDOR_SOURCE = String.raw`
         for (var ni = 0; ni < nextVNodes.length; ni++) {
           var nv = nextVNodes[ni];
           var match = null;
-          if (nv.key !== null && nv.key !== undefined) {
+          if (hasKey(nv)) {
             if (oldByKey[nv.key]) {
               match = oldByKey[nv.key];
               delete oldByKey[nv.key];
@@ -571,7 +592,14 @@ export const GUEST_REACT_VENDOR_SOURCE = String.raw`
       }
 
       function reconcile(parentDom, prevRec, rawVNode, beforeNode, isSvg, ctxMap) {
-        return reconcileNorm(parentDom, prevRec, normalizeVNode(rawVNode), beforeNode, isSvg, ctxMap);
+        var nv = normalizeVNode(rawVNode);
+        // Another key is another child, so it starts again, though it is the only one there.
+        if (prevRec && (hasKey(prevRec) || hasKey(nv)) && prevRec.key !== nv.key) {
+          var at = placeOf(parentDom, prevRec, beforeNode);
+          unmountRec(prevRec);
+          return reconcileNorm(parentDom, null, nv, at, isSvg, ctxMap);
+        }
+        return reconcileNorm(parentDom, prevRec, nv, beforeNode, isSvg, ctxMap);
       }
 
       function reconcileNorm(parentDom, prevRec, nv, beforeNode, isSvg, ctxMap) {
@@ -581,7 +609,7 @@ export const GUEST_REACT_VENDOR_SOURCE = String.raw`
           if (prevRec) unmountRec(prevRec);
           var c = doc.createComment('');
           parentDom.insertBefore(c, b || null);
-          return { kind: 'empty', dom: c, key: null };
+          return { kind: 'empty', dom: c, key: nv.key };
         }
         if (nv.kind === 'text') {
           if (prevRec && prevRec.kind === 'text') {
@@ -595,7 +623,7 @@ export const GUEST_REACT_VENDOR_SOURCE = String.raw`
           if (prevRec) unmountRec(prevRec);
           var tn = doc.createTextNode(nv.text);
           parentDom.insertBefore(tn, bt || null);
-          return { kind: 'text', dom: tn, text: nv.text, key: null };
+          return { kind: 'text', dom: tn, text: nv.text, key: nv.key };
         }
         if (nv.kind === 'portal') {
           if (prevRec && prevRec.kind === 'portal' && prevRec.container === nv.container) {
@@ -651,7 +679,7 @@ export const GUEST_REACT_VENDOR_SOURCE = String.raw`
             }
             prevRec.props = nv.props;
             if (!nv.props.dangerouslySetInnerHTML) {
-              prevRec.children = reconcileChildren(prevRec.dom, prevRec.children, flattenChildren(nv.props.children), null, childSvg, ctxMap);
+              prevRec.children = reconcileChildren(prevRec.dom, prevRec.children, childNodes(nv.props.children), null, childSvg, ctxMap);
             } else {
               for (var di = 0; di < prevRec.children.length; di++) unmountRec(prevRec.children[di]);
               prevRec.children = [];
@@ -668,7 +696,7 @@ export const GUEST_REACT_VENDOR_SOURCE = String.raw`
           parentDom.insertBefore(el, bh || null);
           var hrec = { kind: 'host', type: nv.type, dom: el, props: nv.props, ref: nv.ref, listeners: listeners, children: [], key: nv.key };
           if (!nv.props.dangerouslySetInnerHTML) {
-            hrec.children = reconcileChildren(el, [], flattenChildren(nv.props.children), null, childSvg, ctxMap);
+            hrec.children = reconcileChildren(el, [], childNodes(nv.props.children), null, childSvg, ctxMap);
           }
           if (nv.ref) pendingRefs.push({ ref: nv.ref, dom: el });
           return hrec;

@@ -308,6 +308,90 @@ describe('an update that changes little', () => {
     handle.dispose();
   });
 
+  it('keeps lists side by side apart when they use the same keys (one took over the other’s rows)', async () => {
+    const { handle, q, shows } = await open(`
+      import { useState } from 'react';
+      import { createRoot } from 'react-dom/client';
+      function Row({ id, list }) {
+        const [n, setN] = useState(0);
+        return <button id={list + id} onClick={() => setN((v) => v + 1)}>{list + id + ':' + n}</button>;
+      }
+      function App() {
+        const [ins, setIns] = useState([1, 2]);
+        const [outs, setOuts] = useState([1, 2]);
+        return (<div>
+          <p id="rows">{ins.map((id) => <Row key={id} id={id} list="in" />)}{outs.map((id) => <Row key={id} id={id} list="out" />)}</p>
+          <button id="less" onClick={() => setIns([2])}>Less</button>
+          <button id="more" onClick={() => setOuts([3, 1, 2])}>More</button>
+        </div>);
+      }
+      createRoot(document.getElementById('root')).render(<App />);
+    `);
+    await shows('#rows', 'in1:0in2:0out1:0out2:0');
+    q<HTMLButtonElement>('#in2')!.click();
+    q<HTMLButtonElement>('#out1')!.click();
+    await shows('#rows', 'in1:0in2:1out1:1out2:0');
+    const kept = [q('#in2'), q('#out1'), q('#out2')];
+    q<HTMLButtonElement>('#less')!.click();
+    await shows('#rows', 'in2:1out1:1out2:0');
+    q<HTMLButtonElement>('#more')!.click();
+    await shows('#rows', 'in2:1out3:0out1:1out2:0');
+    expect([q('#in2'), q('#out1'), q('#out2')]).toEqual(kept);
+    expect([q('#in2') === kept[0], q('#out1') === kept[1], q('#out2') === kept[2]]).toEqual([true, true, true]);
+    handle.dispose();
+  });
+
+  it('leaves what follows a list alone when the list grows or shrinks (a field after it was made anew)', async () => {
+    const { handle, q, shows } = await open(`
+      import { useState } from 'react';
+      import { createRoot } from 'react-dom/client';
+      function App() {
+        const [items, setItems] = useState(['a', '', 'b']);
+        return (<div>
+          <b id="count">{items.length}</b>
+          {items.map((item) => (item ? <i>{item}</i> : null))}
+          <input id="after" />
+          <button id="grow" onClick={() => setItems(['a', '', 'b', '', 'c'])}>Grow</button>
+          <button id="shrink" onClick={() => setItems([''])}>Shrink</button>
+        </div>);
+      }
+      createRoot(document.getElementById('root')).render(<App />);
+    `);
+    await shows('#count', '3');
+    const field = q<HTMLInputElement>('#after')!;
+    field.value = 'typed';
+    q<HTMLButtonElement>('#grow')!.click();
+    await shows('#count', '5');
+    expect(q('#after') === field).toBe(true);
+    expect(handle.shadowRoot.querySelector('div')!.textContent).toContain('5abcGrow');
+    q<HTMLButtonElement>('#shrink')!.click();
+    await shows('#count', '1');
+    expect(q('#after') === field).toBe(true);
+    handle.dispose();
+  });
+
+  it('starts a component’s only child again when its key changes (it kept what was typed for the last one)', async () => {
+    const { handle, q, shows } = await open(`
+      import { useState } from 'react';
+      import { createRoot } from 'react-dom/client';
+      function Form({ id }) {
+        const [first] = useState(id);
+        return <p id="form">{'started for ' + first + ', shows ' + id}</p>;
+      }
+      function Pick({ id }) { return <Form key={id} id={id} />; }
+      function App() {
+        const [id, setId] = useState(1);
+        return <div><b>before</b><Pick id={id} /><i>after</i><button id="next" onClick={() => setId((v) => v + 1)}>Next</button></div>;
+      }
+      createRoot(document.getElementById('root')).render(<App />);
+    `);
+    await shows('#form', 'started for 1, shows 1');
+    q<HTMLButtonElement>('#next')!.click();
+    await shows('#form', 'started for 2, shows 2');
+    expect(handle.shadowRoot.querySelector('div')!.textContent).toContain('beforestarted for 2, shows 2after');
+    handle.dispose();
+  });
+
   it('counts and gives out children as React does', async () => {
     const { handle, shows } = await open(`
       import { Children } from 'react';
