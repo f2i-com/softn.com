@@ -13,9 +13,11 @@
  */
 declare(strict_types=1);
 
+require_once __DIR__ . '/runtime_needs.php';
+
 final class Prerender
 {
-    public const VERSION = 8;
+    public const VERSION = 9;
     private const MAX_ENTRY_BYTES = 262144;
     private const MAX_SNAPSHOT_BYTES = 524288;
     private const MAX_IMPORT_FILES = 16;
@@ -100,7 +102,7 @@ final class Prerender
      * Load cached or freshly extracted bundle-level metadata (shared across all
      * pages of a bundle and used by `/sitemap-apps.xml` without touching per-page HTML).
      *
-     * @return array{themeMode: ?string, engineTier: ?string, publicPages: array<int, string>, noindexPages: array<int, string>, hasSsrBackend: bool}
+     * @return array{themeMode: ?string, engineTier: ?string, filesTier: ?string, runtimeParts: array<int, string>, sqlite: bool, publicPages: array<int, string>, noindexPages: array<int, string>, hasSsrBackend: bool}
      */
     public static function bundleMetaFor(
         string $bundlePath,
@@ -112,6 +114,9 @@ final class Prerender
         $empty = [
             'themeMode' => null,
             'engineTier' => null,
+            'filesTier' => null,
+            'runtimeParts' => [],
+            'sqlite' => false,
             'bundleMode' => null,
             'publicPages' => [],
             'noindexPages' => [],
@@ -133,7 +138,10 @@ final class Prerender
                     $bm = $decoded['bundleMode'] ?? null;
                     return [
                         'themeMode' => ($tm === 'light' || $tm === 'dark') ? $tm : null,
-                        'engineTier' => in_array($et, ['none', 'lite', 'typescript', 'full'], true) ? $et : null,
+                        'engineTier' => self::knownTier($et),
+                        'filesTier' => self::knownTier($decoded['filesTier'] ?? null),
+                        'runtimeParts' => self::knownParts($decoded['runtimeParts'] ?? null),
+                        'sqlite' => (bool) ($decoded['sqlite'] ?? false),
                         'bundleMode' => ($bm === 'web' || $bm === 'legacy-ui') ? $bm : null,
                         'publicPages' => is_array($decoded['publicPages'] ?? null)
                             ? array_values(array_filter($decoded['publicPages'], 'is_string'))
@@ -260,6 +268,8 @@ final class Prerender
             'bundleMode' => null,
             'entryFile' => null,
             'engineTier' => null,
+            'runtimeParts' => [],
+            'sqlite' => false,
             'found' => false,
             'pageTitle' => null,
             'pageDescription' => null,
@@ -338,7 +348,9 @@ final class Prerender
                         'sourceType' => $decoded['sourceType'],
                         'bundleMode' => ($bm === 'web' || $bm === 'legacy-ui') ? $bm : null,
                         'entryFile' => is_string($ef) ? $ef : null,
-                        'engineTier' => in_array($et, ['none', 'lite', 'typescript', 'full'], true) ? $et : null,
+                        'engineTier' => self::knownTier($et),
+                        'runtimeParts' => self::knownParts($decoded['runtimeParts'] ?? null),
+                        'sqlite' => (bool) ($decoded['sqlite'] ?? false),
                         'found' => (bool) $decoded['found'],
                         'pageTitle' => is_string($pt) && $pt !== '' ? $pt : null,
                         'pageDescription' => is_string($pd) && $pd !== '' ? $pd : null,
@@ -373,6 +385,8 @@ final class Prerender
                         'bundleMode' => $meta['bundleMode'] ?? null,
                         'entryFile' => 'ssr.html',
                         'engineTier' => $meta['engineTier'],
+                        'runtimeParts' => $meta['runtimeParts'],
+                        'sqlite' => $meta['sqlite'],
                         'found' => true,
                         'pageTitle' => $snapMeta['title'],
                         'pageDescription' => $snapMeta['description'],
@@ -434,76 +448,18 @@ final class Prerender
     /** Whether an HTML document contains any runnable `<script>` or inline `on*` event handler. */
     private static function htmlHasRunnableScript(string $html): bool
     {
-        if (preg_match('/<script\b([^>]*)>/i', $html) === 1) {
-            if (preg_match_all('/<script\b([^>]*)>/i', $html, $sm) > 0) {
-                foreach ($sm[1] as $attrs) {
-                    $type = self::extractHtmlAttr($attrs, 'type');
-                    if ($type === null || $type === '') return true;
-                    $lt = strtolower(trim(explode(';', $type)[0]));
-                    if (!in_array($lt, ['application/ld+json', 'application/json', 'importmap', 'speculationrules', 'text/plain'], true)) {
-                        return true;
-                    }
-                }
-            }
-        }
-        return self::tagHolds($html, '[a-z]', '\son[a-z]{2,20}\s*=');
+        return RuntimeNeeds::pageScripts($html)->valid() || self::tagHolds($html, '[a-z]', '\son[a-z]{2,20}\s*=');
     }
 
-    /**
-     * Conservatively classify which frontend WASM engine tier a bundle will request
-     * (`'none'`, `'lite'`, `'typescript'`, or `'full'`) so `/play/<slug>` can emit exact
-     * `<link rel="preload" as="fetch">` hints without wasting bandwidth on static sites.
-     */
-    private static function detectEngineTierFromZip(ZipArchive $zip): string
+    private static function knownTier(mixed $tier): ?string
     {
-        $hasScript = false;
-        $hasTs = false;
-        $needsFullJs = false;
-        $limit = min($zip->numFiles, 512);
-        for ($i = 0; $i < $limit; $i++) {
-            $name = $zip->getNameIndex($i);
-            if (!is_string($name) || str_ends_with($name, '/')) continue;
-            $norm = ltrim(str_replace('\\', '/', $name), './');
-            if (preg_match('#^(?:backend|server|private)/#i', $norm) === 1) continue;
-            $lower = strtolower($norm);
-            if (str_ends_with($lower, '.py')) return 'full';
-            if (preg_match('/\.(?:ts|tsx|mts)$/', $lower) === 1) {
-                $hasScript = true;
-                $hasTs = true;
-                continue;
-            }
-            if (preg_match('/\.(?:html?|ui|logic|m?js|jsx|vue)$/', $lower) !== 1) continue;
-            $isHtml = str_ends_with($lower, '.html') || str_ends_with($lower, '.htm');
-            $isUi = str_ends_with($lower, '.ui');
-            if (!$isHtml && !$isUi) $hasScript = true;
+        return in_array($tier, RuntimeNeeds::TIERS, true) ? $tier : null;
+    }
 
-            $stat = $zip->statIndex($i);
-            if ($stat === false || (int) $stat['size'] > self::MAX_ENTRY_BYTES) {
-                // Large uninspected script file: stay conservative so we never preload the wrong engine.
-                $hasScript = true;
-                $needsFullJs = true;
-                continue;
-            }
-            $src = $zip->getFromIndex($i, self::MAX_ENTRY_BYTES);
-            if (!is_string($src)) continue;
-            if ($isHtml && !$hasScript && (self::htmlHasRunnableScript($src) || self::isLegacySoftNMarkup($src))) {
-                $hasScript = true;
-            } elseif ($isUi && !$hasScript) {
-                // Zero-React `.ui` compiler always emits `__legacy_ui_entry.js` (requires lite WASM).
-                $hasScript = true;
-            }
-            if (self::tagHolds($src, 'script\b', '\btype\s*=\s*["\']?(?:text\/)?python\b')) return 'full';
-            if (self::tagHolds($src, 'script\b', '\btype\s*=\s*["\']?(?:text\/|module\/)?(?:ts|tsx|typescript)\b')) {
-                $hasScript = true;
-                $hasTs = true;
-            }
-            if (preg_match('/\b(?:Intl|Temporal)\b|\.(?:toLocale(?:String|DateString|TimeString|UpperCase|LowerCase)|localeCompare)\b/', $src) === 1) {
-                $needsFullJs = true;
-            }
-        }
-        if ($hasTs) return 'typescript';
-        if (!$hasScript) return 'none';
-        return $needsFullJs ? 'full' : 'lite';
+    /** @return array<int, string> */
+    private static function knownParts(mixed $parts): array
+    {
+        return is_array($parts) ? array_values(array_intersect(RuntimeNeeds::PARTS, array_filter($parts, 'is_string'))) : [];
     }
 
     /**
@@ -515,20 +471,23 @@ final class Prerender
      */
     private static function extractThemeAndTierFromZip(string $bundlePath): array
     {
-        $empty = ['themeMode' => null, 'engineTier' => null, 'bundleMode' => null, 'publicPages' => [], 'noindexPages' => [], 'hasSsrBackend' => false];
+        $empty = ['themeMode' => null, 'engineTier' => null, 'filesTier' => null, 'runtimeParts' => [], 'sqlite' => false, 'bundleMode' => null, 'publicPages' => [], 'noindexPages' => [], 'hasSsrBackend' => false];
         if (!class_exists('ZipArchive')) return $empty;
         $zip = new ZipArchive();
         if ($zip->open($bundlePath, ZipArchive::RDONLY) !== true) return $empty;
         try {
-            $tier = self::detectEngineTierFromZip($zip);
             [$prefix, $manifest] = self::readPrefixAndManifest($zip);
             $themeMode = self::themeModeFromManifest($manifest);
             $bundleMode = self::detectBundleModeFromZip($zip, $manifest, $prefix);
+            $needs = RuntimeNeeds::of($zip, $manifest, $prefix, $bundleMode === 'legacy-ui');
             [$publicPages, $noindexPages] = self::discoverPublicPagesAndRobots($zip, $manifest, $prefix);
             $hasSsrBackend = self::hasSsrBackend($zip, $manifest, $prefix);
             return [
                 'themeMode' => $themeMode,
-                'engineTier' => $tier,
+                'engineTier' => $needs['tier'],
+                'filesTier' => $needs['filesTier'],
+                'runtimeParts' => $needs['parts'],
+                'sqlite' => $needs['sqlite'],
                 'bundleMode' => $bundleMode,
                 'publicPages' => $publicPages,
                 'noindexPages' => $noindexPages,
@@ -889,7 +848,7 @@ final class Prerender
      * Extract theme mode, per-page SEO metadata, public page routes, and
      * sanitized rendered HTML directly from a bundle archive.
      *
-     * @param array{themeMode: ?string, engineTier: ?string, publicPages: array<int, string>, noindexPages: array<int, string>, hasSsrBackend: bool}|null $bundleMeta
+     * @param array{themeMode: ?string, engineTier: ?string, filesTier: ?string, runtimeParts: array<int, string>, sqlite: bool, publicPages: array<int, string>, noindexPages: array<int, string>, hasSsrBackend: bool}|null $bundleMeta
      * @return array<string, mixed>
      */
     public static function extractFromZip(
@@ -905,6 +864,8 @@ final class Prerender
             'sourceType' => 'none',
             'entryFile' => null,
             'engineTier' => null,
+            'runtimeParts' => [],
+            'sqlite' => false,
             'found' => false,
             'pageTitle' => null,
             'pageDescription' => null,
@@ -943,14 +904,14 @@ final class Prerender
 
             if ($bundleMeta !== null) {
                 $themeMode = $bundleMeta['themeMode'];
-                $engineTier = $bundleMeta['engineTier'];
+                $needs = ['tier' => $bundleMeta['engineTier'], 'filesTier' => $bundleMeta['filesTier'], 'parts' => $bundleMeta['runtimeParts'], 'sqlite' => $bundleMeta['sqlite']];
                 $bundleMode = $bundleMeta['bundleMode'] ?? self::detectBundleModeFromZip($zip, $manifest, $prefix);
                 $publicPages = $bundleMeta['publicPages'];
                 $noindexPages = $bundleMeta['noindexPages'];
             } else {
-                $engineTier = self::detectEngineTierFromZip($zip);
                 $themeMode = self::themeModeFromManifest($manifest);
                 $bundleMode = self::detectBundleModeFromZip($zip, $manifest, $prefix);
+                $needs = RuntimeNeeds::of($zip, $manifest, $prefix, $bundleMode === 'legacy-ui');
                 [$publicPages, $noindexPages] = self::discoverPublicPagesAndRobots($zip, $manifest, $prefix);
             }
 
@@ -960,7 +921,9 @@ final class Prerender
                 'sourceType' => 'none',
                 'bundleMode' => $bundleMode,
                 'entryFile' => null,
-                'engineTier' => $engineTier,
+                'engineTier' => $needs['tier'],
+                'runtimeParts' => $needs['parts'],
+                'sqlite' => $needs['sqlite'],
                 'found' => $subPath === '',
                 'pageTitle' => null,
                 'pageDescription' => null,
@@ -1052,9 +1015,13 @@ final class Prerender
                         $sanitized = $sanitized !== '' ? ($sanitized . "\n" . $jsHtml) : $jsHtml;
                     }
                 }
-                // If this specific HTML page has zero runnable scripts and no inline handlers,
-                // mark its per-page engineTier as 'none' so we skip preloading 2.9 MB WASM.
-                $pageTier = (!self::htmlHasRunnableScript($content) && !$hasSsrBackend && $bundleMode !== 'legacy-ui') ? 'none' : $engineTier;
+                // The engine is this page's: none for one without a script, and otherwise what the
+                // app's files and the scripts written in this page ask for (not in another page).
+                $pageTier = $needs['tier'];
+                if ($bundleMode !== 'legacy-ui') {
+                    if (!$hasSsrBackend && !self::htmlHasRunnableScript($content)) $pageTier = 'none';
+                    elseif ($needs['filesTier'] !== null) $pageTier = RuntimeNeeds::pageTier($needs['filesTier'], $content);
+                }
                 return array_merge($base, [
                     'previewHtml' => $sanitized,
                     'sourceType' => 'html',

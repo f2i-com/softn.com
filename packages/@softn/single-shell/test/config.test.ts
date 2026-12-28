@@ -37,6 +37,14 @@ describe('single application configuration', () => {
   ])('rejects unsupported settings: %j', (extra) => {
     expect(() => parseConfig({ ...config, ...extra }, base)).toThrow();
   });
+  it('takes what it knows of what the app will need, and leaves the rest', () => {
+    const needs = (value: unknown) => parseConfig({ ...config, needs: value }, base).needs;
+    expect(needs({ engine: 'lite', backend: 'php', sqlite: true, parts: ['react', 'idb'] })).toEqual({ engine: 'lite', backend: 'php', sqlite: true, parts: ['idb', 'react'] });
+    // From a newer server: a hint this page does not know must not keep the app from opening.
+    expect(needs({ engine: 'cobol', backend: 'lite', sqlite: 'yes', parts: ['holograms', 'three'], also: 1 })).toEqual({ parts: ['three'] });
+    expect(parseConfig(config, base)).not.toHaveProperty('needs');
+    for (const wrong of [null, 'lite', ['lite'], 1]) expect(() => needs(wrong)).toThrow();
+  });
   it('accepts explicit preapproval only for a pinned deployment and defaults to prompting', () => {
     expect(parseConfig(config, base).permissionMode).toBe('prompt');
     expect(parseConfig({ ...config, permissionMode: 'preapproved', sha256: 'a'.repeat(64) }, base).permissionMode).toBe('preapproved');

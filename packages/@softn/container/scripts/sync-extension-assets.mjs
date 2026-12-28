@@ -618,6 +618,7 @@ export async function syncExtensions({
 
   const searchDirs = [...cacheDirs.map((d) => path.resolve(d)), path.resolve(downloadCacheDir)];
   const staged = [];
+  const dates = [];
   const stagedTree = new Map();
   let sampleLicenseBytes = null;
 
@@ -689,6 +690,8 @@ export async function syncExtensions({
       sampleLicenseBytes = verified.files.get('LICENSE.txt');
     }
 
+    const made = Date.parse(verified.manifest.generatedAt);
+    if (!Number.isNaN(made)) dates.push(new Date(made).toISOString().replace(/\.\d{3}Z$/, 'Z'));
     staged.push({
       runtimeId,
       displayName: verified.manifest.displayName,
@@ -723,10 +726,13 @@ export async function syncExtensions({
   if (sampleLicenseBytes) {
     stagedTree.set('LICENSE-RUNTIMES.txt', sampleLicenseBytes);
   }
+  // The newest pack's own date, not today's: the site names its runtime folder by what is in it, and a
+  // build with nothing new must keep that name, or every visitor fetches every engine again.
+  const newest = dates.sort().at(-1) ?? '1970-01-01T00:00:00Z';
   const catalogue = {
     catalogueSchemaVersion: 1,
     ...(siteUpdates && enforceSig ? { updatePolicy: siteUpdatePolicy(lock) } : {}),
-    generatedAt: new Date().toISOString().replace(/\.\d{3}Z$/, 'Z'),
+    generatedAt: newest,
     repository,
     license: PROPRIETARY_LICENSE,
     runtimes: Object.fromEntries(staged.map((s) => [s.runtimeId, s])),

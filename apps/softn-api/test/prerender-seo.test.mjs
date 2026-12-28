@@ -711,6 +711,61 @@ test('SEO & performance hardening: zero-script engineTier, noindex sitemap exclu
   assert.doesNotMatch(searchDirHtml, /<link rel="canonical"/);
 });
 
+test('a play page asks at once for what its app runs on, and says so to the player', skip, async () => {
+  const s = await startServer({ prefix: 'softn-play-needs-', config: { seedDemos: false, siteOrigin: SITE } });
+  servers.push(s);
+  const runtime = '/shared/container-runtime/deadbeefcafe/';
+  const at = path.join(s.root, ...runtime.split('/').filter(Boolean));
+  fs.mkdirSync(path.join(at, 'engines'), { recursive: true });
+  for (const file of ['container-worker.js', 'backend-worker.js', 'engines/zipp-javascript-lite.wasm', 'engines/zipp-typescript.wasm', 'engines/zipp-php.wasm', 'engines/xdb-wasm.wasm']) {
+    fs.writeFileSync(path.join(at, file), 'fake');
+  }
+  fs.writeFileSync(path.join(s.root, 'play', 'runtime-manifest.json'), JSON.stringify({ runtimeBase: `${runtime}engines/`, fullEngineUrl: null, containerMountUrl: null, takesNeeds: true }));
+
+  const publish = async (name, manifest, files) => {
+    const fd = new FormData();
+    fd.set('bundle', new Blob([zipSync({
+      'manifest.json': strToU8(JSON.stringify({ engine: 2, name, version: '1.0.0', main: 'index.html', ...manifest })),
+      ...Object.fromEntries(Object.entries(files).map(([file, text]) => [file, strToU8(text)])),
+    })]), 'app.softn');
+    const pub = await s.api('POST', '/api/apps', { body: fd, headers: { 'X-Admin-Key': s.adminKey } });
+    assert.equal(pub.status, 201, pub.text);
+    const html = await (await fetch(`${s.base}/play/${pub.json.app.slug}`)).text();
+    return {
+      needs: JSON.parse(/<script type="application\/json" id="softn-runtime-config">([^<]*)<\/script>/.exec(html)[1]).needs,
+      asked: [...html.matchAll(/<link rel="preload" href="([^"]*)" as="fetch" crossorigin="anonymous" \/>/g)].map((m) => m[1]).filter((href) => href.startsWith(runtime)).map((href) => href.slice(runtime.length)),
+    };
+  };
+  const script = '<!doctype html><html><body><main>Hello</main><script>document.title = "x"</script></body></html>';
+  assert.deepEqual(await publish('Plain page', {}, { 'index.html': '<!doctype html><html><body><h1>Hello</h1></body></html>' }), { needs: undefined, asked: [] });
+  assert.deepEqual(await publish('Script page', {}, { 'index.html': script }), {
+    needs: { engine: 'lite', parts: ['extras'] },
+    asked: ['container-worker.js', 'engines/zipp-javascript-lite.wasm'],
+  });
+  // The backend's engine runs the page too, so the page's own is not asked for.
+  assert.deepEqual(await publish('Guest book', { backend: { runtime: 'php', entry: 'server/index.php' } }, { 'index.html': script, 'server/index.php': '<?php echo 1;' }), {
+    needs: { engine: 'lite', backend: 'php', parts: ['extras'] },
+    asked: ['container-worker.js', 'backend-worker.js', 'engines/zipp-php.wasm', 'engines/xdb-wasm.wasm'],
+  });
+});
+
+test('a player from before it was told what an app runs on is not told: it refuses a setting it does not know', skip, async () => {
+  const s = await startServer({ prefix: 'softn-play-older-', config: { seedDemos: false, siteOrigin: SITE } });
+  servers.push(s);
+  fs.writeFileSync(path.join(s.root, 'play', 'runtime-manifest.json'), JSON.stringify({ runtimeBase: '/shared/container-runtime/deadbeefcafe/engines/', fullEngineUrl: null, containerMountUrl: null }));
+  const fd = new FormData();
+  fd.set('bundle', new Blob([zipSync({
+    'manifest.json': strToU8(JSON.stringify({ engine: 2, name: 'Script page', version: '1.0.0', main: 'index.html' })),
+    'index.html': strToU8('<!doctype html><html><body><script>document.title = "x"</script></body></html>'),
+  })]), 'app.softn');
+  const pub = await s.api('POST', '/api/apps', { body: fd, headers: { 'X-Admin-Key': s.adminKey } });
+  assert.equal(pub.status, 201, pub.text);
+  const html = await (await fetch(`${s.base}/play/${pub.json.app.slug}`)).text();
+  const config = JSON.parse(/<script type="application\/json" id="softn-runtime-config">([^<]*)<\/script>/.exec(html)[1]);
+  assert.equal(config.title, 'Script page');
+  assert.equal('needs' in config, false);
+});
+
 test('the page cache and the sitemap cache do not grow with the addresses asked for or the catalogue\'s changes', skip, async () => {
   const s = await startServer({
     prefix: 'softn-seo-cache-growth-',

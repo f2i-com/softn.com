@@ -765,8 +765,34 @@ export interface ContainerNetFetchResponse {
   body?: string;
 }
 
+/** A part of the runtime a Worker loads only for the apps that use it. */
+export type ContainerPart = 'extras' | 'legacy' | 'webgl' | 'three' | 'webgpu' | 'idb' | 'jsx' | 'react' | 'vendors';
+
+/**
+ * What a host knows an app will ask the runtime for before it has the app's files: said to
+ * `startContainerAhead` (head-start.ts). None of it decides anything about the app.
+ */
+export interface ContainerNeeds {
+  /** The engine its pages' scripts run on; absent when they have none. */
+  engine?: ZippEngineTier;
+  /** The engine of the backend it brings along, when that runs here. */
+  backend?: ZippEngineTier;
+  /** It has a database here (one its backend opens is said by `backend`). */
+  sqlite?: boolean;
+  parts?: readonly ContainerPart[];
+}
+
+/** What `startContainerAhead` began. One mount takes it, and lets go of what it had no use for. */
+export interface ContainerHeadStart {
+  takeWorker(url: string): Worker | null;
+  takeBackendWorker(url: string): Worker | null;
+  dispose(): void;
+}
+
 /** Configuration for mounting a SoftN v2 container. */
 export interface SoftNContainerOptions {
+  /** What `startContainerAhead` began for this app; the mount disposes of the rest. */
+  headStart?: ContainerHeadStart;
   /** `.softn` ZIP bytes, URL to a `.softn` archive, or unpacked file map. */
   source: Uint8Array | ArrayBuffer | string | Record<string, string | Uint8Array>;
   /** Optional pre-verified SHA-256 hex digest of `source` bytes (skips redundant full-bundle hashing). */
@@ -990,6 +1016,8 @@ export interface SoftNContainerOptions {
 
 /** Messages posted from Host (`<softn-app>`) to Worker (`container-worker.js`). */
 export type HostToWorkerMsg =
+  /** Load these parts of the runtime now, for an app that is still on its way (worker-prepare.ts). */
+  | { type: 'prepare'; runtimeUrl: string; bindings: string[]; parts: ContainerPart[] }
   | { type: 'agent-command'; seq: number; operation: 'perform' | 'advance' | 'reset'; command: import('@softn/bundle-format/agent').AgentCommand }
   | { type: 'agent-cancel'; seq: number }
   | {

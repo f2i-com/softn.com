@@ -44,6 +44,11 @@ html.softn-play-framed body {
   padding: 24px;
   text-align: center;
 }
+.loading-amount {
+  opacity: 0.7;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
 .loading h1 {
   font-size: 22px;
   margin: 0;

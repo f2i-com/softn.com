@@ -62,7 +62,8 @@ import type {
   ExtensionUsageMode,
 } from './runtimes/types';
 import type { VirtualNavBarController } from './virtual-nav-bar';
-import { selectEngineTier } from './engine-tier';
+import { ENGINE_FILENAMES, engineCovers, selectEngineTier } from './engine-tier';
+import { getSharedCompiledEngine, wholeRuntimeUrl } from './shared-engine';
 import {
   SoftNContainerError,
   type AppDeploymentOffer,
@@ -564,16 +565,6 @@ function attachPageRoot(boxEl: HTMLElement): ShadowRoot {
 /** The consent bar's place: above the app's box, in a shadow root of its own. */
 const CONSENT_STYLE = `${PINNED}display:block!important;flex:none!important;position:relative!important;z-index:1!important;`;
 
-const ENGINE_FILES: Readonly<Record<ZippEngineTier, string>> = {
-  lite: 'zipp-javascript-lite.wasm',
-  javascript: 'zipp-javascript.wasm',
-  typescript: 'zipp-typescript.wasm',
-  python: 'zipp-python-base.wasm',
-  'python-torch': 'zipp-python-base.wasm',
-  php: 'zipp-php.wasm',
-  rust: 'zipp-rust.wasm',
-};
-
 /**
  * Save a file an app made to the person's disk, at their word: as a download of the
  * embedding page, under the name given and as bytes of no kind (never as a document the
@@ -600,35 +591,6 @@ function saveToDisk(file: SaveRequest): void {
       // Already gone
     }
   }, 60_000);
-}
-
-/** Shared page-level compiled WebAssembly.Module cache so multiple Workers share 1 download & 1 compile! */
-const sharedEngineModuleCache = new Map<string, Promise<WebAssembly.Module>>();
-
-/** The engine at `url`, fetched and compiled once for this page however many containers ask for it. */
-function getSharedCompiledEngine(url: string): Promise<WebAssembly.Module> {
-  let existing = sharedEngineModuleCache.get(url);
-  if (!existing) {
-    existing = (async () => {
-      const resp = await fetch(url);
-      if (!resp.ok) throw new Error(`Failed to fetch ${url}: HTTP ${resp.status}`);
-      const ct = (resp.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase();
-      if (ct === 'application/wasm' && typeof WebAssembly.compileStreaming === 'function') {
-        try {
-          return await WebAssembly.compileStreaming(resp);
-        } catch {
-          // Fallback to buffered compile on a fresh response (avoiding resp.clone() RAM duplication on the hot path).
-          const retry = await fetch(url);
-          if (!retry.ok) throw new Error(`Failed to fetch ${url}: HTTP ${retry.status}`);
-          return WebAssembly.compile(new Uint8Array(await retry.arrayBuffer()));
-        }
-      }
-      return WebAssembly.compile(new Uint8Array(await resp.arrayBuffer()));
-    })();
-    existing.catch(() => sharedEngineModuleCache.delete(url));
-    sharedEngineModuleCache.set(url, existing);
-  }
-  return existing;
 }
 
 function getOrAttachClosedShadow(hostEl: HTMLElement): ShadowRoot {
@@ -956,6 +918,18 @@ export async function mountSoftNContainer(
   hostEl: HTMLElement,
   options: SoftNContainerOptions
 ): Promise<SoftNContainerHandle> {
+  try {
+    return await mountContainer(hostEl, options);
+  } finally {
+    // What was started ahead and the app had no use for (its Workers, once taken, are its own).
+    options.headStart?.dispose();
+  }
+}
+
+async function mountContainer(
+  hostEl: HTMLElement,
+  options: SoftNContainerOptions
+): Promise<SoftNContainerHandle> {
   const shadowRoot = getOrAttachClosedShadow(hostEl);
   const owner = {};
   rootOwners.set(shadowRoot, owner);
@@ -966,20 +940,7 @@ export async function mountSoftNContainer(
   const owns = (): boolean => rootOwners.get(shadowRoot) === owner && !mountAborted();
   shadowRoot.replaceChildren();
 
-  // The folder's whole address, made once against the page: it is read from the page, from
-  // the Worker and from this module's own chunks, and a relative folder is a different place
-  // to each (`runtime-url="./runtime/"` had the Worker look beneath its own script). Under
-  // Node, where a test names a folder on disk, it is left as given.
-  const givenRuntimeUrl = (options.runtimeUrl ?? '/runtime/').replace(/\/?$/, '/');
-  const underNode = typeof process !== 'undefined' && typeof process.versions?.node === 'string';
-  let runtimeUrl = givenRuntimeUrl;
-  if (!underNode && typeof document !== 'undefined') {
-    try {
-      runtimeUrl = new URL(givenRuntimeUrl, document.baseURI).href;
-    } catch {
-      runtimeUrl = givenRuntimeUrl;
-    }
-  }
+  const runtimeUrl = wholeRuntimeUrl(options.runtimeUrl);
   const rawLimits: Required<ContainerLimits> = {
     ...DEFAULT_LIMITS,
     ...(options.limits ?? {}),
@@ -2561,6 +2522,7 @@ export async function mountSoftNContainer(
       const [{ LocalBackendTransport: LocalTransportCtor }, xdbSource] = await Promise.all([
         import('./local-backend-transport'),
         resolveXdbSource(),
+        archive.readAhead('backend'),
       ]);
       const backendVfs = archive.exportBackendVfs();
       const transport = new LocalTransportCtor({
@@ -2733,7 +2695,6 @@ export async function mountSoftNContainer(
 
   try {
     if (!backendTransport && (archive.manifest.backend || effectiveDatabases.length > 0)) {
-      const backendVfs = archive.exportBackendVfs();
       const bTier: ZippEngineTier | null = archive.manifest.backend
         ? (() => {
             const bRt = archive.manifest.backend.runtime;
@@ -2763,7 +2724,7 @@ export async function mountSoftNContainer(
             : new Uint8Array(resolvedBackend.buffer, resolvedBackend.byteOffset, resolvedBackend.byteLength);
         }
         if (useWorkerIsolation) {
-          return await getSharedCompiledEngine(`${runtimeUrl}engines/${ENGINE_FILES[bTier]}`);
+          return await getSharedCompiledEngine(`${runtimeUrl}engines/${ENGINE_FILENAMES[bTier]}`);
         }
         return undefined;
       };
@@ -2773,6 +2734,7 @@ export async function mountSoftNContainer(
         resolveBackendEngine(),
         import('./local-backend-transport'),
         resolveXdbSource(),
+        archive.readAhead('backend'),
       ]);
 
       // If another mount superseded this container while WASM/chunks were loading, bail before
@@ -2784,6 +2746,7 @@ export async function mountSoftNContainer(
           sharedLocalBackendEngine = { tier: bTier, source: backendEngineSource };
         }
 
+        const backendVfs = archive.exportBackendVfs();
         localBackendTransport = new LocalTransportCtor({
           appId,
           storagePrefix: storageBase,
@@ -2796,6 +2759,7 @@ export async function mountSoftNContainer(
           binaryFiles: backendVfs.binaryFiles,
           runtimeUrl,
           ...(options.backendWorkerUrl ? { workerUrl: options.backendWorkerUrl } : {}),
+          takeWorker: options.headStart?.takeBackendWorker,
           isolation: useWorkerIsolation ? 'worker' : 'inline',
           engineModule: backendEngineSource,
           xdbModule: xdbSource,
@@ -3973,6 +3937,16 @@ export async function mountSoftNContainer(
       return;
     }
 
+    if (levelArchive || !cachedWorkerVfs) {
+      // The page is on the screen: a link followed meanwhile is waited for, as it is below.
+      let followed: Promise<void> | undefined;
+      const reading = (replacement?: Promise<void>) => { followed = replacement; };
+      pendingPage = reading;
+      await archive.readAhead('worker');
+      if (pendingPage === reading) pendingPage = undefined;
+      if (followed) return followed;
+      if (disposed || !owns() || currentPatcher !== patcher) return;
+    }
     // The home file map is reusable. A child owns its files until page
     // teardown; its arrival is already present in that archive.
     const files=levelArchive ? archive.exportWorkerVfs() : (cachedWorkerVfs ??= archive.exportWorkerVfs());
@@ -5527,7 +5501,9 @@ export async function mountSoftNContainer(
         // with WASM engine resolution and IndexedDB hydration. Attach the `error` listener
         // immediately so early module load/syntax crashes reject boot instead of hanging 30s.
         const workerUrl = options.workerUrl ?? `${runtimeUrl}container-worker.js`;
-        const worker = useWorkerIsolation ? startModuleWorker(workerUrl, { name: `softn:${appId}` }) : null;
+        const worker = useWorkerIsolation
+          ? options.headStart?.takeWorker(workerUrl) ?? startModuleWorker(workerUrl, { name: `softn:${appId}` })
+          : null;
         let earlyWorkerError: Error | null = null;
         if (worker) {
           worker.addEventListener('error', (ev) => {
@@ -5555,16 +5531,7 @@ export async function mountSoftNContainer(
           // `javascript: coreEngine`) so full-stack PHP/Rust apps never download a second 7.25 MB WASM.
           if (sharedLocalBackendEngine) {
             const bTier = sharedLocalBackendEngine.tier;
-            const coversFrontend =
-              bTier === activeTier ||
-              (bTier === 'python' && activeTier === 'python-torch') ||
-              ((bTier === 'php' ||
-                bTier === 'rust' ||
-                bTier === 'python' ||
-                bTier === 'typescript' ||
-                bTier === 'javascript') &&
-                (activeTier === 'lite' || activeTier === 'javascript'));
-            if (coversFrontend) {
+            if (engineCovers(bTier, activeTier)) {
               return { source: sharedLocalBackendEngine.source, tier: bTier };
             }
           }
@@ -5588,7 +5555,7 @@ export async function mountSoftNContainer(
           }
           if (useWorkerIsolation) {
             return {
-              source: await getSharedCompiledEngine(`${runtimeUrl}engines/${ENGINE_FILES[activeTier]}`),
+              source: await getSharedCompiledEngine(`${runtimeUrl}engines/${ENGINE_FILENAMES[activeTier]}`),
               tier: activeTier,
             };
           }

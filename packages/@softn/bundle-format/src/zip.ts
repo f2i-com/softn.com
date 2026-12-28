@@ -121,21 +121,32 @@ function isUtf8(bytes: Uint8Array): boolean {
  * An archive that declares the checksum of the shortened bytes as well gets
  * past both, which is why `inflateEntry` watches the stream itself.
  */
-const CRC_TABLE = (() => {
-  const table = new Int32Array(256);
+const CRC_TABLES = (() => {
+  const tables = Array.from({ length: 8 }, () => new Int32Array(256));
   for (let i = 0; i < 256; i++) {
     let c = i;
     for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
-    table[i] = c;
+    tables[0][i] = c;
   }
-  return table;
+  for (let i = 0; i < 256; i++) {
+    for (let t = 1; t < 8; t++) tables[t][i] = (tables[t - 1][i] >>> 8) ^ tables[0][tables[t - 1][i] & 0xff];
+  }
+  return tables;
 })();
 
+/** Eight bytes a step, each through the table for its distance from the step's end: a game's files are tens of megabytes, all of them checked. */
 function crc32(bytes: Uint8Array): number {
+  const [t0, t1, t2, t3, t4, t5, t6, t7] = CRC_TABLES;
+  const last = bytes.length - 7;
   let c = -1;
-  for (let i = 0; i < bytes.length; i++) {
-    c = CRC_TABLE[(c ^ bytes[i]) & 0xff] ^ (c >>> 8);
+  let i = 0;
+  for (; i < last; i += 8) {
+    c ^= bytes[i] | (bytes[i + 1] << 8) | (bytes[i + 2] << 16) | (bytes[i + 3] << 24);
+    c =
+      t7[c & 0xff] ^ t6[(c >>> 8) & 0xff] ^ t5[(c >>> 16) & 0xff] ^ t4[c >>> 24] ^
+      t3[bytes[i + 4]] ^ t2[bytes[i + 5]] ^ t1[bytes[i + 6]] ^ t0[bytes[i + 7]];
   }
+  for (; i < bytes.length; i++) c = t0[(c ^ bytes[i]) & 0xff] ^ (c >>> 8);
   return (c ^ -1) >>> 0;
 }
 
@@ -509,6 +520,64 @@ function inflateEntry(raw: Uint8Array, entry: DeclaredEntry): Uint8Array {
   return written === size ? out : out.subarray(0, written);
 }
 
+/**
+ * How much of a stream the browser's own inflater is handed at a time. It inflates a whole
+ * piece before anything can stop it, so this is what an entry that runs past its declared size
+ * can cost: 1032 times this, the same 67 MB the reader above allows itself.
+ */
+const NATIVE_SLICE_BYTES = 64 * 1024;
+
+/** Whether this browser inflates a bare deflate stream itself (Chromium 103, Safari 16.4, Firefox 113). */
+let nativeInflate: boolean | null = null;
+function inflatesNatively(): boolean {
+  if (nativeInflate === null) {
+    try {
+      nativeInflate = typeof DecompressionStream === 'function' && new DecompressionStream('deflate-raw') instanceof DecompressionStream;
+    } catch {
+      nativeInflate = false;
+    }
+  }
+  return nativeInflate;
+}
+
+/**
+ * One entry's bytes from the browser's own inflater, about ten times as fast as fflate, into a
+ * buffer of the declared size; null when the stream is not exactly that long or not deflate.
+ * What to say of such an entry is `extractEntry`'s, which reads it again with every check.
+ */
+async function inflateNatively(raw: Uint8Array, size: number): Promise<Uint8Array | null> {
+  const stream = new DecompressionStream('deflate-raw');
+  const writer = stream.writable.getWriter();
+  const reader = stream.readable.getReader();
+  const feed = async (): Promise<void> => {
+    for (let at = 0; at < raw.length; at += NATIVE_SLICE_BYTES) {
+      await writer.write(raw.subarray(at, at + NATIVE_SLICE_BYTES) as Uint8Array<ArrayBuffer>);
+    }
+    await writer.close();
+  };
+  const fed = feed().then(
+    () => true,
+    () => false
+  );
+  const out = new Uint8Array(size);
+  let written = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value.length > size - written) {
+        await reader.cancel();
+        return null;
+      }
+      out.set(value, written);
+      written += value.length;
+    }
+  } catch {
+    return null;
+  }
+  return (await fed) && written === size ? out : null;
+}
+
 /** Produce one entry's bytes, allocating no more than it declared. */
 function extractEntry(data: Uint8Array, entry: DeclaredEntry): Uint8Array {
   const raw = data.subarray(entry.dataOffset, entry.dataOffset + entry.compressedSize);
@@ -570,6 +639,22 @@ export function isUnsafeEntryName(path: string): boolean {
   return path
     .split('/')
     .some((segment) => segment === '.' || segment === '' || segment === '__proto__' || segment === 'constructor' || segment === 'prototype');
+}
+
+/** How much is inflated ahead, by the browser's own inflater, before the page is let do something else. */
+const AHEAD_CHUNK_BYTES = 8 * 1024 * 1024;
+
+/** Give the page a turn. By message rather than by timer: a page in the background has its timers held to one a second. */
+function giveATurn(): Promise<void> {
+  if (typeof MessageChannel !== 'function') return yieldToEventLoop();
+  return new Promise((resolve) => {
+    const { port1, port2 } = new MessageChannel();
+    port1.onmessage = () => {
+      port1.close();
+      resolve();
+    };
+    port2.postMessage(null);
+  });
 }
 
 function yieldToEventLoop(): Promise<void> {
@@ -915,6 +1000,48 @@ export class BundleArchive {
 
       for (const name of pending) this.read(name);
       await yieldToEventLoop();
+    }
+  }
+
+  /**
+   * Fill the memo for the named entries with the browser's own inflater, so that the reads that
+   * follow find them there. A read inflates in script, on the thread that asks: for a game of
+   * twenty megabytes that held the page for half a second on a fast computer and for several on
+   * a phone, and this takes a tenth of it.
+   *
+   * It never fails and settles nothing. An entry it does not bring, in a browser without the
+   * inflater or because the bytes are not what the archive says they are, is left to the read
+   * that wants it, which checks it as always and says what is wrong with it; after one such
+   * entry the rest are left too. What it does bring was charged and verified on the terms of
+   * every other read.
+   */
+  async readAhead(names: Iterable<string> = this.entries.keys()): Promise<void> {
+    if (!inflatesNatively()) return;
+    let sinceTurn = 0;
+    for (const name of [...names]) {
+      const data = this.data;
+      if (!data || this.spent) return;
+      const entry = this.entries.get(name);
+      // One that is stored, or no longer than a slice, is read as fast without.
+      if (!entry || entry.method !== METHOD_DEFLATE || entry.compressedSize <= INFLATE_SLICE_BYTES) continue;
+      if (this.memo.has(name) || this.failures.has(name)) continue;
+      if (this.held + entry.uncompressedSize > MAX_ZIP_TOTAL_BYTES) return;
+      const bytes = await inflateNatively(data.subarray(entry.dataOffset, entry.dataOffset + entry.compressedSize), entry.uncompressedSize);
+      if (!bytes) return;
+      // Read, forgotten or let go of by someone else meanwhile: theirs stands.
+      if (this.lifecycle !== 'open') return;
+      if (!this.memo.has(name) && !this.failures.has(name)) {
+        try {
+          this.accept(name, bytes);
+        } catch {
+          return;
+        }
+      }
+      sinceTurn += entry.uncompressedSize;
+      if (sinceTurn >= AHEAD_CHUNK_BYTES) {
+        sinceTurn = 0;
+        await giveATurn();
+      }
     }
   }
 

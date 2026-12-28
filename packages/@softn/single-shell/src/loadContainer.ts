@@ -47,7 +47,9 @@ export type LoadedContainerPage = RunnableApplication & { config: SingleConfig }
 export async function loadContainerApplication(
   from: string | ConfigSource,
   signal: AbortSignal,
-  progress?: () => void
+  progress?: () => void,
+  // Told the configuration as soon as it is read, before the bundle is asked for.
+  onConfig?: (config: SingleConfig) => void
 ): Promise<LoadedContainerPage> {
   const { configUrl, inline } = typeof from === 'string' ? { configUrl: from } : from;
   const decode = (bytes: Uint8Array) => JSON.parse(new TextDecoder().decode(bytes)) as unknown;
@@ -57,6 +59,7 @@ export async function loadContainerApplication(
       : decode(await fetchBytes(configUrl, signal, 16384, 'no-store', progress)),
     configUrl
   );
+  onConfig?.(config);
 
   const identityPath = config.basePath ?? new URL(configUrl).pathname;
   const grantOriginUrl = config.basePath ? new URL(config.basePath, configUrl).href : configUrl;

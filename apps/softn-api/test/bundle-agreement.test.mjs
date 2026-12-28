@@ -408,3 +408,97 @@ test('the demo bundles the seed publishes open in both readers', demos.length ==
     assert.equal(verdicts[i].ok, true, `the directory refuses ${file}: ${verdicts[i].error}`);
   });
 });
+
+/** What the directory tells a play page an app will ask the runtime for, for each bundle, as PHP reads it. */
+function directoryNeeds(archives, limit = '') {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'softn-needs-'));
+  try {
+    const files = archives.map((bytes, i) => {
+      const file = path.join(dir, `case-${i}.softn`);
+      fs.writeFileSync(file, bytes);
+      return file;
+    });
+    const r = runPhp({
+      dataDir: dir,
+      args: files,
+      script: `${limit}require ${JSON.stringify(path.join(repo, 'apps/softn-api/lib/prerender.php').replace(/\\/g, '/'))};
+$out = [];
+foreach (array_slice($argv, 2) as $file) {
+    $page = Prerender::forBundlePage($file, hash_file('sha256', $file), null, false);
+    $out[] = ['tier' => $page['engineTier'], 'parts' => $page['runtimeParts'], 'sqlite' => $page['sqlite']];
+}
+echo json_encode($out);`,
+    });
+    assert.equal(r.status, 0, r.stderr || r.stdout);
+    return JSON.parse(r.stdout);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+const zipped = (files) => zipSync(Object.fromEntries(Object.entries(files).map(([name, text]) => [name, enc(text)])));
+
+test('the directory works out the engine and the parts an app runs on as the container does', skip, () => {
+  // The same cases as packages/@softn/container/test/runtime-needs.test.ts puts to the container.
+  const cases = JSON.parse(fs.readFileSync(path.join(repo, 'packages/@softn/container/test/runtime-needs-cases.json'), 'utf8'));
+  const said = directoryNeeds(cases.map((c) => zipped(c.files)));
+  cases.forEach((c, i) => {
+    assert.equal(said[i].tier, c.tier, c.name);
+    // Every app with a script is given the browser's rarer parts beforehand; an app that runs nothing, nothing.
+    assert.deepEqual([...said[i].parts].sort(), c.tier === 'none' ? [] : ['extras', ...c.parts].sort(), c.name);
+  });
+});
+
+test('an app\u2019s largest scripts and its last files are read too, and each page\u2019s own script is its own', skip, () => {
+  const long = 'let n = 0;\n' + '// '.padEnd(900 * 1024, 'x') + '\n';
+  const many = Object.fromEntries(Array.from({ length: 700 }, (_, i) => [`pictures/${i}.svg`, '<svg/>']));
+  const studio = { 'index.html': '<script type="module" src="game.js"></script>', 'sdk.js': "import * as THREE from 'three'", 'scene.json': '{}', 'game.js': 'let a = 1' };
+  const said = directoryNeeds([
+    zipped({ 'index.html': '<script src="a.js"></script>', 'a.js': long }),
+    zipped({ 'index.html': '<script src="a.js"></script>', 'a.js': long + "new Intl.Locale('en')" }),
+    zipped({ 'index.html': '<script src="z.js"></script>', ...many, 'z.js': "new Intl.Locale('en')" }),
+    zipped({ 'index.html': '<h1>Home</h1>', 'prices.html': "<script>new Intl.Locale('en')</script>" }),
+    zipped({ 'index.html': '<script>let a = 1</script>', 'prices.html': "<script>new Intl.Locale('en')</script>" }),
+    zipped(studio),
+    zipped({ ...studio, 'studio-render.json': '{"api":"webgl2"}' }),
+    zipped({ 'manifest.json': JSON.stringify({ name: 'a', version: '1.0.0', engine: 2, main: 'index.html', databases: [{ name: 'main' }] }), 'index.html': '<script>let a = 1</script>' }),
+  ]);
+  assert.deepEqual(said.map((s) => s.tier), ['lite', 'full', 'full', 'none', 'lite', 'lite', 'lite', 'lite']);
+  assert.equal(said[5].parts.includes('webgpu'), true);
+  assert.equal(said[6].parts.includes('webgpu'), false);
+  assert.deepEqual(said.map((s) => s.sqlite), [false, false, false, false, false, false, false, true]);
+});
+
+test('a small archive that unpacks to millions of scripts or settings costs the directory neither its memory nor its time', skip, () => {
+  // Running out of memory ends PHP and is caught by nothing: such an app would take the sitemap of the whole directory with it.
+  const page = '<script type="module">import * as THREE from "three"</script>';
+  const before = Date.now();
+  const said = directoryNeeds([
+    zipped({ 'index.html': page, 'b.html': '<script>x</script>'.repeat(900_000) }),
+    zipped({ 'index.html': page, 'b.html': '<Script type=application/json>x</Script>'.repeat(400_000) }),
+    zipped({ 'index.html': page, 'studio-render.json': '[' + '{"a":1},'.repeat(1_800_000) + '1]' }),
+  ], "ini_set('memory_limit', '96M'); ");
+  assert.deepEqual(said.map((s) => s.tier), ['lite', 'lite', 'lite']);
+  assert.equal(said[2].parts.includes('webgpu'), false);
+  assert.ok(Date.now() - before < 20_000, `took ${Date.now() - before} ms`);
+});
+
+test('the rules for a part are the worker\u2019s own, letter for letter', () => {
+  const read = (file) => fs.readFileSync(path.join(repo, file), 'utf8');
+  const php = read('apps/softn-api/lib/runtime_needs.php');
+  const phpRule = (name) => php.match(new RegExp(`const ${name} = '/(.*)/';`))?.[1].replace(/\\'/g, "'");
+  const jsRule = (source, name) => source.match(new RegExp(`const ${name} =\\s*/(.*)/;`))?.[1];
+  const worker = read('packages/@softn/container/src/worker-runtime.ts');
+  const needs = read('packages/@softn/container/src/runtime-needs.ts');
+  for (const [mine, source, theirs] of [
+    ['NEEDS_FULL', read('packages/@softn/container/src/engine-tier.ts'), 'NEEDS_FULL_JAVASCRIPT'],
+    ['USES_WEBGL', worker, 'USES_WEBGL_RE'],
+    ['USES_IDB', worker, 'USES_IDB_RE'],
+    ['USES_REACT', worker, 'USES_REACT_VENDOR_RE'],
+    ['USES_LEGACY', worker, 'USES_LEGACY_V1_RE'],
+    ['USES_VENDORS', needs, 'USES_VENDORS'],
+    ['IMPORTS_THREE', needs, 'IMPORTS_THREE'],
+  ]) {
+    assert.ok(jsRule(source, theirs), `${theirs} is not where it was`);
+    assert.equal(phpRule(mine), jsRule(source, theirs), mine);
+  }
+});

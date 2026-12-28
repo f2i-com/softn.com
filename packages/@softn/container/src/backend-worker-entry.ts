@@ -3,6 +3,8 @@
  */
 
 import { BackendWorkerSession, type BackendToHostMsg, type HostToBackendMsg } from './backend-runtime';
+import { prepareBindings } from './worker-prepare';
+import type { HostToWorkerMsg } from './types';
 
 const session = new BackendWorkerSession((msg: BackendToHostMsg) => {
   const transfer: Transferable[] = [];
@@ -45,7 +47,11 @@ const session = new BackendWorkerSession((msg: BackendToHostMsg) => {
   (self as unknown as { postMessage(message: unknown, transfer?: Transferable[]): void }).postMessage(msg, transfer);
 });
 
-self.addEventListener('message', (event: MessageEvent<HostToBackendMsg>) => {
+self.addEventListener('message', (event: MessageEvent<HostToBackendMsg | Extract<HostToWorkerMsg, { type: 'prepare' }>>) => {
+  if (event.data?.type === 'prepare') {
+    prepareBindings(event.data.runtimeUrl, event.data.bindings);
+    return;
+  }
   void Promise.resolve(session.handleMessage(event.data)).catch((err) => {
     const msg = err instanceof Error ? err.message : String(err);
     try {

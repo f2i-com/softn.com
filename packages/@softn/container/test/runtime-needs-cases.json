@@ -1,0 +1,22 @@
+[
+  { "name": "a page and no script", "tier": "none", "parts": [], "files": { "index.html": "<h1>Hi</h1><script type=\"application/json\">{\"Intl\":1}</script><script type=\"text/x-template\"><b></b></script>" } },
+  { "name": "a script in the page", "tier": "lite", "parts": [], "files": { "index.html": "<script>document.title = 'x'</script>" } },
+  { "name": "a script with a type of its own, one commented out, one for old browsers", "tier": "lite", "parts": [], "files": { "index.html": "<!-- <script>new Intl.Locale('en')</script> --><script nomodule>new Intl.Locale('en')</script><script type='x-shader/x-vertex'>Intl</script><script type=module>let a = 1</script>" } },
+  { "name": "the word in the page's text and not in a script", "tier": "lite", "parts": [], "files": { "index.html": "<p>Intl. shipping</p><script>let a = 1</script>" } },
+  { "name": "locale methods in the page", "tier": "full", "parts": [], "files": { "index.html": "<script>(5).toLocaleString()</script>" } },
+  { "name": "locale methods in one file of several", "tier": "full", "parts": [], "files": { "index.html": "<script src=\"a.js\"></script>", "a.js": "let a = 1", "lib/b.mjs": "names.sort((x, y) => x.localeCompare(y))" } },
+  { "name": "the words in a file that is no script", "tier": "lite", "parts": [], "files": { "index.html": "<script src=\"a.js\"></script>", "a.js": "let a = 1", "notes.md": "Intl", "data.json": "{\"a\":\"Intl\"}", "style.css": "/* Intl */" } },
+  { "name": "TypeScript in a file", "tier": "typescript", "parts": [], "files": { "index.html": "<script type=\"module\" src=\"main.ts\"></script>", "main.ts": "const a: number = 1; new Intl.Locale('en')" } },
+  { "name": "TypeScript in the page", "tier": "typescript", "parts": [], "files": { "index.html": "<script type=\"text/typescript\">const a: number = 1</script>" } },
+  { "name": "Python in the page", "tier": "python", "parts": [], "files": { "index.html": "<script type=\"text/python\">print(1)</script>" } },
+  { "name": "Python in a file, beside TypeScript", "tier": "python", "parts": [], "files": { "index.html": "<script src=\"main.ts\"></script>", "main.ts": "let a = 1", "tool.py": "print(1)" } },
+  { "name": "a drawing library that is imported", "tier": "lite", "parts": ["webgl", "three", "vendors"], "files": { "index.html": "<script type=\"module\">import * as THREE from 'three'</script>" } },
+  { "name": "a drawing library built into the app", "tier": "lite", "parts": ["webgl", "three", "vendors"], "files": { "index.html": "<script src=\"a.js\"></script>", "a.js": "x.isWebGLRenderer = true; warn('THREE.WebGLRenderer: lost')" } },
+  { "name": "WebGL by hand, and a canvas that draws in two dimensions", "tier": "lite", "parts": ["webgl"], "files": { "index.html": "<script>c.getContext('2d'); d.getContext('webgl2')</script>" } },
+  { "name": "two dimensions only", "tier": "lite", "parts": [], "files": { "index.html": "<script>c.getContext('2d')</script>" } },
+  { "name": "a database of the browser's", "tier": "lite", "parts": ["idb"], "files": { "index.html": "<script>indexedDB.open('a')</script>" } },
+  { "name": "React with JSX", "tier": "lite", "parts": ["jsx", "react"], "files": { "index.html": "<script type=\"module\" src=\"app.jsx\"></script>", "app.jsx": "import React from 'react'; export default () => <b/>" } },
+  { "name": "React without", "tier": "lite", "parts": ["react"], "files": { "index.html": "<script type=\"module\">import { useState } from 'react'</script>" } },
+  { "name": "a small library the runtime brings", "tier": "lite", "parts": ["vendors"], "files": { "index.html": "<script type=\"module\">import { marked } from 'marked'</script>" } },
+  { "name": "only what is in the page's own folder", "tier": "lite", "parts": [], "files": { "manifest.json": "{\"name\":\"a\",\"version\":\"1.0.0\",\"engine\":2,\"main\":\"index.html\",\"frontendRoot\":\"public\",\"backend\":{\"runtime\":\"javascript\",\"entry\":\"api/main.js\",\"root\":\"api\"}}", "public/index.html": "<script src=\"a.js\"></script>", "public/a.js": "let a = 1", "api/main.js": "new Intl.Locale('en')", "tools/build.js": "new Intl.Locale('en')" } }
+]

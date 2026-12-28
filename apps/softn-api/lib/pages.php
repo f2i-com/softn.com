@@ -548,6 +548,11 @@ final class Pages
             $cfg['initialPath'] = $virtualPath;
         }
 
+        $needs = self::runtimeNeeds($row, $cfg, $prerender);
+        // A player from before it was told this refuses a configuration that says it: there is one here
+        // in the middle of an update, and on a site where only this folder was replaced.
+        if ($needs !== [] && self::playRuntimeManifest()['takesNeeds']) $cfg['needs'] = $needs;
+
         $config = json_encode($cfg, JSON_HEX_TAG | JSON_HEX_AMP | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
         if ($config === false) return Response::html('<!doctype html><title>SoftN</title><p>The app could not be described.</p>', 500);
 
@@ -615,7 +620,7 @@ final class Pages
                 || ($prerender['sourceType'] ?? '') === 'ssr-backend'
                 || (is_string($row['backend_runtime'] ?? null) && trim($row['backend_runtime']) !== '')
             ));
-        $preloadEngines = self::preloadContainerEngineLinks($row, $cfg, $e, $prerender['engineTier'] ?? null, $isWebContainer);
+        $preloadEngines = self::preloadContainerEngineLinks($needs, $e, $isWebContainer);
         // The shell draws its boot screen dark, the `theme` above. An app
         // whose project declares light is drawn light whatever that theme
         // says, so its boot screen is too, rather than opening dark and
@@ -891,7 +896,7 @@ final class Pages
     /**
      * Read build-emitted `play/runtime-manifest.json` (with scandir fallback for test harnesses).
      *
-     * @return array{runtimeBase: string, fullEngineUrl: ?string, containerMountUrl: ?string}
+     * @return array{runtimeBase: string, fullEngineUrl: ?string, containerMountUrl: ?string, takesNeeds: bool}
      */
     private static function playRuntimeManifest(): array
     {
@@ -909,6 +914,7 @@ final class Pages
                     'legacyUiChunkUrl' => $safePath($decoded['legacyUiChunkUrl'] ?? null),
                     'fullEngineUrl' => $safePath($decoded['fullEngineUrl'] ?? null),
                     'containerMountUrl' => $safePath($decoded['containerMountUrl'] ?? null),
+                    'takesNeeds' => ($decoded['takesNeeds'] ?? null) === true,
                 ];
                 return $cached;
             }
@@ -927,26 +933,57 @@ final class Pages
                 }
             }
         }
-        $cached = ['runtimeBase' => $runtimeBase, 'wasmKernelUrl' => $wasmKernelUrl, 'legacyUiChunkUrl' => null, 'fullEngineUrl' => null, 'containerMountUrl' => null];
+        $cached = ['runtimeBase' => $runtimeBase, 'wasmKernelUrl' => $wasmKernelUrl, 'legacyUiChunkUrl' => null, 'fullEngineUrl' => null, 'containerMountUrl' => null, 'takesNeeds' => true];
         return $cached;
     }
 
     /**
-     * Emit `<link rel="modulepreload">` / `<link rel="preload" as="fetch">` hints for
-     * v2 Web Container mount chunks and required WASM engines, skipping WASM preloads
-     * entirely for scriptless static HTML/CSS pages (`engineTier === 'none'`).
+     * What the app will ask the runtime for, as the player is told it (`ContainerNeeds` in
+     * @softn/container): the engine of its page, the engine of a backend that runs in the
+     * browser, whether it keeps a database there, and the parts its Worker loads. Empty for an
+     * app that runs nothing, or that nothing could be said of.
      *
      * @param array<string, mixed> $row
      * @param array<string, mixed> $cfg
+     * @param array<string, mixed> $prerender
+     * @return array{engine?: string, backend?: string, sqlite?: true, parts?: array<int, string>}
+     */
+    private static function runtimeNeeds(array $row, array $cfg, array $prerender): array
+    {
+        $rt = !isset($cfg['backendUrl']) && is_string($row['backend_runtime'] ?? null)
+            ? strtolower(trim($row['backend_runtime']))
+            : '';
+        $backend = in_array($rt, ['php', 'rust', 'typescript', 'python', 'javascript'], true) ? $rt : null;
+        $engine = match ($prerender['engineTier'] ?? null) {
+            'lite' => 'lite',
+            'full' => 'javascript',
+            'typescript' => 'typescript',
+            'python' => 'python',
+            // A page with no script of its own is started all the same for what a backend here answers.
+            'none' => $backend !== null ? 'lite' : null,
+            default => null,
+        };
+        $needs = [];
+        if ($engine !== null) $needs['engine'] = $engine;
+        if ($backend !== null) $needs['backend'] = $backend;
+        if ($needs === []) return [];
+        if ($backend === null && !empty($prerender['sqlite'])) $needs['sqlite'] = true;
+        $parts = $prerender['runtimeParts'] ?? [];
+        if ($engine !== null && is_array($parts) && $parts !== []) $needs['parts'] = array_values($parts);
+        return $needs;
+    }
+
+    /**
+     * Emit `<link rel="modulepreload">` / `<link rel="preload" as="fetch">` hints for
+     * v2 Web Container mount chunks, the Workers' scripts and the WASM engines the app runs on (`runtimeNeeds`), each
+     * once: none for a page that runs nothing, and not the page's own where the engine of the
+     * backend beside it runs the page too (`engineCovers` in the container's engine-tier.ts).
+     *
+     * @param array{engine?: string, backend?: string, sqlite?: true, parts?: array<int, string>} $needs
      * @param callable(string): string $e
      */
-    private static function preloadContainerEngineLinks(
-        array $row,
-        array $cfg,
-        callable $e,
-        ?string $engineTier = null,
-        bool $isWebContainer = false
-    ): string {
+    private static function preloadContainerEngineLinks(array $needs, callable $e, bool $isWebContainer = false): string
+    {
         $manifest = self::playRuntimeManifest();
         $docRoot = dirname(__DIR__, 2);
         $out = '';
@@ -972,38 +1009,35 @@ final class Pages
             }
         }
 
-        $hasServerBackend = isset($cfg['backendUrl']);
-        $rt = !$hasServerBackend && is_string($row['backend_runtime'] ?? null)
-            ? strtolower(trim($row['backend_runtime']))
-            : '';
+        $engine = $needs['engine'] ?? null;
+        $backend = $needs['backend'] ?? null;
+        $covered = $backend !== null && ($engine === $backend || $engine === 'lite' || $engine === 'javascript');
         $engineFiles = [];
-        $needsXdb = false;
         $needsFullCore = false;
-        if ($rt !== '') {
-            $backendEngine = match ($rt) {
+        foreach ([$backend, $covered ? null : $engine] as $tier) {
+            $file = match ($tier) {
+                'lite' => 'zipp-javascript-lite.wasm',
+                'typescript' => 'zipp-typescript.wasm',
                 'php' => 'zipp-php.wasm',
                 'rust' => 'zipp-rust.wasm',
-                'typescript' => 'zipp-typescript.wasm',
                 default => null,
             };
-            if ($backendEngine !== null) {
-                $engineFiles[$backendEngine] = true;
-            }
-            $needsFullCore = in_array($rt, ['javascript', 'python'], true);
-            $needsXdb = $backendEngine !== null || $needsFullCore;
+            if ($file !== null) $engineFiles[$file] = true;
+            elseif ($tier !== null) $needsFullCore = true;
         }
-        if ($engineTier === 'none' && $rt === '') {
-            return $out;
-        }
-        if ($engineTier === 'lite') {
-            $engineFiles['zipp-javascript-lite.wasm'] = true;
-        } elseif ($engineTier === 'typescript') {
-            $engineFiles['zipp-typescript.wasm'] = true;
-        } elseif ($engineTier === 'full' && !in_array($rt, ['php', 'rust', 'typescript'], true)) {
-            $needsFullCore = true;
-        }
+        $needsXdb = $backend !== null || !empty($needs['sqlite']);
 
         $runtimeBase = $manifest['runtimeBase'];
+        // What the app's Workers run. The player starts them as soon as its own script has arrived
+        // (`startContainerAhead`), and each then asks for this file: asked for here, it is there.
+        if (str_ends_with($runtimeBase, '/engines/')) {
+            $workers = substr($runtimeBase, 0, -strlen('engines/'));
+            foreach (['container-worker.js' => $engine, 'backend-worker.js' => $backend] as $file => $wanted) {
+                if ($wanted !== null && is_file($docRoot . $workers . $file)) {
+                    $out .= '    <link rel="preload" href="' . $e($workers . $file) . '" as="fetch" crossorigin="anonymous" />' . "\n";
+                }
+            }
+        }
         if ($runtimeBase !== '') {
             foreach (array_keys($engineFiles) as $engineFile) {
                 if (is_file($docRoot . $runtimeBase . $engineFile)) {
@@ -1089,7 +1123,7 @@ final class Pages
                 $bundlePath = Bundle::clientBundlePath($srcPath, $cachePath);
                 $sha = Bundle::clientBundleSha256($srcPath, $cachePath, $bundleSha);
             } catch (Throwable) {
-                return ['themeMode' => null, 'engineTier' => null, 'publicPages' => [], 'noindexPages' => [], 'hasSsrBackend' => false];
+                return ['themeMode' => null, 'engineTier' => null, 'filesTier' => null, 'runtimeParts' => [], 'sqlite' => false, 'publicPages' => [], 'noindexPages' => [], 'hasSsrBackend' => false];
             }
             return Prerender::bundleMetaFor($bundlePath, $sha, $pageCache, true, $slug);
         }

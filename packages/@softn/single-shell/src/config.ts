@@ -2,6 +2,7 @@ import { inspectDeclaration } from '@softn/bundle-format/capabilities';
 import { sha256Hex } from '@softn/bundle-format/crypto';
 import { responseBodyLength, trackLoad } from '@softn/core/web-host';
 import type { PermissionConfig } from '@softn/core';
+import type { ContainerNeeds, ContainerPart, ZippEngineTier } from '@softn/container/mount';
 import { readBoundedBody } from '@softn/runtime-shell/net';
 /**
  * Where the app came from, when a directory served this shell for it: the
@@ -78,6 +79,30 @@ export interface SingleConfig {
    * licensed self-hosted commercial deployments.
    */
   entitlementToken?: string;
+  /**
+   * What the server that wrote this configuration found the app will ask the runtime for: it is
+   * fetched and started beside the bundle instead of after it. The bundle's own files decide
+   * what it runs on, whatever is said here.
+   */
+  needs?: ContainerNeeds;
+}
+const PAGE_ENGINES: readonly ZippEngineTier[] = ['lite', 'javascript', 'typescript', 'python'];
+const BACKEND_ENGINES: readonly ZippEngineTier[] = ['javascript', 'typescript', 'python', 'php', 'rust'];
+const PARTS: readonly ContainerPart[] = ['extras', 'legacy', 'webgl', 'three', 'webgpu', 'idb', 'jsx', 'react', 'vendors'];
+/** Only what this shell knows is taken: a hint it does not know costs the app nothing but the hint. */
+function parseNeeds(value: unknown): ContainerNeeds | undefined {
+  if (value === undefined) return undefined;
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw Error('Invalid configuration');
+  const n = value as Record<string, unknown>;
+  const engine = PAGE_ENGINES.find((tier) => tier === n.engine);
+  const backend = BACKEND_ENGINES.find((tier) => tier === n.backend);
+  const parts = Array.isArray(n.parts) ? PARTS.filter((part) => (n.parts as unknown[]).includes(part)) : [];
+  return {
+    ...(engine ? { engine } : {}),
+    ...(backend ? { backend } : {}),
+    ...(n.sqlite === true ? { sqlite: true } : {}),
+    ...(parts.length > 0 ? { parts } : {}),
+  };
 }
 export function localUrl(value: unknown, base: string): string {
   if (typeof value !== 'string' || !value.trim() || value.length > 2048)
@@ -128,6 +153,7 @@ export function parseConfig(input: unknown, base: string): SingleConfig {
     'basePath',
     'initialPath',
     'entitlementToken',
+    'needs',
   ];
   if (
     Object.keys(c).some((k) => !keys.includes(k)) ||
@@ -267,6 +293,7 @@ export function parseConfig(input: unknown, base: string): SingleConfig {
     ...(basePath !== undefined ? { basePath } : {}),
     ...(initialPath !== undefined ? { initialPath } : {}),
     ...(entitlementToken !== undefined ? { entitlementToken } : {}),
+    ...(c.needs !== undefined ? { needs: parseNeeds(c.needs) } : {}),
   };
 }
 export function parsePermissions(value: unknown): PermissionConfig {

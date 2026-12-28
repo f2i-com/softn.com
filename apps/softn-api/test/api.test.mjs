@@ -830,6 +830,8 @@ test('the play page is the shell with the app written in; app.json is what makes
     directory: detail.capabilities.includes('storage')
       ? { runs: '/api/apps/potato-peeler/runs', storage: '/api/apps/potato-peeler/storage' }
       : { runs: '/api/apps/potato-peeler/runs' },
+    // A .ui app with logic: what the player starts beside the download.
+    needs: { engine: 'lite', parts: ['extras', 'legacy'] },
   });
   // The bundle the page names is the one the API serves, byte for byte.
   const bundle = await fetch(base + config.bundle);

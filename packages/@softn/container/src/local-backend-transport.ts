@@ -651,6 +651,8 @@ export interface LocalBackendTransportOptions {
   runtimeUrl: string;
   /** Optional in-scope backend worker entry URL when runtime files are shared across routes. */
   workerUrl?: string;
+  /** A Worker started ahead at that address, if there is one (head-start.ts). */
+  takeWorker?: (url: string) => Worker | null;
   isolation: 'worker' | 'inline';
   engineModule?: ZippEngineSource;
   xdbModule?: ZippEngineSource;
@@ -799,7 +801,7 @@ export class LocalBackendTransport implements BackendTransport {
       let workerFailed = false;
       if (useWorker) {
         const workerUrl = options.workerUrl || `${resolvedRuntimeUrl}backend-worker.js`;
-        const w = startModuleWorker(workerUrl, { name: `softn-backend-${options.appId}` });
+        const w = options.takeWorker?.(workerUrl) ?? startModuleWorker(workerUrl, { name: `softn-backend-${options.appId}` });
         w.addEventListener('message', (ev: MessageEvent<BackendToHostMsg>) => {
           this.handleBackendMessage(ev.data);
         });

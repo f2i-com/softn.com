@@ -3,6 +3,7 @@
  */
 
 import { ContainerWorkerSession } from './worker-runtime';
+import { prepareBindings, prepareParts } from './worker-prepare';
 import type { HostToWorkerMsg, WorkerToHostMsg } from './types';
 
 const session = new ContainerWorkerSession((msg: WorkerToHostMsg, transfer?: Transferable[]) => {
@@ -12,6 +13,11 @@ const session = new ContainerWorkerSession((msg: WorkerToHostMsg, transfer?: Tra
 });
 
 self.addEventListener('message', (event: MessageEvent<HostToWorkerMsg>) => {
+  if (event.data?.type === 'prepare') {
+    prepareBindings(event.data.runtimeUrl, event.data.bindings);
+    prepareParts(event.data.runtimeUrl, event.data.parts);
+    return;
+  }
   void Promise.resolve(session.handleMessage(event.data)).catch((err) => {
     const msg = err instanceof Error ? err.message : String(err);
     try {

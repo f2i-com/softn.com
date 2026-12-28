@@ -261,6 +261,13 @@ describe('zero-React single-shell (assembleContainer, loadPageContainerApplicati
       expect([offered(), status()]).toEqual([true, said]);
     }
     dispose();
+    // The agent's session has Workers of its own: what was begun for the app is let go of.
+    const headStart = { takeWorker: () => null, takeBackendWorker: () => null, dispose: vi.fn() };
+    window.history.replaceState(null, '', '?agent=1');
+    const disposeAgent = mountApplication(root, app, undefined, undefined, headStart);
+    window.history.replaceState(null, '', location.pathname);
+    expect(headStart.dispose).toHaveBeenCalledTimes(1);
+    disposeAgent();
   }, 30000);
 
   it('rests the focus on the app once it is ready, where nothing has it, so that a gamepad reaches it before a click', () => {

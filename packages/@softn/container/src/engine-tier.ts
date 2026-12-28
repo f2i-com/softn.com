@@ -31,6 +31,18 @@ export function engineFileFor(tier: ZippEngineTier): string {
   return ENGINE_FILENAMES[tier];
 }
 
+/**
+ * Whether an app's pages may run on the engine its backend here already runs on: that one has
+ * all of JavaScript, and is neither downloaded nor compiled a second time.
+ */
+export function engineCovers(backend: ZippEngineTier, page: ZippEngineTier): boolean {
+  return (
+    backend === page ||
+    (backend === 'python' && page === 'python-torch') ||
+    (backend !== 'lite' && backend !== 'python-torch' && (page === 'lite' || page === 'javascript'))
+  );
+}
+
 /** The bindings file in `engines/` for the engine that was compiled, whatever tier asked for it. */
 export function glueFileFor(tier: ZippEngineTier, meta: Record<string, unknown> | null): string {
   const variant = typeof meta?.variant === 'string' ? meta.variant : '';

@@ -14,5 +14,6 @@ if (typeof window !== 'undefined' && typeof customElements !== 'undefined') {
 }
 
 export { defineSoftNAppElement, mountSoftNContainer, type SoftNContainerHandle } from './softn-app';
+export { startContainerAhead } from './head-start';
 export { SoftNContainerError } from './types';
 export type * from './types';

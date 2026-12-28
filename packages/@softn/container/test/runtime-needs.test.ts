@@ -5,6 +5,7 @@
  */
 import { describe, it, expect, vi } from 'vitest';
 import { containerRuntimeNeeds, engineFileFor, glueFileFor, preloadContainerFeatures } from '../src/index';
+import cases from './runtime-needs-cases.json';
 
 const page = (body: string, head = '') => `<!DOCTYPE html><html><head>${head}</head><body>${body}</body></html>`;
 
@@ -78,6 +79,25 @@ describe('what an app needs of the runtime, from its files', () => {
     });
     expect(await containerRuntimeNeeds(archive)).toEqual({ tiers: ['javascript'], three: false, models: false, extensions: [] });
     expect(await containerRuntimeNeeds(archive.buffer.slice(archive.byteOffset, archive.byteOffset + archive.byteLength))).toMatchObject({ tiers: ['javascript'] });
+  });
+});
+
+/**
+ * The directory works the same out from the same files (apps/softn-api/lib/runtime_needs.php),
+ * to tell a play page what to fetch beside the app. These cases are put to it as well, by
+ * apps/softn-api/test/bundle-agreement.test.mjs.
+ */
+describe('what the directory says of an app beforehand', () => {
+  const engine: Record<string, string> = { full: 'javascript' };
+  const partOf: Record<string, string> = { indexeddb: 'idb' };
+  it.each(cases)('$name', async ({ files, tier, parts }) => {
+    const needs = await containerRuntimeNeeds(files as unknown as Record<string, string>);
+    const pageTiers = needs.tiers.filter((t) => t !== needs.backendTier);
+    const hasScript = Object.keys(files).some((f) => /\.(?:js|ts|jsx|py)$/.test(f)) || tier !== 'none';
+    expect(pageTiers).toEqual([hasScript ? (engine[tier] ?? tier) : 'lite']);
+    const named = (needs.workerFeatures ?? []).filter((f) => f !== 'webgpu' && f !== 'worker').map((f) => partOf[f] ?? f);
+    if (needs.three) named.push('three');
+    expect(named.sort()).toEqual([...parts].sort());
   });
 });
 

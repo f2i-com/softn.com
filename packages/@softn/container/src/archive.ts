@@ -467,6 +467,7 @@ export class ContainerArchive {
       const fatalDecoder = new TextDecoder('utf-8', { fatal: true });
       const isPrivatePath = (p: string): boolean => /^(?:__softn_generated__\/)?private\//i.test(p);
 
+      const textEntries: Array<[rawName: string, norm: string]> = [];
       for (const rawName of rawNames) {
         const norm = rawPrefix && rawName.startsWith(rawPrefix) ? rawName.slice(rawPrefix.length) : rawName;
         if (!norm || isPrivatePath(norm) || (!isExtensionBundle && isServerFile(norm, keepBackend))) continue;
@@ -475,17 +476,19 @@ export class ContainerArchive {
           isExtensionBundle
             ? norm === 'manifest.json' || norm === 'permission.json'
             : isTextPath(norm);
-        if (shouldDecodeText) {
-          const entryBytes = zipArchive.read(rawName);
-          if (entryBytes) {
-            try {
-              initialText.set(norm, fatalDecoder.decode(entryBytes));
-            } catch {
-              // Retain exact raw bytes for non-UTF-8 text files (e.g. Windows-1252 / Shift-JIS .ini/.txt).
-              initialBinary.set(norm, entryBytes);
-            }
-            zipArchive.forget(rawName);
+        if (shouldDecodeText) textEntries.push([rawName, norm]);
+      }
+      await zipArchive.readAhead(textEntries.map(([rawName]) => rawName));
+      for (const [rawName, norm] of textEntries) {
+        const entryBytes = zipArchive.read(rawName);
+        if (entryBytes) {
+          try {
+            initialText.set(norm, fatalDecoder.decode(entryBytes));
+          } catch {
+            // Retain exact raw bytes for non-UTF-8 text files (e.g. Windows-1252 / Shift-JIS .ini/.txt).
+            initialBinary.set(norm, entryBytes);
           }
+          zipArchive.forget(rawName);
         }
       }
 
@@ -999,6 +1002,21 @@ export class ContainerArchive {
     return this.collectFrontendFiles(this.isStudioCampaign);
   }
 
+  /**
+   * Have the files the Worker (or the backend, which is given all of them) is about to be handed
+   * inflated by the browser itself, before `exportWorkerVfs` reads them on the page's thread.
+   * What it does not bring is read there as before.
+   */
+  async readAhead(who: 'worker' | 'backend'): Promise<void> {
+    if (!this.zipArchive || this.disposed) return;
+    const names = who === 'worker' ? this.frontendFiles(this.isStudioCampaign) : this.normalizedNames;
+    const wanted: string[] = [];
+    for (const name of names) {
+      if (!this.textCache.has(name) && !this.binaryCache.has(name)) wanted.push(this.rawPrefix + name);
+    }
+    await this.zipArchive.readAhead(wanted);
+  }
+
   get isStudioCampaign(): boolean {
     return this.manifest.mode === 'web' && this.manifest.main === 'index.html' && !this.manifest.frontendRoot &&
       this.textCache.has('studio-levels.json') && this.has('scene.json') && this.has('sdk.js') &&
@@ -1020,26 +1038,36 @@ export class ContainerArchive {
     return this.collectFrontendFiles(false);
   }
 
-  private collectFrontendFiles(skipLevels: boolean) {
-    const textFiles: Record<string, string> = Object.create(null);
-    const binaryFiles: Record<string, Uint8Array> = Object.create(null);
-    const feRoot = this.manifest.frontendRoot
-      ? this.manifest.frontendRoot.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '') + '/'
-      : '';
+  private get frontendFolder(): string {
+    return this.manifest.frontendRoot ? this.manifest.frontendRoot.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '') + '/' : '';
+  }
+
+  /** The names of the files the page and its Worker may have. */
+  private *frontendFiles(skipLevels: boolean): Generator<string> {
+    const feRoot = this.frontendFolder;
     const hasBackend = Boolean(this.manifest.backend);
     const backendRoot = this.manifest.backend?.root
       ? this.manifest.backend.root.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '') + '/'
       : '';
-
     for (const name of this.normalizedNames) {
       // Filter before readBytes: unpacking then deleting the file would
       // still inflate it on the main thread and retain it in the archive.
       if (skipLevels && studioHostFile(name)) continue;
       if (isBackendPrivatePath(name, hasBackend, backendRoot) || this.isManifestPrivatePath(name)) continue;
+      if (feRoot && (!name.startsWith(feRoot) || name.length === feRoot.length)) continue;
+      yield name;
+    }
+  }
+
+  private collectFrontendFiles(skipLevels: boolean) {
+    const textFiles: Record<string, string> = Object.create(null);
+    const binaryFiles: Record<string, Uint8Array> = Object.create(null);
+    const feRoot = this.frontendFolder;
+    const hasBackend = Boolean(this.manifest.backend);
+
+    for (const name of this.frontendFiles(skipLevels)) {
       if (feRoot) {
-        if (!name.startsWith(feRoot)) continue;
         const mapped = name.slice(feRoot.length);
-        if (!mapped) continue;
         if (this.textCache.has(name)) {
           textFiles[mapped] = this.textCache.get(name)!;
         } else {

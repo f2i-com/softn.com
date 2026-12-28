@@ -1,5 +1,6 @@
 import { defineConfig } from 'vite';
 import { containerRuntimeAssetPlugin } from '../../scripts/build/container-runtime-assets.mjs';
+import { pageStylesPlugin } from '../../scripts/build/page-styles.mjs';
 import { scriptPolicyPlugin } from '../../scripts/build/script-policy.mjs';
 import { sharedRenderBuiltUrl, woff2OnlyFontsPlugin } from '../../scripts/build/shared-assets.mjs';
 import { sharedChunkGroups } from '../../scripts/build/on-demand-chunks.mjs';
@@ -11,7 +12,7 @@ export default defineConfig({
   base: process.env.VITE_BASE || './',
   // Zero React runtime: compiles and runs both v2 containers and legacy v1 .ui
   // bundles natively through @softn/container + crates/softn-wasm (no core-runtime workers).
-  plugins: [woff2OnlyFontsPlugin(), containerRuntimeAssetPlugin(), scriptPolicyPlugin()],
+  plugins: [woff2OnlyFontsPlugin(), containerRuntimeAssetPlugin(), pageStylesPlugin(), scriptPolicyPlugin()],
   // In the site build, what this builds by its address in the site's one folder of
   // built files (scripts/build/shared-assets.mjs); elsewhere, Vite's own URLs.
   experimental: { renderBuiltUrl: sharedRenderBuiltUrl },

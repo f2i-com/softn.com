@@ -12,8 +12,9 @@ import { CONSENT_BAR_STYLES } from '@softn/runtime-shell/consentStyles';
 import { withRemix } from '@softn/bundle-format/links';
 import { directoryBundlePath } from '@softn/bundle-format/url';
 import type { PermissionConfig, PythonProject } from '@softn/core';
-import type { ContainerPageMeta, SoftNContainerHandle } from '@softn/container/mount';
-import { mountSoftNContainer } from '@softn/container/mount';
+import type { ContainerHeadStart, ContainerPageMeta, SoftNContainerHandle } from '@softn/container/mount';
+import { mountSoftNContainer, startContainerAhead } from '@softn/container/mount';
+import { loadProgressItems, subscribeLoadProgress } from '@softn/core/web-host';
 import { hasSavedGrant, saveGrant } from '@softn/runtime-shell/consent';
 import { singleContainerOptions } from '@softn/runtime-shell/singleContainerHost';
 import { describeFailure, graphicsProblem } from '@softn/runtime-shell/failure';
@@ -256,6 +257,34 @@ export function renderLoading(target: HTMLElement, text = 'Loading…'): HTMLEle
   wrap.append(wheel, status);
   target.replaceChildren(wrap);
   return wrap;
+}
+
+/** A download smaller than this, or over before this long, is not worth a figure. */
+const SHOWN_FROM_BYTES = 2 * 1024 * 1024;
+const SHOWN_AFTER_MS = 700;
+
+/**
+ * How much of the app has arrived, under the loading line: "8 of 20 MB". Beside the line and
+ * not in it, which is read out whenever it changes. Returns the way to stop.
+ */
+export function showDownload(loading: HTMLElement): () => void {
+  const amount = document.createElement('span');
+  amount.className = 'loading-amount';
+  amount.hidden = true;
+  loading.append(amount);
+  const draw = () => {
+    const bundle = loadProgressItems().find((item) => item.kind === 'bundle' && !item.done);
+    const total = bundle?.total ?? 0;
+    amount.hidden = !bundle || total < SHOWN_FROM_BYTES || performance.now() - bundle.startedAt < SHOWN_AFTER_MS;
+    if (amount.hidden || !bundle) return;
+    const megabytes = (bytes: number) => Math.round(bytes / (1024 * 1024));
+    amount.textContent = `${Math.min(megabytes(bundle.loaded), megabytes(total))} of ${megabytes(total)} MB`;
+  };
+  const stop = subscribeLoadProgress(draw);
+  return () => {
+    stop();
+    amount.remove();
+  };
 }
 
 export function renderFailure(target: HTMLElement, error?: unknown): HTMLElement {
@@ -798,12 +827,13 @@ export function mountApplication(
   root: HTMLElement,
   app: RunnableApplication,
   backendCall?: HostBackendCall,
-  runtimeBase?: string
+  runtimeBase?: string,
+  headStart?: ContainerHeadStart
 ): () => void {
   // Only a top-level archive has a verified immutable identity. Embedded
   // previews and private source packs cannot request browser control.
   const normal = (target: HTMLElement, graphicsFailure?: (why: string) => void) =>
-    mountNormal(target, app, backendCall, runtimeBase, graphicsFailure);
+    mountNormal(target, app, backendCall, runtimeBase, graphicsFailure, headStart);
   const { bundleData, bundleDigest } = app;
   if (!bundleData || !bundleDigest || !app.config.bundle ||
       (import.meta as {env?: Record<string, string>}).env?.VITE_SOFTN_AGENT === '0' ||
@@ -814,6 +844,8 @@ export function mountApplication(
     manifest = JSON.parse((app.textFiles.get('manifest.json') ?? '{}').replace(/^\uFEFF/, ''));
   } catch { return normal(root); }
   const requested = new URLSearchParams(location.search).get('agent') === '1';
+  // The agent's session starts Workers of its own.
+  if (requested) headStart?.dispose();
   if (!manifest || (!requested && manifest.agent === undefined)) return normal(root);
   let disposed = false, release: (() => void) | undefined;
   void import('./agentPanel').then(({ mountAgentPanel }) => {
@@ -839,7 +871,8 @@ function mountNormal(
   app: RunnableApplication,
   backendCall?: HostBackendCall,
   runtimeBase?: string,
-  graphicsFailure?: (why: string) => void
+  graphicsFailure?: (why: string) => void,
+  headStart?: ContainerHeadStart
 ): () => void {
   let disposed = false;
   let containerHandle: SoftNContainerHandle | null = null;
@@ -1176,6 +1209,7 @@ function mountNormal(
   void mountSoftNContainer(containerHostEl, {
     ...singleContainerOptions(undefined, runtimeBase),
     source: containerSource,
+    headStart,
     signal: mountAbort.signal,
     precomputedDigest: app.bundleDigest,
     appId: app.appId,
@@ -1292,7 +1326,8 @@ export function mountSingleApp(root: HTMLElement, options: MountSingleAppOptions
   const mainEl = document.createElement('main');
   mainEl.className = 'single-app';
   root.replaceChildren(mainEl);
-  renderLoading(mainEl);
+  const loadingEl = renderLoading(mainEl);
+  const stopAmount = showDownload(loadingEl);
 
   const controller = new AbortController();
   const stall = watchForStall(controller);
@@ -1300,11 +1335,19 @@ export function mountSingleApp(root: HTMLElement, options: MountSingleAppOptions
   let owned: LoadedPage | null = null;
   let restoreFavicon: (() => void) | undefined;
   let disposeApp: (() => void) | undefined;
+  let headStart: ContainerHeadStart | undefined;
+  const onConfig = (config: LoadedPage['config']) => {
+    if (!active) return;
+    const status = loadingEl.querySelector('[role="status"]');
+    if (status) status.textContent = config.loadingText;
+    // What the app will ask the runtime for, begun beside its bundle.
+    if (config.needs) headStart = startContainerAhead(config.needs, singleContainerOptions(undefined, options.runtimeBase));
+  };
 
   const loading: Promise<LoadedPage> = options.load
     ? options.load(controller.signal, stall.touch)
     : options.source
-      ? loadContainerApplication(options.source, controller.signal, stall.touch)
+      ? loadContainerApplication(options.source, controller.signal, stall.touch, onConfig)
       : Promise.reject(Error('Nothing to load: give the shell a configuration or a page'));
 
   void loading
@@ -1331,20 +1374,26 @@ export function mountSingleApp(root: HTMLElement, options: MountSingleAppOptions
         mainEl.className = 'single-app layout-page';
         document.documentElement.classList.add('softn-layout-page');
       }
-      disposeApp = mountApplication(mainEl, result, options.backendCall ?? host, options.runtimeBase);
+      disposeApp = mountApplication(mainEl, result, options.backendCall ?? host, options.runtimeBase, headStart);
     })
     .catch((error: unknown) => {
+      headStart?.dispose();
       if (!active) return;
       reportFailure(error);
       renderFailure(mainEl, error);
     })
-    .finally(() => stall.stop());
+    .finally(() => {
+      stopAmount();
+      stall.stop();
+    });
 
   return () => {
     active = false;
     controller.abort();
     stall.stop();
     disposeApp?.();
+    headStart?.dispose();
+    stopAmount();
     owned?.warmup?.abort();
     owned?.assets.dispose();
     restoreFavicon?.();
