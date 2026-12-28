@@ -107,9 +107,15 @@ export const GUEST_REACT_VENDOR_SOURCE = String.raw`
         return { $$typeof: 'softn.react.element', type: el.type, key: key, ref: ref, props: merged };
       }
 
+      // An empty child among others keeps its place, as in React: without it every child after
+      // a {error && <p/>} was taken for the one before it, and made anew.
       function flattenChildren(input, out) {
+        var alone = !out;
         if (!out) out = [];
-        if (input === null || input === undefined || typeof input === 'boolean') return out;
+        if (input === null || input === undefined || typeof input === 'boolean') {
+          if (!alone) out.push(null);
+          return out;
+        }
         if (Array.isArray(input)) {
           for (var i = 0; i < input.length; i++) flattenChildren(input[i], out);
         } else {
@@ -117,6 +123,8 @@ export const GUEST_REACT_VENDOR_SOURCE = String.raw`
         }
         return out;
       }
+
+      function isChild(c) { return c !== null && c !== undefined && typeof c !== 'boolean'; }
 
       function setRef(ref, value) {
         if (!ref) return;
@@ -387,11 +395,13 @@ export const GUEST_REACT_VENDOR_SOURCE = String.raw`
       }
 
       function insertNodesBefore(parentDom, nodes, beforeNode) {
-        for (var i = 0; i < nodes.length; i++) {
+        // From the last to the first: each belongs right before the one after it. All of them
+        // were held against beforeNode, so all but the last were moved at every update.
+        var next = beforeNode || null;
+        for (var i = nodes.length - 1; i >= 0; i--) {
           var n = nodes[i];
-          if (n.parentNode !== parentDom || n.nextSibling !== beforeNode) {
-            parentDom.insertBefore(n, beforeNode || null);
-          }
+          if (n.parentNode !== parentDom || n.nextSibling !== next) parentDom.insertBefore(n, next);
+          next = n;
         }
       }
 
@@ -818,11 +828,11 @@ export const GUEST_REACT_VENDOR_SOURCE = String.raw`
       PureComponent.prototype.isPureReactComponent = true;
 
       var ChildrenApi = {
-        toArray: function (c) { return flattenChildren(c); },
-        map: function (c, fn, ctx) { return c == null ? c : flattenChildren(c).map(function (x, i) { return fn.call(ctx, x, i); }); },
+        toArray: function (c) { return flattenChildren(c).filter(isChild); },
+        map: function (c, fn, ctx) { return c == null ? c : flattenChildren(c).map(function (x, i) { return fn.call(ctx, x, i); }).filter(isChild); },
         forEach: function (c, fn, ctx) { if (c != null) flattenChildren(c).forEach(function (x, i) { fn.call(ctx, x, i); }); },
         count: function (c) { return flattenChildren(c).length; },
-        only: function (c) { var a = flattenChildren(c); if (a.length !== 1) throw new Error('React.Children.only expected a single React element child.'); return a[0]; }
+        only: function (c) { var a = flattenChildren(c).filter(isChild); if (a.length !== 1) throw new Error('React.Children.only expected a single React element child.'); return a[0]; }
       };
 
       var roots = new WeakMap();

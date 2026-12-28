@@ -203,3 +203,83 @@ describe('an effect’s cleanup', () => {
     handle.dispose();
   });
 });
+
+describe('an update that changes little', () => {
+  it('leaves the elements it does not change where they are (all but the last of a group were moved)', async () => {
+    const { handle, said, q, shows, settle } = await open(`
+      import { useState } from 'react';
+      import { createRoot } from 'react-dom/client';
+      function Pair({ n }) { return (<><i>{'a' + n}</i><i>{'b' + n}</i><i>{'c' + n}</i></>); }
+      function App() {
+        const [value, setValue] = useState('');
+        return (<div id="app">
+          <input id="field" value={value} onChange={(e) => setValue(e.target.value)} />
+          <b id="value">{value}</b>
+          <section id="group">{[1, 2, 3].map((n) => <Pair key={n} n={n} />)}<Pair n={4} /></section>
+        </div>);
+      }
+      createRoot(document.getElementById('root')).render(<App />);
+    `);
+    await shows('#group', 'a1b1c1a2b2c2a3b3c3a4b4c4');
+    const moved: string[] = [];
+    const watch = new MutationObserver((records) => {
+      for (const record of records) for (const node of [...record.addedNodes, ...record.removedNodes]) if (node.nodeType === 1) moved.push(node.textContent ?? '');
+    });
+    watch.observe(q('#app')!, { childList: true, subtree: true });
+    const field = q<HTMLInputElement>('#field')!;
+    field.value = 'x';
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+    await shows('#value', 'x');
+    await settle();
+    expect(moved).toEqual([]);
+    expect(q('#field')).toBe(field);
+    expect(said.filter((line) => line.startsWith('failed') || line.startsWith('error'))).toEqual([]);
+    watch.disconnect();
+    handle.dispose();
+  });
+
+  it('keeps the elements after a child that comes and goes (they were made anew, and a field lost its focus)', async () => {
+    const { handle, q, shows } = await open(`
+      import { useState } from 'react';
+      import { createRoot } from 'react-dom/client';
+      function App() {
+        const [value, setValue] = useState('');
+        return (<div>
+          {value === 'x' && <p id="wrong">wrong</p>}
+          <label id="label"><input id="field" value={value} onChange={(e) => setValue(e.target.value)} /></label>
+          {value ? <em>typed</em> : null}
+          <b id="value">{value}</b>
+        </div>);
+      }
+      createRoot(document.getElementById('root')).render(<App />);
+    `);
+    await shows('#value', '');
+    const field = q<HTMLInputElement>('#field')!;
+    const after = q('#value')!;
+    for (const value of ['x', 'xy', '', 'x']) {
+      field.value = value;
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+      await shows('#value', value);
+      expect(q('#wrong') !== null).toBe(value === 'x');
+      expect(q('#field')).toBe(field);
+      expect(q('#value')).toBe(after);
+    }
+    handle.dispose();
+  });
+
+  it('counts and gives out children as React does', async () => {
+    const { handle, shows } = await open(`
+      import { Children } from 'react';
+      import { createRoot } from 'react-dom/client';
+      function Kids({ children }) {
+        const seen = [];
+        Children.forEach(children, (child, i) => seen.push(i + (child ? child.type : '-')));
+        const kept = Children.map(children, (child) => child && child.type);
+        return <p id="kids">{[Children.count(children), Children.toArray(children).length, seen.join(''), kept.join('')].join(' ')}</p>;
+      }
+      createRoot(document.getElementById('root')).render(<Kids>{false}<a>1</a>{null}<b>2</b></Kids>);
+    `);
+    await shows('#kids', '4 2 0-1a2-3b ab');
+    handle.dispose();
+  });
+});
