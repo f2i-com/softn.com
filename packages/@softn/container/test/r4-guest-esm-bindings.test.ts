@@ -116,6 +116,23 @@ describe('a module’s imports', () => {
     ]) expect(transformEsModule('import { x } from "./m";\n' + code, 'https://app.softn.local/a.ts').factoryCode, code).toContain(code);
   });
 
+  it('are read in a TypeScript function’s body, whatever its return type', () => {
+    // `void {` was read as the operator with an object, so the body's names were taken for that object's keys.
+    const heads = [
+      'export function f(a: string): void {', 'function f(): Promise<void> {', 'export const f = (a: string): void => {',
+      'function f(): string | void {', 'function f(): undefined {', 'function f(): null {', 'function f(): typeof one {',
+      'function f(a: unknown): a is string {', 'async function f(): Promise<void | string> {', 'function f(): string[] {',
+      'class A { f(): void {', 'const a = { f(): void {',
+    ];
+    for (const head of heads) {
+      const tail = head.startsWith('class') || head.startsWith('const a') ? '} }' : '}';
+      const { factoryCode } = transformEsModule(`import { setZone, one } from './zone';\n${head}\n  setZone(1);\n  if (one) { setZone(2); }\n${tail}\n`, 'm.ts');
+      expect([head, factoryCode.match(/__softn_m0\.setZone/g)?.length]).toEqual([head, 2]);
+    }
+    // The operator still takes an object.
+    expect(transformEsModule("import { one } from './zone';\nexport const x = void { one };\nexport const y = [void { one }];\n", 'm.js').factoryCode.match(/one: __softn_m0\.one/g)).toHaveLength(2);
+  });
+
   it('link a cycle: a module’s code reads the other’s const, class and default once they are made', async () => {
     const ran = await run({
       'a.js': `import { describe, B } from "./b.js";

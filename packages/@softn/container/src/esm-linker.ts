@@ -358,8 +358,14 @@ function tokenizeTopLevel(code: string): Token[] {
         case 'return': case 'yield':
           // `return` and a line break end the statement there.
           return /[\r\n\u2028\u2029]/.test(code.slice(p.end, i)) ? 'block' : 'object';
+        case 'void': {
+          // `): void {` and `| void {` end a TypeScript return type, and the function's body begins.
+          const before = tokens[k - 1], first = tokens[k - 2];
+          const isType = before?.type === 'punct' && (before.value === '|' || (before.value === ':' && first?.type === 'punct' && first.value === ')'));
+          return isType ? 'block' : 'object';
+        }
         case 'const': case 'let': case 'var': case 'typeof': case 'instanceof': case 'in': case 'of': case 'new': case 'delete':
-        case 'void': case 'throw': case 'case': case 'await': case 'default': case 'as':
+        case 'throw': case 'case': case 'await': case 'default': case 'as':
           return 'object';
         default:
           return 'block';
