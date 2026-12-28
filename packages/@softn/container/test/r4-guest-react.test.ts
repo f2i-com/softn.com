@@ -392,6 +392,40 @@ describe('an update that changes little', () => {
     handle.dispose();
   });
 
+  it('writes React’s names for SVG attributes as SVG has them (strokeWidth did nothing)', async () => {
+    const { handle, q, shows } = await open(`
+      import { useState } from 'react';
+      import { createRoot } from 'react-dom/client';
+      function App() {
+        const [n, setN] = useState(1);
+        return (<div>
+          <svg viewBox="0 0 20 10" preserveAspectRatio="none">
+            <clipPath id="cut" clipPathUnits="userSpaceOnUse"><rect width="20" height="10" /></clipPath>
+            <g clipPath="url(#cut)">
+              <line id="line" x1="0" x2="20" strokeWidth={n} strokeDasharray={n === 1 ? '2 1' : undefined} stroke-linecap="round" vectorEffect="non-scaling-stroke" />
+              <text id="words" textAnchor="middle" fontSize="4">hello</text>
+            </g>
+          </svg>
+          <b id="count">{n}</b>
+          <button id="next" onClick={() => setN((v) => v + 1)}>Next</button>
+        </div>);
+      }
+      createRoot(document.getElementById('root')).render(<App />);
+    `);
+    const said = (selector: string) => Object.fromEntries([...q<Element>(selector)!.attributes].filter((a) => !/^(id|data-)/.test(a.name)).map((a) => [a.name, a.value]));
+    await shows('#count', '1');
+    expect(said('#line')).toEqual({ x1: '0', x2: '20', 'stroke-width': '1', 'stroke-dasharray': '2 1', 'stroke-linecap': 'round', 'vector-effect': 'non-scaling-stroke' });
+    expect(said('#words')).toEqual({ 'text-anchor': 'middle', 'font-size': '4' });
+    expect(said('g')).toEqual({ 'clip-path': 'url("#cut")' });
+    // Names SVG itself writes with capitals stay as they are.
+    expect(said('svg')).toEqual({ viewBox: '0 0 20 10', preserveAspectRatio: 'none' });
+    expect(said('#cut')).toEqual({ clipPathUnits: 'userSpaceOnUse' });
+    q<HTMLButtonElement>('#next')!.click();
+    await shows('#count', '2');
+    expect(said('#line')).toEqual({ x1: '0', x2: '20', 'stroke-width': '2', 'stroke-linecap': 'round', 'vector-effect': 'non-scaling-stroke' });
+    handle.dispose();
+  });
+
   it('counts and gives out children as React does', async () => {
     const { handle, shows } = await open(`
       import { Children } from 'react';

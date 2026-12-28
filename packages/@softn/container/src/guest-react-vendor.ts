@@ -29,6 +29,22 @@ export const GUEST_REACT_VENDOR_SOURCE = String.raw`
         widows: 1, zIndex: 1, zoom: 1, fillOpacity: 1, floodOpacity: 1, stopOpacity: 1,
         strokeDasharray: 1, strokeDashoffset: 1, strokeMiterlimit: 1, strokeOpacity: 1, strokeWidth: 1
       };
+      // What React writes in capitals and the page's markup with hyphens. Left as it was, strokeWidth
+      // was an attribute no browser knows. Names SVG itself writes in capitals (viewBox) are not here.
+      var HYPHENATED = {};
+      ('acceptCharset httpEquiv accentHeight alignmentBaseline arabicForm baselineShift capHeight clipPath clipRule '
+        + 'colorInterpolation colorInterpolationFilters colorProfile colorRendering dominantBaseline enableBackground '
+        + 'fillOpacity fillRule floodColor floodOpacity fontFamily fontSize fontSizeAdjust fontStretch fontStyle '
+        + 'fontVariant fontWeight glyphName glyphOrientationHorizontal glyphOrientationVertical horizAdvX horizOriginX '
+        + 'imageRendering letterSpacing lightingColor markerEnd markerMid markerStart overlinePosition overlineThickness '
+        + 'paintOrder pointerEvents renderingIntent shapeRendering stopColor stopOpacity strikethroughPosition '
+        + 'strikethroughThickness strokeDasharray strokeDashoffset strokeLinecap strokeLinejoin strokeMiterlimit '
+        + 'strokeOpacity strokeWidth textAnchor textDecoration textRendering transformOrigin underlinePosition '
+        + 'underlineThickness unicodeBidi unicodeRange unitsPerEm vAlphabetic vHanging vIdeographic vMathematical '
+        + 'vectorEffect vertAdvY vertOriginX vertOriginY wordSpacing writingMode xHeight').split(' ').forEach(function (n) {
+        HYPHENATED[n] = n.replace(/[A-Z]/g, function (c) { return '-' + c.toLowerCase(); });
+      });
+      function attrName(k) { return Object.prototype.hasOwnProperty.call(HYPHENATED, k) ? HYPHENATED[k] : k; }
       var Fragment = function Fragment(props) { return props ? props.children : null; };
       Fragment.$$softnKind = 'fragment';
       var StrictMode = function StrictMode(props) { return props ? props.children : null; };
@@ -366,7 +382,7 @@ export const GUEST_REACT_VENDOR_SOURCE = String.raw`
               el[pk === 'readOnly' ? 'readOnly' : pk] = false;
               el.removeAttribute(pk.toLowerCase());
             } else {
-              el.removeAttribute(pk);
+              el.removeAttribute(attrName(pk));
             }
           }
         }
@@ -419,10 +435,9 @@ export const GUEST_REACT_VENDOR_SOURCE = String.raw`
           } else if (k === 'autoFocus') {
             if (val && typeof el.focus === 'function') el.focus();
           } else if (val === false || val === null || val === undefined) {
-            el.removeAttribute(k);
+            el.removeAttribute(attrName(k));
           } else {
-            var attrName = isSvg && k === 'viewBox' ? 'viewBox' : k;
-            el.setAttribute(attrName, val === true ? '' : String(val));
+            el.setAttribute(attrName(k), val === true ? '' : String(val));
           }
         }
       }
