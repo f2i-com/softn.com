@@ -316,6 +316,9 @@ main.playing { grid-template-columns: minmax(0, 1fr) }
 }
 .loading { top: 48%; border-color: var(--border); color: var(--accent) }
 .asset-loading { position: absolute; inset: 0; z-index: 9; background: #12151a77 }
+.later-part { flex: 1; min-height: 0; position: relative }
+.later-part.over { position: fixed; inset: 0; z-index: 9; background: #12151a77 }
+main > .later-part:not(.over) { grid-column: 1 / -1 }
 .glsl { background: #13161e; color: #b8e4d8; padding: 9px; font: 12px/1.55 var(--mono); resize: vertical; border-radius: 6px }
 .glsl-error { color: #ffab95; overflow-wrap: anywhere; white-space: pre-wrap }
 .pose-keys { display: flex; flex-wrap: wrap; gap: 4px }

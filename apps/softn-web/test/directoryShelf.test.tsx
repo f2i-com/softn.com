@@ -48,10 +48,20 @@ describe('runtime directory integration', () => {
     act(() => root.render(<DirectoryShelf onOpen={vi.fn()} />));
     await settle();
     const [drawn, icon] = Array.from(container.querySelectorAll<HTMLImageElement>('.softn-explore-picture img'));
-    expect(drawn.getAttribute('srcset')).toMatch(/w=320 320w, .*w=640 640w/);
+    expect(drawn.getAttribute('srcset')).toMatch(/w=200 200w, .*w=320 320w, /);
     expect(drawn.sizes).toBe('88px');
     expect(new URL(drawn.src).pathname).toBe('/api/apps/drawn/thumbnail');
     expect(icon.hasAttribute('srcset')).toBe(false);
+    // A wheel until it is there; without its copies the picture itself, and without that the letter.
+    const frame = drawn.parentElement!;
+    const now = () => frame.querySelector('img');
+    expect([frame.hasAttribute('data-waiting'), frame.textContent]).toEqual([true, '']);
+    act(() => { drawn.dispatchEvent(new Event('error')); });
+    expect(now()?.hasAttribute('srcset')).toBe(false);
+    act(() => { now()!.dispatchEvent(new Event('load')); });
+    expect([frame.hasAttribute('data-waiting'), frame.textContent]).toEqual([false, '']);
+    act(() => { now()!.dispatchEvent(new Event('error')); });
+    expect([now(), frame.hasAttribute('data-waiting'), frame.textContent]).toEqual([null, false, 'D']);
   });
 
   it('keeps examples available on demand after launching an app and hides the picker offline', async () => {

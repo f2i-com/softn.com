@@ -322,6 +322,44 @@ test('the registration hook does nothing where the worker is turned off', () => 
   assert.doesNotMatch(hookSource({ base: '/', enabled: false }), /serviceWorker/);
 });
 
+test('the offline copy is downloaded once the page is up and quiet, and not unasked where data is being saved', async () => {
+  const source = hookSource({ base: '/studio/', enabled: true })
+    .replace(/^import .*$/m, '').replace(/export function/g, 'function').replaceAll('import.meta.env.DEV', 'false');
+  const visit = ({ readyState = 'interactive', controller = null, saveData = false, installed = false, idle = true } = {}) => {
+    const heard = new Map(), timers = [], idles = [], registered = [];
+    let leave;
+    const window = {
+      addEventListener: (type, run) => heard.set(type, run), removeEventListener: (type) => heard.delete(type),
+      matchMedia: () => ({ matches: installed }), cancelIdleCallback: () => { idles.length = 0; },
+      ...(idle && { requestIdleCallback: (run) => idles.push(run) }),
+    };
+    const navigator = { connection: { saveData }, serviceWorker: { controller, register: async (url) => { registered.push(url); } } };
+    new Function('window', 'document', 'navigator', 'setTimeout', 'clearTimeout', 'useState', 'useRef', 'useEffect', 'useCallback', `${source}; useRegisterSW();`)(
+      window, { readyState }, navigator, (run, wait) => { timers.push({ run, wait }); return timers.length; }, () => { timers.length = 0; },
+      (value) => [value, () => {}], (current) => ({ current }), (effect) => { leave = effect(); }, (run) => run);
+    return { heard, timers, idles, registered, leave };
+  };
+  const page = visit();
+  assert.deepEqual([page.timers.length, page.registered], [0, []], 'not while the page is loading');
+  page.heard.get('load')();
+  assert.equal(page.timers[0].wait, 3000);
+  page.timers[0].run();
+  assert.deepEqual(page.registered, [], 'not while there is something to do');
+  page.idles[0]();
+  assert.deepEqual(page.registered, ['/studio/sw.js']);
+  // Safari has no idle callback, and a page that is up already has no load to wait for.
+  const safari = visit({ readyState: 'complete', idle: false });
+  safari.timers[0].run();
+  assert.deepEqual(safari.registered, ['/studio/sw.js']);
+  const left = visit();
+  left.leave();
+  assert.equal(left.heard.size, 0, 'a page that is left takes its wait with it');
+
+  assert.equal(visit({ saveData: true }).heard.size, 0);
+  assert.equal(visit({ saveData: true, installed: true }).heard.size, 1);
+  assert.equal(visit({ saveData: true, controller: {} }).heard.size, 1);
+});
+
 test('classicUpgrade scanner is imported synchronously at top-level only when upgrading an active worker', async () => {
   const code = await buildWorker(
     [{ url: 'index.html', revision: 'a' }],

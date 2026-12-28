@@ -2,7 +2,6 @@ import { SquareDashed } from 'lucide-react';
 import type { GameProject } from '@softn/game';
 import { starters } from './starters';
 import { StudioDialog } from './StudioDialog';
-import './newScene.css';
 
 const pictures = import.meta.glob<string>('./starters/*.webp', { eager: true, query: '?url&no-inline', import: 'default' });
 

@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { SHARED_ASSET, collectSharedAssets, sharedAssetsBase, sharedNameOf, sharedPrecacheUrl, sharedRenderBuiltUrl, woff2OnlyFontsPlugin } from './shared-assets.mjs';
+import { SHARED_ASSET, collectSharedAssets, requireOneCopy, sameModuleRuntimePlugin, sharedAssetsBase, sharedNameOf, sharedPrecacheUrl, sharedRenderBuiltUrl, woff2OnlyFontsPlugin } from './shared-assets.mjs';
 
 const BASE = '/shared/assets/';
 
@@ -172,6 +172,28 @@ test('a build that still names its own assets/ stops the build: its page, its se
   write(path.join(fine, 'index.html'), '<link rel="stylesheet" href="/shared/assets/index-CDGy2PAY.css"><script type="module" src="/shared/assets/index-SITE0000.js"></script>');
   write(path.join(fine, 'assets', 'index-SITE0000.js'), 'site');
   assert.deepEqual(collectSharedAssets(fine, [''], BASE).names, ['index-SITE0000.js']);
+});
+
+test('a second copy of React stops the build', () => {
+  requireOneCopy(['index-aaaaaaaa.js', 'index-bbbbbbbb.js', 'vendor-react-aaaaaaaa.js', 'vendor-react-aaaaaaaa.js.map']);
+  assert.throws(() => requireOneCopy(['vendor-react-aaaaaaaa.js', 'vendor-react-bbbbbbbb.js']), /2 copies of vendor-react .*sameModuleRuntimePlugin/);
+});
+
+test('two builds share React only if both use the same helpers', async () => {
+  const { build } = await import('vite');
+  const names = async (code, plugins = []) => {
+    const { output } = await build({
+      configFile: false, logLevel: 'silent', root: path.dirname(new URL(import.meta.url).pathname.replace(/^\/(?=[A-Z]:)/i, '')),
+      plugins: [{ name: 'entry', resolveId: (id) => (id.startsWith('entry') ? '/app/src/main.tsx' : null), load: (id) => (id === '/app/src/main.tsx' ? code : null) }, ...plugins],
+      build: { write: false, rolldownOptions: { input: 'entry', output: { codeSplitting: { groups: [{ name: 'vendor-react', test: /node_modules[\\/]react[\\/]/ }] } } } },
+    });
+    return output.map((file) => file.fileName).filter((name) => name.includes('vendor-react'));
+  };
+  const plain = 'import { useState } from "react"; console.log(useState);', requires = `${plain} console.log(require);`;
+  const [other] = await names(requires);
+  assert.ok(other);
+  assert.notDeepEqual(await names(plain), [other], 'or the plugin is not needed any more');
+  assert.deepEqual(await names(plain, [sameModuleRuntimePlugin()]), [other]);
 });
 
 test('woff2OnlyFontsPlugin strips legacy .woff fallbacks from @fontsource stylesheets and leaves other CSS untouched', () => {

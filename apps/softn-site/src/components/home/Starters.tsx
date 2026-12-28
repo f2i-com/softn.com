@@ -1,6 +1,7 @@
 import starters from '../../../../../examples/offline-web-apps/catalog.json';
 import { exampleLinks } from '../../lib/examples';
 import { ChangeMenu } from './ChangeMenu';
+import { Picture } from './Picture';
 
 /** The other way to make an app: take one that already works. The picture runs it, as "Run it" does. */
 export function Starters() {
@@ -16,7 +17,7 @@ export function Starters() {
             const links = exampleLinks(`/examples/${app.file}.softn`, '/#offline-examples');
             return (
               <li key={app.id} className="starter">
-                <img src={`/examples/${app.file}.webp`} alt="" width="620" height="465" loading="lazy" decoding="async" />
+                <Picture src={`/examples/${app.file}.webp`} width={620} height={465} />
                 <div>
                   <h3>{app.name}</h3>
                   <p>{app.kind}</p>

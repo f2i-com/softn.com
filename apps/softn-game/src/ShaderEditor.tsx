@@ -7,7 +7,6 @@ import { createModel, createShader, defaultProgram, disposeObject, safeMipmaps, 
   type GameNode, type ShaderProgram, type SurfaceShader } from '@softn/game';
 import { StudioDialog } from './StudioDialog';
 import { TextureField } from './TextureField';
-import './program.css';
 
 // A contrasting studio wall makes the displacement at glass edges readable,
 // even in a preview containing only a single unlit object.

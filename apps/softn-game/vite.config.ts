@@ -4,7 +4,9 @@ import react from '@vitejs/plugin-react';
 import { coreWorkerAssetPlugin } from '../../scripts/build/core-worker-assets.mjs';
 import { containerRuntimeAssetPlugin } from '../../scripts/build/container-runtime-assets.mjs';
 import { scriptPolicyPlugin } from '../../scripts/build/script-policy.mjs';
-import { sharedRenderBuiltUrl, woff2OnlyFontsPlugin } from '../../scripts/build/shared-assets.mjs';
+import { pageStylesPlugin } from '../../scripts/build/page-styles.mjs';
+import { firstScreenPlugin, preloadPrimaryFontsPlugin } from '../../scripts/build/first-screen.mjs';
+import { sameModuleRuntimePlugin, sharedRenderBuiltUrl, woff2OnlyFontsPlugin } from '../../scripts/build/shared-assets.mjs';
 import { sharedChunkGroups } from '../../scripts/build/on-demand-chunks.mjs';
 import { buildSourcemaps } from '../../scripts/build/sourcemaps.mjs';
 
@@ -19,7 +21,7 @@ export default defineConfig({
   worker: { format: 'es' },
   resolve: { alias: { '@softn/game': gameSdk } },
   plugins: [
-    react(), gameRuntimePlugin(), woff2OnlyFontsPlugin(), coreWorkerAssetPlugin(),
+    react(), firstScreenPlugin('game'), preloadPrimaryFontsPlugin(), pageStylesPlugin(), gameRuntimePlugin(), woff2OnlyFontsPlugin(), sameModuleRuntimePlugin(), coreWorkerAssetPlugin(),
     containerRuntimeAssetPlugin(), scriptPolicyPlugin(),
   ],
   experimental: { renderBuiltUrl: sharedRenderBuiltUrl },

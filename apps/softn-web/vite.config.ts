@@ -8,6 +8,8 @@ import { gameRuntimePlugin, gameSdk } from '../../scripts/build/game-runtime.mjs
 import { retireServiceWorkersPlugin } from '../../scripts/dev/dev-service-worker.mjs';
 import { exampleBundlesPlugin } from '../../scripts/dev/example-bundles.mjs';
 import { scriptPolicyPlugin } from '../../scripts/build/script-policy.mjs';
+import { pageStylesPlugin } from '../../scripts/build/page-styles.mjs';
+import { firstScreenPlugin, preloadPrimaryFontsPlugin } from '../../scripts/build/first-screen.mjs';
 import { buildSourcemaps } from '../../scripts/build/sourcemaps.mjs';
 import { sharedRenderBuiltUrl, woff2OnlyFontsPlugin } from '../../scripts/build/shared-assets.mjs';
 import { devOnlyPublicPlugin } from '../../scripts/build/dev-only-public.mjs';
@@ -37,6 +39,10 @@ export default defineConfig({
     exampleBundlesPlugin(),
     woff2OnlyFontsPlugin(),
     react(),
+    // The start page before its script has arrived (scripts/build/first-screen.mjs).
+    firstScreenPlugin('runtime'),
+    preloadPrimaryFontsPlugin(),
+    pageStylesPlugin(),
     gameRuntimePlugin(),
     coreWorkerAssetPlugin(),
     containerRuntimeAssetPlugin(),

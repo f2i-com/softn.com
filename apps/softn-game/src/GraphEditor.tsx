@@ -12,7 +12,6 @@ import {
 import { NumberField } from './Fields';
 import { Player, type LogicPreview } from './Player';
 import { BlockFields, blockHeight, blockHints, blockKinds, blockTargets, menuGroups, newBlock } from './LogicBlocks';
-import './graph.css';
 
 type Point = { x: number; y: number };
 type Port = 'next' | 'otherwise';

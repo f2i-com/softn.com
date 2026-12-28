@@ -26,7 +26,6 @@ import works from '../../../examples/game-studio/Orbit-Works.zip?url';
 import courier from '../../../examples/game-studio/Sky-Courier.zip?url';
 import type { GameProject } from '@softn/game';
 import { StudioDialog } from './StudioDialog';
-import './import.css';
 
 export interface ImportChoice {
   kind: 'Blender' | 'Godot';

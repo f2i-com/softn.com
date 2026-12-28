@@ -5,6 +5,8 @@
  * for once the typing rests, in the same history entry, and the box is never
  * overwritten by its own search coming back in the address.
  */
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -161,11 +163,14 @@ describe('what a row says about where an app reaches', () => {
 });
 
 describe('the size of a picture', () => {
-  it('offers the two smaller copies of a picture the directory keeps', () => {
+  it('offers the smaller copies the directory makes of a picture, and never the whole of it', () => {
     expect(thumbSrcSet('/api/apps/snake/thumbnail?v=17')).toBe(
-      '/api/apps/snake/thumbnail?v=17&w=320 320w, /api/apps/snake/thumbnail?v=17&w=640 640w, /api/apps/snake/thumbnail?v=17 1280w',
+      [200, 320, 640, 960].map((w) => `/api/apps/snake/thumbnail.webp?v=17&w=${w} ${w}w`).join(', '),
     );
-    expect(thumbSrcSet('/api/apps/snake/thumbnail')).toContain('/api/apps/snake/thumbnail?w=320 320w');
+    expect(thumbSrcSet('/api/apps/snake/thumbnail')).toContain('/api/apps/snake/thumbnail.webp?w=320 320w');
+    // The widths are the server's: any other is answered with the whole picture.
+    const widths = /const WIDTHS = \[([\d, ]+)\]/.exec(readFileSync(resolve(__dirname, '../../softn-api/lib/http.php'), 'utf8'))![1].split(', ');
+    expect([...thumbSrcSet('/api/apps/snake/thumbnail')!.matchAll(/ (\d+)w/g)].map((m) => m[1])).toEqual(widths);
     act(() => root.render(<Thumb app={card('a', { thumbnail: '/api/apps/a/thumbnail?v=1', thumbnailKind: 'image' })} />));
     const img = container.querySelector('img')!;
     expect(img.getAttribute('src')).toBe('/api/apps/a/thumbnail?v=1');

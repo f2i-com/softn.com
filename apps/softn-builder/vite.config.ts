@@ -9,6 +9,8 @@ import { containerRuntimeAssetPlugin, sharedContainerPrecache } from '../../scri
 import { retireServiceWorkersPlugin } from '../../scripts/dev/dev-service-worker.mjs';
 import { exampleBundlesPlugin } from '../../scripts/dev/example-bundles.mjs';
 import { scriptPolicyPlugin } from '../../scripts/build/script-policy.mjs';
+import { pageStylesPlugin } from '../../scripts/build/page-styles.mjs';
+import { firstScreenPlugin, preloadPrimaryFontsPlugin } from '../../scripts/build/first-screen.mjs';
 import { buildSourcemaps } from '../../scripts/build/sourcemaps.mjs';
 import { sharedRenderBuiltUrl, woff2OnlyFontsPlugin } from '../../scripts/build/shared-assets.mjs';
 import { editorOnDemandGlobs, editorRuntimeCaching, sharedChunkGroups } from '../../scripts/build/on-demand-chunks.mjs';
@@ -32,6 +34,8 @@ export default defineConfig({
     exampleBundlesPlugin(),
     woff2OnlyFontsPlugin(),
     react(),
+    // The page before its script has arrived (scripts/build/first-screen.mjs). FormLogic frames this page without a bar.
+    ...(isTauri || env.VITE_FORMLOGIC_EDITOR === '1' ? [] : [firstScreenPlugin('builder'), preloadPrimaryFontsPlugin(), pageStylesPlugin()]),
     coreWorkerAssetPlugin(),
     containerRuntimeAssetPlugin(env.VITE_FORMLOGIC_EDITOR === '1'
       ? { env: { SOFTN_SHARED_CONTAINER_RUNTIME: '/hosted-runtime/assets/container-runtime/' } }

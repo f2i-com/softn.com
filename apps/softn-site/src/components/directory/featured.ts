@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { listApps, type AppCard as AppCardData } from '../../lib/api';
-import { chooseShelf } from './AppCard';
+import { chooseShelf, fetchLeadPicture } from './AppCard';
 
 /**
  * The featured shelf, as it was the last time the directory answered.
@@ -73,6 +73,23 @@ export function recallFeatured(): RememberedFeatured | null {
   }
 }
 
+const askForShelf = (signal?: AbortSignal): Promise<AppCardData[]> => listApps({ sort: 'runs', perPage: 48 }, signal).then((r) => chooseShelf(r.items));
+
+let ahead: Promise<AppCardData[]> | undefined;
+
+/**
+ * Asks for the shelf before there is a page to put it on, and then for its first picture. The front page is on the
+ * screen before its script takes it over, and that picture is the largest thing on it. The first `useFeaturedShelf`
+ * is given what was asked for here.
+ *
+ * Settles when the picture has been asked for, and at the latest after `longest` milliseconds.
+ */
+export function shelfAhead(): (longest: number) => Promise<void> {
+  ahead = askForShelf();
+  const asked = ahead.then(fetchLeadPicture, () => {});
+  return (longest) => Promise.race([asked, new Promise<void>((resolve) => window.setTimeout(resolve, longest))]);
+}
+
 /**
  * The featured shelf, put together by `chooseShelf` from the most played apps: as many as the directory gives at
  * once, so that the ones chosen by hand are among them.
@@ -91,10 +108,11 @@ export function useFeaturedShelf({ enabled = true, remember = false }: { enabled
   useEffect(() => {
     if (!enabled) return undefined;
     const ac = new AbortController();
-    listApps({ sort: 'runs', perPage: 48 }, ac.signal)
-      .then((r) => {
+    const shelf = ahead ?? askForShelf(ac.signal);
+    ahead = undefined;
+    shelf
+      .then((picked) => {
         if (ac.signal.aborted) return;
-        const picked = chooseShelf(r.items);
         setFeatured(picked);
         setSeenAt(null);
         if (remember && picked.length > 0) rememberFeatured(picked);

@@ -379,8 +379,8 @@ final class Apps
     // ── Presentation ───────────────────────────────────────────────────────
 
     /**
-     * Picture URLs are cached for ten minutes. A replacement can land
-     * within the same second as the last one, including on a Git push.
+     * Picture URLs are cached, those of a thumbnail for a day. A replacement can
+     * land within the same second as the last one, including on a Git push.
      * @param array<string, mixed> $row
      */
     public static function thumbnailUrl(array $row): string
@@ -1347,9 +1347,16 @@ final class Apps
         }
         foreach (glob("$dir/thumb.*") ?: [] as $old) if (basename($old) !== $file) @unlink($old);
         self::dropSmallPictures($dir, md5($bytes));
-        // Keep v= numeric, stable across catalogue refreshes and specific
-        // to the picture even if a slug is retired and later re-used.
-        return ['thumb' => $file, 'thumb_revision' => (int) hexdec(substr(hash('sha256', $bytes), 0, 13))];
+        return ['thumb' => $file, 'thumb_revision' => self::pictureRevision(hash('sha256', $bytes))];
+    }
+
+    /**
+     * What `v=` says of a picture with this digest. Numeric, stable across catalogue
+     * refreshes and specific to the picture even if a slug is retired and later re-used.
+     */
+    public static function pictureRevision(string $sha256): int
+    {
+        return (int) hexdec(substr($sha256, 0, 13));
     }
 
     public static function remove(string $slug): void { Catalog::remove($slug);
@@ -1468,16 +1475,24 @@ final class Apps
 
     // ── Images ─────────────────────────────────────────────────────────────
 
+    /** For a picture under an address of its own. */
+    private const KEPT = 'public, max-age=86400';
+
     public static function thumbnailResponse(string $slug, ?Request $req = null): Response
     {
         $row = self::row($slug);
         $dir = Catalog::path($slug);
         $cache = ['Cache-Control' => 'public, max-age=600'] + Response::USER_CONTENT;
-        // These two widths alone: any other would be one more file to make and keep for every app.
-        $width = match ($req?->query['w'] ?? null) { '320' => 320, '640' => 640, default => 0 };
+        $asked = $req?->query['w'] ?? null;
+        $width = is_string($asked) && in_array($asked, array_map('strval', Images::WIDTHS), true) ? (int) $asked : 0;
         foreach ([$row['thumb'], $row['icon']] as $file) {
             if (!self::servableImage($dir, $file)) continue;
-            return $width === 0 ? self::picture("$dir/$file", $cache, $req) : self::smallPicture($dir, $file, $width, $cache, $req);
+            // An address that names the picture by its digest is of this picture for good, and not of an icon in its
+            // place, nor of a file put here by hand since. A day and no longer: a picture that is taken down is gone
+            // from everybody's browser, and from a cache in front of the site, within one.
+            $named = ($req?->query['v'] ?? null) === (string) self::pictureRevision((string) hash_file('sha256', "$dir/$file"));
+            if ($width !== 0) return self::smallPicture($dir, $file, $width, $named, $cache, $req);
+            return self::picture("$dir/$file", ($named ? ['Cache-Control' => self::KEPT] : []) + $cache, $req);
         }
         return Response::bytes(self::placeholderSvg((string) $row['name'], $row['primary_color'] ?: null), 'image/svg+xml', $cache);
     }
@@ -1518,13 +1533,16 @@ final class Apps
      * it is work a stranger can ask for, and a site has only so many PHP processes.
      * Whoever comes meanwhile gets the picture itself, at once.
      *
+     * `$named` when the address is of this very picture: then the copy is kept for longer than
+     * the picture itself in its place, which this host may yet be able to make smaller.
+     *
      * @param array<string, string> $headers
      */
-    private static function smallPicture(string $dir, string $file, int $width, array $headers, ?Request $req): Response
+    private static function smallPicture(string $dir, string $file, int $width, bool $named, array $headers, ?Request $req): Response
     {
         $digest = (string) md5_file("$dir/$file");
-        $small = "$dir/backend-cache/picture-w$width-$digest.webp";
-        $sized = ['ETag' => "\"$digest-w$width\""] + $headers;
+        $small = "$dir/backend-cache/" . self::smallName($width, $digest);
+        $sized = ['ETag' => "\"$digest-w$width-q" . Images::QUALITY . '"'] + ($named ? ['Cache-Control' => self::KEPT] : []) + $headers;
         $headers = ['ETag' => "\"$digest\""] + $headers;
         if ((int) @filesize($small) > 0) return self::picture($small, $sized, $req);
         $lock = Images::canShrink() ? @fopen(Config::dataDir() . '/pictures.lock', 'c') : false;
@@ -1594,10 +1612,17 @@ final class Apps
         fclose($quiet);
     }
 
-    /** Remove an app's smaller pictures, all but those of the picture with this digest. */
+    /** The name says how good the copy is as well, so that a change of that makes them again. */
+    private static function smallName(int $width, string $digest): string
+    {
+        return "picture-w$width-q" . Images::QUALITY . "-$digest.webp";
+    }
+
+    /** Remove an app's smaller pictures, all but those made today of the picture with this digest. */
     private static function dropSmallPictures(string $dir, string $digest): void
     {
-        foreach (glob("$dir/backend-cache/picture-w*.webp") ?: [] as $old) if (!str_ends_with($old, "-$digest.webp")) @unlink($old);
+        $kept = array_map(static fn(int $width): string => self::smallName($width, $digest), Images::WIDTHS);
+        foreach (glob("$dir/backend-cache/picture-w*.webp") ?: [] as $old) if (!in_array(basename($old), $kept, true)) @unlink($old);
     }
 
     /**

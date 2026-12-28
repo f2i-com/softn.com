@@ -301,7 +301,7 @@ The website has them by default and loads one when an app needs it (`npm run dev
 | **v2 Web Containers** | [Web Containers guide](https://softn.com/docs/web-containers/) · [The browser an app is given](docs/engineering/WEB_CONTAINER_BROWSER.md) · [Architecture RFC](docs/rfcs/softn-v2-container.md) · [Showcase](examples/container-showcase) |
 | **Runtime Extensions** | [ZIPP Extensions architecture & licensing](docs/engineering/ZIPP_EXTENSIONS.md) · [Flash Arcade example](examples/flash-arcade) |
 | **App-Builder APIs** | [Platform capabilities (`softn:sqlite`, `softn:bundle`, `softn:apps`)](docs/engineering/APP-BUILDER-PLATFORM.md) · [Full-stack CRUD](examples/fullstack-crud) |
-| **Data & Loading** | [Builder data modeling](docs/engineering/BUILDER_DATA.md) · [Bundle loading](docs/engineering/BUNDLE_LOADING.md) · [Component loading](docs/engineering/COMPONENT_LOADING.md) · [Reopening local apps](docs/engineering/LOCAL_APP_REOPEN.md) |
+| **Data & Loading** | [Builder data modeling](docs/engineering/BUILDER_DATA.md) · [Bundle loading](docs/engineering/BUNDLE_LOADING.md) · [Component loading](docs/engineering/COMPONENT_LOADING.md) · [Site and app loading](docs/engineering/SITE_LOADING.md) · [Reopening local apps](docs/engineering/LOCAL_APP_REOPEN.md) |
 | **Hosting & FormLogic** | [Single-app](docs/engineering/SINGLE_APP_RUNTIME.md) · [Private PHP](docs/engineering/SINGLE_APP_PRIVATE.md) · [Rust host](apps/softn-host-rust/PRIVATE_BACKEND.md) · [FormLogic](docs/engineering/FORMLOGIC_INTEGRATION.md) |
 | **Local Speech & XDB** | [Local speech](docs/engineering/LOCAL_SPEECH.md) · [XDB crate notes](docs/engineering/xdb/README.md) · [ZIPP languages](docs/engineering/ZIPP_LANGUAGES.md) |
 

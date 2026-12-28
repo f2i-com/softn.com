@@ -7,6 +7,7 @@ import { cacheUncontrolledZippEngine } from '@softn/core/web-host';
 import '@softn/brand/fonts';
 import '@softn/brand/tokens.css';
 import '@softn/brand/bar.css';
+import '@softn/brand/picture.css';
 import App from './App';
 
 if (import.meta.env.PROD) cacheUncontrolledZippEngine('softn-full-engine');

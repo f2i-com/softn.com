@@ -45,7 +45,7 @@ import { dropMachineMaps, dropSourceMaps } from '../lib/build-paths.mjs';
 import { buildSite as buildDocs } from '../../docs/scripts/build-docs.mjs';
 import { repoRoot as root } from '../lib/paths.mjs';
 import { npmCommand } from '../lib/npm.mjs';
-import { collectSharedAssets, sharedNameOf } from './shared-assets.mjs';
+import { collectSharedAssets, requireOneCopy, sharedNameOf } from './shared-assets.mjs';
 import { placeSharedContainerRuntime } from './container-runtime-assets.mjs';
 import { configureSiteExtensions, stageSiteUpdates } from './site-extensions.mjs';
 import { stageEditorAssets } from './editor-assets.mjs';
@@ -1106,6 +1106,7 @@ for (const app of APPS) {
   if (extendedSite) stageSiteUpdates(root, outDir, runtime.url);
   // '' is the site's own build, at the root.
   const kept = collectSharedAssets(outDir, ['', ...[...APPS, PLAY].map((app) => app.into)], SHARED_ASSETS);
+  requireOneCopy(kept.names);
   if (!kept.names.some((name) => name.startsWith('zipp_wasm_bg-'))) throw new Error('No app shipped the ZIPP engine to share');
   if (!kept.names.some((name) => name.startsWith('core-runtime/'))) throw new Error("No app shipped core's workers to share");
   // Emit a compact manifest beside play/index.html so Pages::play() avoids per-request scandir()
@@ -1134,6 +1135,8 @@ for (const app of APPS) {
     legacyUiChunkUrl: legacyUiChunkName ? `${sharedBase}${legacyUiChunkName}` : null,
     fullEngineUrl: fullEngineName ? `${sharedBase}${fullEngineName}` : null,
     containerMountUrl: mountChunkName ? `${sharedBase}${mountChunkName}` : null,
+    // This player reads `needs` in its configuration (Pages::play).
+    takesNeeds: true,
   };
   fs.writeFileSync(path.join(outDir, PLAY.into, 'runtime-manifest.json'), JSON.stringify(playRuntimeManifest) + '\n');
   // Strip Vite build manifests from the assembled site root so workspace paths aren't deployed.

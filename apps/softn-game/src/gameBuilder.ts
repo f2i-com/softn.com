@@ -1,3 +1,5 @@
+import { prepareParts } from './laterPart';
+
 let loading: Promise<typeof import('./bundle')> | undefined;
 
 /** Play and export carry the game SDK as text, most of a megabyte. Fetch it when it is
@@ -15,16 +17,21 @@ export function prepareGameBuilder() {
   void gameBuilder().catch(() => {});
 }
 
+/** What Play needs first, then the tabs and dialogs that have not been opened. */
+function prepareAll() {
+  void gameBuilder().catch(() => {}).then(prepareParts);
+}
+
 /** Have it before Play is pressed, once the page has everything it shows. Returns how to call it off. */
 export function prepareWhenIdle() {
   let called = () => {};
   if ((navigator as { connection?: { saveData?: boolean } }).connection?.saveData) return called;
   const wait = () => {
     if (typeof requestIdleCallback === 'function') {
-      const id = requestIdleCallback(prepareGameBuilder);
+      const id = requestIdleCallback(prepareAll);
       called = () => cancelIdleCallback(id);
     } else {
-      const id = window.setTimeout(prepareGameBuilder, 3000);
+      const id = window.setTimeout(prepareAll, 3000);
       called = () => window.clearTimeout(id);
     }
   };

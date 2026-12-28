@@ -133,7 +133,8 @@ $routes = [
     ['DELETE', '#^/apps/([^/]+)$#', 'deleteApp'],
     ['GET', '#^/apps/([^/]+)/bundle(?:\.softn)?$#', 'bundle'],
     ['GET', '#^/apps/([^/]+)/([^/]+)\.softn$#', 'bundle'],
-    ['GET', '#^/apps/([^/]+)/thumbnail$#', 'thumbnail'],
+    // With the ending, a network in front of the site that keeps files by their name keeps the picture too.
+    ['GET', '#^/apps/([^/]+)/thumbnail(?:\.webp)?$#', 'thumbnail'],
     ['POST', '#^/apps/([^/]+)/thumbnail$#', 'setThumbnail'],
     ['GET', '#^/apps/([^/]+)/icon$#', 'icon'],
     ['GET', '#^/apps/([^/]+)/source$#', 'source'],
@@ -439,7 +440,7 @@ function handle(string $handler, array $args, Request $req): Response
                     'GET /api/apps/{slug}',
                     'GET /api/apps/{slug}/bundle.softn?v=&sha256=&download=1&client=1',
                     'ANY /api/apps/{slug}/backend/{path}  (multi-user ZIPP safe-sandbox backend when hosting is server or hybrid)',
-                    'GET /api/apps/{slug}/thumbnail?w=320|640',
+                    'GET /api/apps/{slug}/thumbnail.webp?w=200|320|640|960',
                     'GET /api/apps/{slug}/source?v=',
                     'GET /api/apps/{slug}/comments?page=',
                     'GET /api/apps/{slug}/rating',

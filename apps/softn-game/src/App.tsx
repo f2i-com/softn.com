@@ -5,7 +5,6 @@ import { BookOpen, Box, CheckCheck, ChevronDown, Code2, Database, Download, File
   Redo2, Rotate3d, PanelLeft, PanelRight, Folder, Save, Scaling, Square, TriangleAlert, Undo2, Workflow, X } from 'lucide-react';
 import { carryAttached, copyNodes, createAnimation, createFlatPiece, dropLinks, freeName, inspectModel, makeNode, parseOBJ, primitives, validateProject,
   removeMotionNode, unpackPrefab, type GameNode, type GameProject, type Primitive, type TerrainBrush, type Vec3 } from '@softn/game';
-import { PrefabLibrary } from './PrefabLibrary';
 import { butterflySource } from './butterfly';
 import { embedGltf } from './importModel';
 import { Menu } from './Menu';
@@ -14,7 +13,6 @@ import { ExamplesPanel, QuickExamples } from './ExamplesPanel';
 import type { GameExample } from './examples';
 import type { EditorHost } from './editorHost';
 import { Shortcuts } from './Shortcuts';
-import { GraphEditor } from './GraphEditor';
 import { projectFile } from './projectFile';
 import { gameBuilder, prepareGameBuilder, prepareWhenIdle } from './gameBuilder';
 import { parseGameProject, projectFromBundle } from './restore';
@@ -23,16 +21,13 @@ import { align, distribute } from './arrange';
 import { copyText, pasteText } from './clipboard';
 import { moveSteps, turnSteps, useEditorSettings } from './editorSettings';
 import { besideOthers } from './placement';
-import { SpriteEditor } from './SpriteEditor';
 import type { TileBrush } from './tilePaint';
 import { download, PreviewId, useProject } from './projectState';
-import { BackendEditor } from './BackendEditor';
 import { projectWithScreens } from './screens';
 import { firstFile, gameScript, gameSettings, madeInScripts, Script, scriptText, type Fault } from './Script';
 import { SeveralFields } from './SeveralFields';
 import { playProblems } from './projectChecks';
 import { PlayWarnings } from './PlayWarnings';
-import { NewScene } from './NewScene';
 import { useUndoKeys } from './undoKeys';
 import { Viewport, type KeptView, type Spot, type Stage, type Tool, type View } from './Viewport';
 import { initialGraphics, initialProfile, type GraphicsState } from './viewportGraphics';
@@ -40,10 +35,25 @@ import { Player, type GameState } from './Player';
 import type { LightHandle } from './LightingFields';
 import { Inspector } from './Inspector';
 import { HudOverlay, setHudPreview } from './HudOverlay';
-import { ProjectImport, type ImportChoice } from './ProjectImport';
+import type { ImportChoice } from './ProjectImport';
+import './prefabs.css';
+import './graph.css';
+import './spriteEditor.css';
+import './backend.css';
+import './newScene.css';
+import './import.css';
+import { laterPart } from './laterPart';
 
 const AgentPreview = lazy(() => import('./AgentPreview'));
 const StudioAgent = lazy(() => import('./StudioAgent'));
+// What is behind a tab or a menu. The page opens on the scene, with none of these on it.
+// Their styles are imported above, and by none of them: the editor's own come after (main.tsx), and are meant to win.
+const GraphEditor = laterPart('Logic', async () => (await import('./GraphEditor')).GraphEditor);
+const BackendEditor = laterPart('Backend', async () => (await import('./BackendEditor')).BackendEditor);
+const SpriteEditor = laterPart('the sprite editor', async () => (await import('./SpriteEditor')).SpriteEditor, true);
+const PrefabLibrary = laterPart('Prefabs', async () => (await import('./PrefabLibrary')).PrefabLibrary, true);
+const NewScene = laterPart('the starters', async () => (await import('./NewScene')).NewScene, true);
+const ProjectImport = laterPart('Import', async () => (await import('./ProjectImport')).ProjectImport, true);
 
 const tools = [
   ['select', MousePointer2, 'Select (Q)'], ['translate', Move, 'Move (W)'],

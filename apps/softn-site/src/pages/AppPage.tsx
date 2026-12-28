@@ -3,6 +3,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { ApiError, getApp, getRating, listApps, rate, recordRun, updateListing, type AppCard as AppCardData, type AppDetail, type Category, type Rating } from '../lib/api';
 import { savedKey } from '../lib/keyStore';
 import { launchApp } from '../lib/launch';
+import { playAheadProps, playAheadWhenIdle } from '../lib/playAhead';
 import { formatBytes, formatCount, formatDate, timeAgo } from '../lib/format';
 import { runtimeAppUrl } from '../lib/appUrls';
 import { backendName, ownServer, trustLine, usesHostedService } from '../lib/trust';
@@ -309,6 +310,10 @@ function AppPageContent({ slug, categories, route }: AppPageProps): React.ReactE
   // Go, and count the run on the way out. The count is best effort and is
   // not waited for: a directory that is not answering must not stand between
   // someone and the app.
+  const playsHere = app && !app.external ? app.slug : null;
+  const appSize = app?.size ?? 0;
+  useEffect(() => (playsHere ? playAheadWhenIdle({ slug: playsHere, size: appSize }) : undefined), [playsHere, appSize]);
+
   const play = () => {
     if (!app) return;
     launchApp(app);
@@ -459,6 +464,7 @@ function AppPageContent({ slug, categories, route }: AppPageProps): React.ReactE
                 <a
                   className="cta cta-primary app-play"
                   href={runUrl(app.slug)}
+                  {...playAheadProps(app)}
                   onClick={(e) => {
                     if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
                     e.preventDefault();

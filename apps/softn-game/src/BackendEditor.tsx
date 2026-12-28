@@ -6,7 +6,6 @@ import { hostedContainerOptions } from '@softn/runtime-shell/containerHost';
 import { starterCode } from './projectFile';
 import { download, PreviewId, previewStorage } from './projectState';
 import { SourceEditor } from './SourceEditor';
-import './backend.css';
 
 const scoreScript = starterCode.replace(/export function win\(game\) \{[\s\S]*$/, gameScoreHook);
 

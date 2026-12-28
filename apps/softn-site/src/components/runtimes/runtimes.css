@@ -79,6 +79,10 @@
   width: 4.5rem;
   height: 4.5rem;
 }
+/* The wheel goes round the Play button, which is where it would be otherwise. */
+.demo-start[data-waiting]::before {
+  width: 5.75rem;
+}
 .demo-start:focus-visible {
   outline-offset: -4px;
   border-radius: 0.75rem;

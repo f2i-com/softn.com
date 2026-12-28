@@ -1,7 +1,9 @@
 import React from 'react';
+import { usePicture } from '@softn/brand';
 import { thumbSrcSet } from '@softn/bundle-format/links';
 import type { AppCard as AppCardData, Category } from '../../lib/api';
 import { recordRun } from '../../lib/api';
+import { playAheadProps } from '../../lib/playAhead';
 import { runtimeAppUrl } from '../../lib/appUrls';
 import { formatCount, runsLabel } from '../../lib/format';
 import { ExternalGlyph, PlayGlyph } from '../glyphs';
@@ -15,6 +17,7 @@ const CARD_SIZES = '(max-width: 480px) 84px, 108px';
  * app's own colour; an app with neither gets its initial on that colour, so
  * a grid of them still reads as a shelf of apps and not a shelf of holes.
  * `sizes` says how wide the frame is, so that the browser can take a copy to fit.
+ * A wheel turns in the frame until the picture is there.
  */
 export function Thumb({ app, className = '', loading = 'lazy', priority = false, sizes = CARD_SIZES }: {
   app: Pick<AppCardData, 'name' | 'primary' | 'thumbnail' | 'thumbnailKind'>;
@@ -23,15 +26,20 @@ export function Thumb({ app, className = '', loading = 'lazy', priority = false,
   priority?: boolean;
   sizes?: string;
 }): React.ReactElement {
-  const [failedUrl, setFailedUrl] = React.useState<string>();
+  // The smaller copies first, then the picture itself, then the letter.
+  const [lost, setLost] = React.useState<{ url: string; copies: boolean }>();
+  const { waiting, img } = usePicture(app.thumbnail, priority);
+  const failed = lost?.url === app.thumbnail ? lost : undefined;
   const ground = { background: app.primary ?? '#2a3040' };
-  if (app.thumbnail && app.thumbnail !== failedUrl && (app.thumbnailKind === 'image' || app.thumbnailKind === 'icon')) {
+  if (app.thumbnail && failed?.copies !== false && (app.thumbnailKind === 'image' || app.thumbnailKind === 'icon')) {
     const isIcon = app.thumbnailKind === 'icon';
-    const srcSet = isIcon ? undefined : thumbSrcSet(app.thumbnail);
+    const srcSet = isIcon || failed ? undefined : thumbSrcSet(app.thumbnail);
     return (
-      <div className={`thumb thumb-${app.thumbnailKind} ${className}`} style={ground}>
+      <div className={`thumb thumb-${app.thumbnailKind} ${className}`} style={ground} data-waiting={waiting ? (priority ? 'already' : '') : undefined}>
         {/* The set before the address: WebKit starts on `src` as soon as it is there. */}
         <img
+          key={String(Boolean(failed))}
+          {...img}
           {...(srcSet ? { sizes, srcSet } : {})}
           src={app.thumbnail}
           alt=""
@@ -40,7 +48,7 @@ export function Thumb({ app, className = '', loading = 'lazy', priority = false,
           loading={priority ? 'eager' : loading}
           {...(priority ? ({ fetchpriority: 'high' } as Record<string, string>) : {})}
           decoding="async"
-          onError={() => setFailedUrl(app.thumbnail)}
+          onError={() => setLost({ url: app.thumbnail, copies: Boolean(srcSet) })}
         />
       </div>
     );
@@ -79,7 +87,7 @@ function PlayLink({ app, className, children }: { app: AppCardData; className: s
     );
   }
   return (
-    <a className={className} href={runtimeAppUrl(app.slug)} onClick={() => void recordRun(app.slug)} aria-label={`Play ${app.name}`}>
+    <a className={className} href={runtimeAppUrl(app.slug)} onClick={() => void recordRun(app.slug)} aria-label={`Play ${app.name}`} {...playAheadProps(app)}>
       {children}
     </a>
   );
@@ -279,7 +287,7 @@ export function FeaturedSkeleton(): React.ReactElement {
     <div className="featured" aria-hidden="true">
       <p className="featured-heading">Featured apps</p>
       <div className="featured-lead featured-skeleton">
-        <div className="thumb" />
+        <div className="thumb" data-waiting="" />
         <div className="featured-body" />
       </div>
       <div className="featured-picks">
@@ -295,6 +303,20 @@ export function FeaturedSkeleton(): React.ReactElement {
 
 /** How wide the shelf's first picture is: the page on a phone, and its half of it where the box stands beside it. */
 const LEAD_SIZES = '(max-width: 979px) 100vw, 50vw';
+
+/** Has the browser fetch the shelf's first picture, in the size the shelf will ask for, before the shelf is drawn. */
+export function fetchLeadPicture(shelf: AppCardData[]): void {
+  const lead = shelfApps(shelf)[0];
+  if (!lead?.thumbnail || lead.thumbnailKind === 'placeholder') return;
+  const picture = new Image();
+  picture.setAttribute('fetchpriority', 'high');
+  const srcSet = lead.thumbnailKind === 'image' ? thumbSrcSet(lead.thumbnail) : undefined;
+  if (srcSet) {
+    picture.sizes = LEAD_SIZES;
+    picture.srcset = srcSet;
+  }
+  picture.src = lead.thumbnail;
+}
 
 /** A featured app, its picture as it is, and up to four more, each with its own Play. */
 export function Featured({ apps, categories }: { apps: AppCardData[]; categories: Category[] }): React.ReactElement | null {

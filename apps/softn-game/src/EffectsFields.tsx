@@ -5,8 +5,13 @@ import { surfaceFields, surfaceKinds, surfaceLooks, clipLength, createAnimation,
   type AnimationSettings, type GameNode, type SurfaceShader, type Vec3 } from '@softn/game';
 import { ColorField, NumberField, Slider, Vector } from './Fields';
 import { useAnimationCursor } from './Timeline';
-import { ShaderEditor } from './ShaderEditor';
-import { MaterialEditor } from './MaterialEditor';
+import { laterPart } from './laterPart';
+// The styles of the two dialogs below, ahead of the editor's own (App.tsx).
+import './program.css';
+import './material.css';
+
+const ShaderEditor = laterPart('the GLSL editor', async () => (await import('./ShaderEditor')).ShaderEditor, true);
+const MaterialEditor = laterPart('the material nodes', async () => (await import('./MaterialEditor')).MaterialEditor, true);
 
 interface Props {
   node: GameNode;

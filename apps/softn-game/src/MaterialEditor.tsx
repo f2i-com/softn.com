@@ -9,7 +9,6 @@ import { TextureField } from './TextureField';
 import { mountShaderPreview, noPreview } from './ShaderEditor';
 import { StudioDialog } from './StudioDialog';
 import { useDialogUndo } from './undoKeys';
-import './material.css';
 
 interface Draft extends Pick<ShaderProgram, 'texture'|'maps'> { graph: MaterialGraph }
 interface Props { node: GameNode; apply: (shader: SurfaceShader) => boolean; cancel: () => void }

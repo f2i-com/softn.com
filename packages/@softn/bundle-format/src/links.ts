@@ -10,14 +10,18 @@
  */
 
 /**
- * The two smaller copies the directory keeps of a picture, and the picture
- * itself, which is up to 1280 wide. Only for the directory's own pictures: any
- * other address is a file nobody made smaller copies of.
+ * The smaller copies the directory makes of a picture (`Images::WIDTHS` in
+ * apps/softn-api/lib/http.php), under a name that ends as a picture's does:
+ * Cloudflare and its like keep files by their ending and pass the rest on to
+ * the site. The picture itself is not among them. Every phone and most laptops
+ * have two or three pixels to one of the page's, and were sent it: 300 KB
+ * where the widest copy is 60. Only for the directory's own pictures: any other
+ * address is a file nobody made smaller copies of.
  */
 export function thumbSrcSet(url: string): string | undefined {
-  if (!/^\/api\/apps\/[^/?#]+\/thumbnail(?:\?[^#]*)?$/.test(url)) return undefined;
-  const sized = (width: number) => `${url}${url.includes('?') ? '&' : '?'}w=${width} ${width}w`;
-  return `${sized(320)}, ${sized(640)}, ${url} 1280w`;
+  const [, address, query] = /^(\/api\/apps\/[^/?#]+\/thumbnail)(?:\?([^#]*))?$/.exec(url) ?? [];
+  if (!address) return undefined;
+  return [200, 320, 640, 960].map((width) => `${address}.webp?${query ? query + '&' : ''}w=${width} ${width}w`).join(', ');
 }
 
 export type IdeaKind = 'app' | 'game';

@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 
 const origin = process.env.SOFTN_E2E_URL || 'http://127.0.0.1:1421';
 const output = fileURLToPath(new URL('../../apps/softn-site/src/previews/formats/', import.meta.url));
-const MAX_BYTES = 60_000;
+const MAX_BYTES = 40_000;
 
 /** For the front page: the part of the demo's own screen that says what it is, 4 by 3, in CSS pixels. */
 const CARDS = {
@@ -35,7 +35,7 @@ try {
       const context = canvas.getContext('2d');
       context.imageSmoothingQuality = 'high';
       context.drawImage(image, x, y, w, h, 0, 0, canvas.width, canvas.height);
-      for (let quality = 0.86; ; quality -= 0.06) {
+      for (let quality = 0.6; ; quality -= 0.06) {
         const blob = await canvas.convertToBlob({ type: 'image/webp', quality });
         if (blob.size > max && quality > 0.3) continue;
         const bytes = new Uint8Array(await blob.arrayBuffer());

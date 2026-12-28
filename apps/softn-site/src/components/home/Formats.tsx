@@ -1,4 +1,5 @@
 import { RUNTIME_EXTENSIONS_GUIDE_HREF } from '../../lib/guides';
+import { Picture } from './Picture';
 
 // Taken from the running demos by scripts/build/capture-format-pictures.mjs.
 const pictures = import.meta.glob<string>('../../previews/formats/card-*.webp', { eager: true, import: 'default', query: '?url' });
@@ -27,7 +28,7 @@ export function Formats() {
           {FORMATS.map(({ id, picture, name, line, href }) => (
             <li key={name} id={id}>
               <a href={href}>
-                <img src={pictures[`../../previews/formats/card-${picture}.webp`]} alt="" width="480" height="360" loading="lazy" decoding="async" />
+                <Picture src={pictures[`../../previews/formats/card-${picture}.webp`]} width={480} height={360} />
                 <strong>{name}</strong>
                 <span>{line}</span>
               </a>

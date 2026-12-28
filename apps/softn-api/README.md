@@ -753,11 +753,17 @@ changes even if two replacements arrive within the same second.
 
 ### Smaller pictures
 
-`GET /api/apps/{slug}/thumbnail` with `w=320` or `w=640` answers with a WebP
-that many pixels wide. PHP's GD makes it the first time it is asked for and it
-is kept as `backend-cache/picture-w<width>-<digest>.webp` in the app's folder,
-where it goes when the picture is replaced or the app is removed, and is in no
-export. The 35 demo pictures come to 2,816 KB, 798 KB at 640 and 284 KB at 320.
+`GET /api/apps/{slug}/thumbnail.webp` with `w=200`, `320`, `640` or `960`
+answers with a WebP that many pixels wide, at quality 60. PHP's GD makes it the
+first time it is asked for. It is kept in the app's folder as
+`backend-cache/picture-w<width>-q<quality>-<digest>.webp`, where it goes when the
+picture is replaced or the app is removed, and is in no export. The pictures of
+45 apps come to 5,927 KB, and their copies to 1,594 KB at 960, 967 KB at 640,
+331 KB at 320 and 158 KB at 200.
+
+The address works without the `.webp` as well. The ending is there for a network
+in front of the site: Cloudflare keeps files by their ending. An address whose
+`v` is the picture's own, as in the `thumbnail` the API gives, is kept for a day.
 
 The picture itself is sent when it is no wider than that, when it is an SVG, a
 GIF, an animated PNG or WebP, or a photo its Exif shows turned, and when the
@@ -1054,7 +1060,7 @@ push can be here.
 | `GET /api/apps` | Search and browse. `q=`, `category=`, `tag=`, `author=`, `cap=nonet\|none\|storage\|worker`, `sort=trending\|newest\|top\|remixed\|runs\|name`, `page=`, `perPage=` |
 | `GET /api/apps/{slug}` | One listing, with its versions |
 | `GET /api/apps/{slug}/bundle.softn` | The bundle. `v=` picks a version, `sha256=` pins its digest (a 404 when the version's bytes are no longer those), `download=1` sends it as an attachment. Carries an `ETag` and answers `If-None-Match` with a 304; `HEAD` gives the headers alone. See "Caching a bundle" |
-| `GET /api/apps/{slug}/thumbnail`, `/icon` | Pictures. `w=320` or `w=640` asks for the thumbnail that many pixels wide; any other value is ignored. See [Smaller pictures](#smaller-pictures). The URLs carry an opaque `?v=` cache key because pictures are cached for ten minutes. The server sends `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; sandbox` and `X-Content-Type-Options: nosniff` to prevent active content on the site's origin. |
+| `GET /api/apps/{slug}/thumbnail`, `/icon` | Pictures. `thumbnail.webp` with `w=200`, `320`, `640` or `960` asks for the thumbnail that many pixels wide; any other value is ignored. See [Smaller pictures](#smaller-pictures). The URLs carry an opaque `?v=` cache key because pictures are cached: a thumbnail asked for with its own key for a day, anything else for ten minutes. The server sends `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; sandbox` and `X-Content-Type-Options: nosniff` to prevent active content on the site's origin. |
 | `GET /api/apps/{slug}/source` | The bundle's source files, for the app page's viewer |
 | `GET /api/apps/{slug}/comments`, `/rating` | Comments (paged) and the rating summary |
 | `GET /api/categories` | Categories with counts. The site-owned ones (Games, Examples, …) are refreshed on every request so renamed core categories reach existing directories |

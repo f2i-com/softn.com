@@ -15,6 +15,7 @@
     "./bar.css": "./src/bar.css",
     "./menu.css": "./src/menu.css",
     "./make-box.css": "./src/make-box.css",
+    "./picture.css": "./src/picture.css",
     "./fonts": "./src/fonts.ts",
     "./package.json": "./package.json"
   },

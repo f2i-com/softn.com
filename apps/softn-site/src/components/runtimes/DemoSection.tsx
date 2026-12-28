@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
 import { flushSync } from 'react-dom';
+import { usePicture } from '@softn/brand';
 import { exampleLinks } from '../../lib/examples';
 import { replaceQueryValue } from '../../lib/router';
 import { RUNTIME_EXTENSIONS_GUIDE_HREF } from '../../lib/guides';
@@ -18,6 +19,8 @@ export function DemoSection({ group, autoPlay }: { group: DemoGroup; autoPlay?: 
     return demos.find((demo) => demo.id === id);
   });
   const [demo, setDemo] = useState(asked ?? demos[0]);
+  const still = pictures[`../../previews/formats/stage-${demo.id}.webp`];
+  const { waiting, img } = usePicture(still);
   const [full, setFull] = useState(false);
   // A demo somebody followed a link to starts by itself (unless motion or data is to be saved); the others wait to be pressed.
   const app = useInlineApp(group, demo, autoPlay ?? (asked ? undefined : false));
@@ -98,8 +101,8 @@ export function DemoSection({ group, autoPlay }: { group: DemoGroup; autoPlay?: 
                   )}
                 </div>
               ) : (
-                <button type="button" className="demo-screen demo-start" onClick={() => play(app.start)} aria-label={'Play ' + demo.name}>
-                  <img src={pictures[`../../previews/formats/stage-${demo.id}.webp`]} alt=""
+                <button type="button" className="demo-screen demo-start" onClick={() => play(app.start)} aria-label={'Play ' + demo.name} data-waiting={waiting ? '' : undefined}>
+                  <img {...img} src={still} alt=""
                     width={demo.size?.[0] ?? 979} height={demo.size?.[1] ?? 558} decoding="async" loading="lazy" />
                   <span className="round-play"><PlayGlyph size={28} /></span>
                 </button>

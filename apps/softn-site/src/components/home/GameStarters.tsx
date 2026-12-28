@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { usePicture } from '@softn/brand';
 import { useDemoVisibility } from './useDemoPlayback';
 import starters from '../../../../../examples/game-studio/starters.json';
 import { GAME_HREF, STUDIO_HREF } from '../../lib/appUrls';
@@ -16,6 +17,8 @@ export function GamePoster({ file, name, runtime, enabled = false }: { file: str
   const video = useRef<HTMLVideoElement>(null);
   const [showClip, setShowClip] = useState(false);
   const clip = clips['../../previews/' + file + '.mp4'];
+  const still = stills['../../previews/' + file + '.webp'];
+  const { waiting, img } = usePicture(still);
   useEffect(() => {
     const player = video.current;
     if (!player || !clip || !visible || !enabled) return;
@@ -25,8 +28,8 @@ export function GamePoster({ file, name, runtime, enabled = false }: { file: str
     return () => player.pause();
   }, [clip, visible, enabled]);
   return (
-    <a ref={stageRef} className="game-poster" href={runtime} aria-label={'Play ' + name}>
-      <img src={stills['../../previews/' + file + '.webp']}
+    <a ref={stageRef} className="game-poster" href={runtime} aria-label={'Play ' + name} data-waiting={waiting ? '' : undefined}>
+      <img {...img} src={still}
         loading="lazy" decoding="async" width="512" height="288" alt="" />
       {clip && <video ref={video} muted loop playsInline preload="none" aria-hidden="true"
         onPlaying={() => setShowClip(true)} onError={() => setShowClip(false)} data-ready={showClip} />}

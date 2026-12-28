@@ -4,6 +4,7 @@ import { vi } from 'vitest';
 import { createProject, makeNode, type GameNode, type GameProject } from '@softn/game';
 import type { App } from '../src/App';
 import { Editor } from '../src/Editor';
+import { prepareParts } from '../src/laterPart';
 
 export const draftKey = 'softn.game.project.v1';
 
@@ -31,6 +32,8 @@ export const autosave = () => act(async () => { await new Promise(resolve => set
 
 /** Mount one editor. Two of them share this window's storage, like two tabs. */
 export async function openEditor(props: Parameters<typeof App>[0] = {}) {
+  // As in a page that has been open for a moment. What is seen before that is in laterPart.test.tsx.
+  await prepareParts();
   const host = document.createElement('div');
   document.body.append(host);
   const root = createRoot(host);

@@ -5,7 +5,6 @@ import { checkModelBudget, createPrefab, createRagdoll, instantiatePrefab, syncP
 import { StudioDialog } from './StudioDialog';
 import { Vector } from './Fields';
 import { download } from './projectState';
-import './prefabs.css';
 
 export function PrefabLibrary({project,selected,also=[],change,choose,cancel}:{
   project:GameProject; selected?:GameNode; also?:GameNode[]; change:(data:Partial<GameProject>)=>boolean;

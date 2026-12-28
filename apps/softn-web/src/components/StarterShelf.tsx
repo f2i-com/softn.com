@@ -1,3 +1,4 @@
+import { usePicture } from '@softn/brand';
 import { ChangeMenu, type ChangeWay } from '@softn/runtime-shell/MenuButton';
 import { useOnline } from './useOnline';
 import { productUrls } from '../lib/siteUrls';
@@ -20,6 +21,15 @@ function editorOf(way: ChangeWay, bundle: string, game?: string): string {
   return url.href;
 }
 
+function StarterPicture({ src }: { src: string }) {
+  const { waiting, img } = usePicture(src);
+  return (
+    <span className="softn-starter-picture" data-waiting={waiting ? '' : undefined}>
+      <img {...img} src={src} alt="" decoding="async" />
+    </span>
+  );
+}
+
 // These are the landing page's own local examples.
 export default function StarterShelf({ onOpen, compact = false }: { onOpen: (path: string) => void; compact?: boolean }) {
   if (!useOnline()) return null;
@@ -32,7 +42,7 @@ export default function StarterShelf({ onOpen, compact = false }: { onOpen: (pat
         return (
           <article className="softn-starter" data-game={Boolean(game)} key={file}>
             <button type="button" onClick={() => onOpen(bundle)} aria-label={`${game ? 'Play' : 'Run'} ${name}`}>
-              <img src={image} alt="" decoding="async" />
+              <StarterPicture src={image} />
               <span>
                 <strong>{name}</strong>
                 <span className="softn-starter-detail">{detail}</span>

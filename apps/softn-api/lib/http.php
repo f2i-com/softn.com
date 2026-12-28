@@ -1236,6 +1236,11 @@ final class Images
         }
     }
 
+    /** The widths a picture is copied to: any other would be one more file to make and keep for every app. */
+    public const WIDTHS = [200, 320, 640, 960];
+    /** How good the copies are, of 100. Beside the picture itself it does not show; 80 took half as much again. */
+    public const QUALITY = 60;
+
     /** Whether this host can make smaller copies of pictures: PHP's GD with WebP, neither function disabled. */
     public static function canShrink(): bool
     {
@@ -1303,7 +1308,7 @@ final class Images
         imagecopyresampled($to, $from, 0, 0, 0, 0, $width, $height, imagesx($from), imagesy($from));
         unset($from);
         ob_start();
-        $made = @imagewebp($to, null, 80);
+        $made = @imagewebp($to, null, self::QUALITY);
         $out = (string) ob_get_clean();
         return $made ? $out : '';
     }

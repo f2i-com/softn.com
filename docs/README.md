@@ -106,7 +106,7 @@ Each is a WebP of at most 40 KB, and each has `alt` text that says what it shows
 
 | Note | Subject |
 | --- | --- |
-| `engineering/BUNDLE_LOADING.md`, `COMPONENT_LOADING.md`, `LOCAL_APP_REOPEN.md` | How bundles and components are loaded and reopened |
+| `engineering/BUNDLE_LOADING.md`, `COMPONENT_LOADING.md`, `SITE_LOADING.md`, `LOCAL_APP_REOPEN.md` | How bundles, components and the site's pages are loaded, and how an app is reopened |
 | `engineering/BUILDER_DATA.md` | Builder collections, relationships and record references |
 | `engineering/SINGLE_APP_RUNTIME.md`, `SINGLE_APP_PRIVATE.md` | Hosting one app on its own, static or PHP-served (copied into those archives as `DEPLOYMENT.md`) |
 | `engineering/DESKTOP_APPS.md` | The Tauri desktop apps and the shared bundle workflow |

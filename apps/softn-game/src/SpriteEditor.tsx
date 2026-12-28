@@ -8,7 +8,6 @@ import { NumberField } from './Fields';
 import { StudioDialog } from './StudioDialog';
 import { lineOfCells } from './tilePaint';
 import { useDialogUndo } from './undoKeys';
-import './spriteEditor.css';
 
 type Sheets = Record<string, SpriteSheet>;
 type Tool = 'draw' | 'erase' | 'fill' | 'pick';

@@ -192,6 +192,8 @@ test('syncExtensions stages signed offline pack atomically, detects tamper, and 
     assert.equal(fs.existsSync(path.join(outDir, 'catalogue.json')), true);
     assert.equal(fs.existsSync(path.join(outDir, 'LICENSE-RUNTIMES.txt')), true);
     assert.equal(checkStagedExtensions(outDir, lockPath).ok, true);
+    // Dated by its packs: staged again on another day, it is the same file.
+    assert.equal(res.catalogue.generatedAt, '2026-12-09T00:00:00Z');
 
     // Tampering with staged adapter is caught by --check
     const adapterPath = path.join(outDir, 'zipp-dotnet', '0.1.0', 'adapters', 'softn-adapter.js');

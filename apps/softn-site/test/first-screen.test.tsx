@@ -30,6 +30,7 @@ import { STUDIO_HREF, WEB_HREF } from '../src/lib/appUrls';
 import { HomePage } from '../src/pages/HomePage';
 import { DirectoryPage } from '../src/pages/DirectoryPage';
 import { chooseShelf, shelfApps, Thumb } from '../src/components/directory/AppCard';
+import { Picture } from '../src/components/home/Picture';
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -110,6 +111,68 @@ describe('the front page', () => {
     expect(container.querySelector('.thumb-letter')?.textContent).toBe('A');
     act(() => root.render(<Thumb app={{ ...app, thumbnail: '/new.png' }} />));
     expect(container.querySelector('img')?.getAttribute('src')).toBe('/new.png');
+  });
+
+  it('tries the picture itself where its smaller copies cannot be had, and then the letter', () => {
+    const app = card('alpha', { thumbnailKind: 'image', thumbnail: '/api/apps/alpha/thumbnail?v=1' });
+    act(() => root.render(<Thumb app={app} />));
+    const picture = () => container.querySelector('img');
+    expect(picture()?.hasAttribute('srcset')).toBe(true);
+    act(() => { picture()!.dispatchEvent(new Event('error')); });
+    expect(picture()?.hasAttribute('srcset')).toBe(false);
+    expect(picture()?.getAttribute('src')).toBe(app.thumbnail);
+    act(() => { picture()!.dispatchEvent(new Event('error')); });
+    expect(container.querySelector('.thumb-letter')?.textContent).toBe('A');
+  });
+
+  it('turns a wheel in the frame of a picture until it is there', () => {
+    const app = card('alpha', { thumbnailKind: 'image', thumbnail: '/api/apps/alpha/thumbnail?v=1' });
+    const frame = () => container.querySelector('.thumb')!;
+    act(() => root.render(<Thumb app={app} />));
+    expect(frame().hasAttribute('data-waiting')).toBe(true);
+    act(() => { container.querySelector('img')!.dispatchEvent(new Event('load')); });
+    expect(frame().hasAttribute('data-waiting')).toBe(false);
+    act(() => root.render(<Thumb app={{ ...app, thumbnail: '/api/apps/alpha/thumbnail?v=2' }} />));
+    expect(frame().hasAttribute('data-waiting')).toBe(true);
+    act(() => root.render(<Thumb app={{ ...app, thumbnailKind: 'placeholder' }} />));
+    expect(frame().hasAttribute('data-waiting')).toBe(false);
+  });
+
+  it('turns the wheel near the screen only, and not for a picture that cannot be had', () => {
+    let seen: (entries: { isIntersecting: boolean }[]) => void = () => {};
+    const disconnect = vi.fn();
+    vi.stubGlobal('IntersectionObserver', class { constructor(told: typeof seen) { seen = told; } observe() {} disconnect = disconnect; });
+    try {
+      act(() => root.render(<Picture src="/far-down.webp" width={4} height={3} />));
+      const frame = container.querySelector('.picture')!;
+      const waits = [frame.hasAttribute('data-waiting')];
+      for (const isIntersecting of [true, false, true]) {
+        act(() => seen([{ isIntersecting }]));
+        waits.push(frame.hasAttribute('data-waiting'));
+      }
+      expect(waits).toEqual([false, true, false, true]);
+      disconnect.mockClear();
+      act(() => { container.querySelector('img')!.dispatchEvent(new Event('error')); });
+      expect([frame.hasAttribute('data-waiting'), disconnect.mock.calls.length]).toEqual([false, 1]);
+      // The first picture of a page is on the screen: its wheel does not wait to be told so.
+      act(() => root.render(<Thumb priority app={card('alpha', { thumbnailKind: 'image', thumbnail: '/first.png' })} />));
+      expect(container.querySelector('.thumb')!.getAttribute('data-waiting')).toBe('already');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('turns no wheel for a picture that was there before the page was taken over', () => {
+    const complete = vi.spyOn(HTMLImageElement.prototype, 'complete', 'get').mockReturnValue(true);
+    const wide = vi.spyOn(HTMLImageElement.prototype, 'naturalWidth', 'get').mockReturnValue(640);
+    act(() => root.render(<Thumb app={card('alpha', { thumbnailKind: 'image', thumbnail: '/there.png' })} />));
+    expect(container.querySelector('.thumb')!.hasAttribute('data-waiting')).toBe(false);
+    // Gone wrong before that: complete, and nothing of it to see.
+    wide.mockReturnValue(0);
+    act(() => root.render(<Thumb key="other" app={card('beta', { thumbnailKind: 'image', thumbnail: '/not-there.png' })} />));
+    expect(container.querySelector('.thumb')!.hasAttribute('data-waiting')).toBe(true);
+    complete.mockRestore();
+    wide.mockRestore();
   });
 
   it('has one bar, and the first screen’s own places to go', async () => {

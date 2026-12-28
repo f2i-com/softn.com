@@ -163,15 +163,36 @@ export function useRegisterSW() {
   return `import { useCallback, useEffect, useRef, useState } from 'react';
 const SW_URL = ${JSON.stringify(`${base}sw.js`)};
 const SCOPE = ${JSON.stringify(base)};
+// Installing downloads the application for use offline, some megabytes beside what the page itself needed. So the
+// page comes first: it has loaded, a few seconds have gone by and the browser has nothing to do. Somebody who has
+// asked the browser to save data is not sent them unasked; an application they have installed is kept up to date.
+function whenQuiet(task) {
+  let timer = 0, idle = 0;
+  const settle = () => {
+    timer = setTimeout(() => {
+      if (window.requestIdleCallback) idle = window.requestIdleCallback(task, { timeout: 10000 });
+      else task();
+    }, 3000);
+  };
+  if (document.readyState === 'complete') settle();
+  else window.addEventListener('load', settle, { once: true });
+  return () => {
+    window.removeEventListener('load', settle);
+    clearTimeout(timer);
+    if (idle) window.cancelIdleCallback(idle);
+  };
+}
+const unasked = () => !navigator.serviceWorker.controller && navigator.connection?.saveData === true
+  && !window.matchMedia('(display-mode: standalone)').matches;
 export function useRegisterSW(options = {}) {
   const needRefresh = useState(false), offlineReady = useState(false);
   const [, setNeedRefresh] = needRefresh, [, setOfflineReady] = offlineReady;
   const registration = useRef(null), latest = useRef(options);
   latest.current = options;
   useEffect(() => {
-    if (import.meta.env.DEV || !('serviceWorker' in navigator)) return;
+    if (import.meta.env.DEV || !('serviceWorker' in navigator) || unasked()) return;
     let live = true;
-    navigator.serviceWorker.register(SW_URL, { scope: SCOPE }).then((reg) => {
+    const cancel = whenQuiet(() => navigator.serviceWorker.register(SW_URL, { scope: SCOPE }).then((reg) => {
       // Nothing to watch where registration is stubbed out (an automated or locked-down browser).
       if (!live || !reg) return;
       registration.current = reg;
@@ -190,8 +211,8 @@ export function useRegisterSW(options = {}) {
       watch(reg.waiting);
       watch(reg.installing);
       reg.addEventListener('updatefound', () => watch(reg.installing));
-    }, (error) => latest.current.onRegisterError?.(error));
-    return () => { live = false; };
+    }, (error) => latest.current.onRegisterError?.(error)));
+    return () => { live = false; cancel(); };
   }, []);
   const updateServiceWorker = useCallback(async (reload = true) => {
     const waiting = registration.current?.waiting;

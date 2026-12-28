@@ -1,5 +1,5 @@
 /**
- * `?w=320` and `?w=640` on an app's picture: a smaller copy made by GD when it
+ * `?w=200`, `320`, `640` and `960` on an app's picture: a smaller copy made by GD when it
  * is first asked for, and the picture itself wherever a copy cannot be made.
  */
 import { test } from 'node:test';
@@ -62,6 +62,7 @@ async function fixture(t, { ini = {}, config = {} } = {}) {
   const admin = { 'X-Admin-Key': s.adminKey };
   const get = async (slug, query = '', headers = {}) => {
     const r = await fetch(`${s.base}/api/apps/${slug}/thumbnail${query}`, { headers });
+    if (query.startsWith('.webp')) assert.equal(r.headers.get('set-cookie'), null);
     return { status: r.status, body: Buffer.from(await r.arrayBuffer()), type: r.headers.get('content-type'), etag: r.headers.get('etag'), cache: r.headers.get('cache-control'), policy: r.headers.get('content-security-policy') };
   };
   const set = async (slug, bytes) => {
@@ -80,7 +81,7 @@ async function fixture(t, { ini = {}, config = {} } = {}) {
   return { ...s, get, set, app, copies, admin };
 }
 
-test('a picture is sent 320 or 640 pixels wide when asked, made once and kept with the app', skipGd, async (t) => {
+test('a picture is sent 200, 320, 640 or 960 pixels wide when asked, made once and kept with the app', skipGd, async (t) => {
   const s = await fixture(t);
   const original = picture(1280, 800);
   const slug = await s.app('Pictured', original);
@@ -88,7 +89,7 @@ test('a picture is sent 320 or 640 pixels wide when asked, made once and kept wi
   assert.deepEqual(s.copies(slug), [], 'nothing is made that nobody asked for');
 
   const whole = await s.get(slug);
-  for (const [w, h] of [[320, 200], [640, 400]]) {
+  for (const [w, h] of [[200, 125], [320, 200], [640, 400], [960, 600]]) {
     const small = await s.get(slug, `?v=1&w=${w}`);
     assert.equal(small.status, 200);
     assert.equal(small.type, 'image/webp');
@@ -99,20 +100,66 @@ test('a picture is sent 320 or 640 pixels wide when asked, made once and kept wi
     assert.equal(small.policy, whole.policy);
     assert.notEqual(small.etag, whole.etag);
     assert.equal((await s.get(slug, `?w=${w}`, { 'If-None-Match': small.etag })).status, 304);
-    const [file] = s.copies(slug).filter((f) => f.includes(`w${w}-`));
+    const [file] = s.copies(slug).filter((f) => f.includes(`w${w}-q`));
     const made = fs.statSync(path.join(s.dataDir, 'apps', slug, 'backend-cache', file)).mtimeMs;
     assert.deepEqual((await s.get(slug, `?w=${w}`)).body, small.body);
     assert.equal(fs.statSync(path.join(s.dataDir, 'apps', slug, 'backend-cache', file)).mtimeMs, made, 'and it is not made again');
   }
-  assert.equal(s.copies(slug).length, 2);
-  // Those two and no others: every other width would be one more file to make and keep.
+  assert.equal(s.copies(slug).length, 4);
+  // Those and no others: every other width would be one more file to make and keep.
   for (const query of ['?w=321', '?w=0320', '?w=1280', '?w=-320', '?w=', '?w[]=320', '?w=320px'])
     assert.deepEqual((await s.get(slug, query)).body, original, query);
-  assert.equal(s.copies(slug).length, 2);
+  assert.equal(s.copies(slug).length, 4);
   // The page's own picture, which other sites fetch, stays the whole one.
   const page = await (await fetch(`${s.base}/app/${slug}`)).text();
   assert.match(page, new RegExp(`property="og:image" content="[^"]*/api/apps/${slug}/thumbnail\\?v=\\d+"`));
   assert.deepEqual(s.log, []);
+});
+
+test('a copy under an address of its own is kept for a day, by the browser and by a network that goes by a file\'s ending', skipGd, async (t) => {
+  const s = await fixture(t);
+  const slug = await s.app('Addressed', picture(1280, 800));
+  const { thumbnail } = (await s.api('GET', `/api/apps/${slug}`)).json.app;
+  const v = /\?v=(\d+)$/.exec(thumbnail)[1];
+  const day = 'public, max-age=86400';
+  const small = await s.get(slug, `.webp?v=${v}&w=320`);
+  assert.deepEqual([small.status, small.type, small.cache], [200, 'image/webp', day]);
+  assert.deepEqual((await s.get(slug, `?v=${v}&w=320`)).body, small.body, 'it is the same without the ending');
+  assert.equal((await s.get(slug, `?v=${v}`)).cache, day, 'and so is the picture itself');
+  // Any other address is asked again, for the picture may be another by then.
+  for (const query of [`.webp?v=${v}1&w=320`, '.webp?w=320', `.webp?v[]=${v}&w=320`]) assert.equal((await s.get(slug, query)).cache, 'public, max-age=600', query);
+  assert.equal((await s.get(slug, '.jpg?w=320')).status, 404);
+  // One put in the folder by hand has an address of its own as well, and another under the same name is not kept under it.
+  const byHand = await s.app('By hand', null);
+  const file = path.join(s.dataDir, 'apps', byHand, 'thumb.png');
+  fs.writeFileSync(file, picture(1280, 800, { seed: 2 }));
+  const listed = async () => (await s.api('GET', `/api/apps/${byHand}`)).json.app;
+  for (let i = 0; i < 50 && (await listed()).thumbnailKind !== 'image'; i++) await new Promise((r) => setTimeout(r, 200));
+  const own = /\?v=(\d+)$/.exec((await listed()).thumbnail)[1];
+  assert.equal((await s.get(byHand, `.webp?v=${own}&w=320`)).cache, day);
+  fs.writeFileSync(file, picture(1280, 800, { seed: 4 }));
+  assert.equal((await s.get(byHand, `.webp?v=${own}&w=320`)).cache, 'public, max-age=600');
+  // The picture's file is gone: what stands in for it is not kept under the picture's address.
+  const lost = await s.app('Lost', picture(1280, 800), { icon: { path: 'icon.svg', bytes: '<svg xmlns="http://www.w3.org/2000/svg"/>' } });
+  const was = /\?v=(\d+)$/.exec((await s.api('GET', `/api/apps/${lost}`)).json.app.thumbnail)[1];
+  fs.rmSync(path.join(s.dataDir, 'apps', lost, 'thumb.png'));
+  for (const w of ['', '&w=320']) { const got = await s.get(lost, `?v=${was}${w}`); assert.deepEqual([got.type, got.cache], ['image/svg+xml', 'public, max-age=600'], w); }
+  // The picture in place of a copy that cannot be made: this host may be given more.
+  const moves = await s.app('Moves', Buffer.concat([Buffer.from('GIF89a'), Buffer.from([0, 5, 0, 5, 0, 0, 0, 0x3b])]));
+  const whole = /\?v=(\d+)$/.exec((await s.api('GET', `/api/apps/${moves}`)).json.app.thumbnail)[1];
+  assert.deepEqual([(await s.get(moves, `.webp?v=${whole}&w=320`)).type, (await s.get(moves, `.webp?v=${whole}&w=320`)).cache], ['image/gif', 'public, max-age=600']);
+  assert.deepEqual(s.log, []);
+});
+
+test('a copy of another quality, from an earlier release, is not sent and does not stay', skipGd, async (t) => {
+  const s = await fixture(t);
+  const slug = await s.app('Older copies', picture(1280, 800));
+  await s.get(slug, '?w=320');
+  const dir = path.join(s.dataDir, 'apps', slug, 'backend-cache');
+  const [now] = s.copies(slug);
+  fs.renameSync(path.join(dir, now), path.join(dir, now.replace(/-q\d+/, '')));
+  assert.equal((await s.get(slug, '?w=640')).type, 'image/webp');
+  assert.deepEqual(s.copies(slug), [now.replace('w320', 'w640')]);
 });
 
 test('the small copies go when the picture is replaced and with the app, and are not exported', skipGd, async (t) => {

@@ -7,10 +7,13 @@ import ReactDOM from 'react-dom/client';
 import '@softn/brand/fonts';
 import '@softn/brand/tokens.css';
 import '@softn/brand/bar.css';
+import '@softn/brand/picture.css';
 
 import './styles.css';
 import App from './App';
 import { movedAddress } from './lib/router';
+import { afterFirstPaint } from './lib/afterFirstPaint';
+import { shelfAhead } from './components/directory/featured';
 
 // Management must be a direct navigation with the server's private-page
 // headers. Never enter it via the public SPA router or a forwarded 404 URL.
@@ -68,7 +71,10 @@ const page = (
 // used before this file has arrived; there, React takes over what is on the page. Every other address is served the
 // same file, or one with that page's text in it, and draws itself.
 if (document.documentElement.hasAttribute('data-softn-prerendered') && window.location.pathname === '/') {
-  ReactDOM.hydrateRoot(root, page);
+  const pictureAsked = shelfAhead();
+  // The directory's answer is often there by now, and only waits to be read: taking the page over first held its
+  // picture back for as long as that takes.
+  afterFirstPaint(() => void pictureAsked(50).then(() => ReactDOM.hydrateRoot(root, page)));
 } else {
   ReactDOM.createRoot(root).render(page);
 }

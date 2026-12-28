@@ -1,0 +1,48 @@
+/*
+ * A wheel where a picture is still to come: on the frame of the picture, for as
+ * long as it is `data-waiting` (usePicture.ts). It is under what the frame
+ * holds, so a picture covers it as it is drawn, with or without a script. It
+ * turns on the compositor and holds nothing up.
+ */
+[data-waiting] {
+  position: relative;
+  isolation: isolate;
+}
+[data-waiting]::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  box-sizing: border-box;
+  width: clamp(1.125rem, 12%, 2.25rem);
+  aspect-ratio: 1;
+  height: auto;
+  margin: auto;
+  /* Light on dark, to be seen on whatever colour the frame has. */
+  border: 2.5px solid rgb(0 0 0 / 0.28);
+  border-top-color: rgb(255 255 255 / 0.92);
+  border-radius: 50%;
+  /* A picture the browser has is there before the wheel is. */
+  animation:
+    picture-wheel 0.9s linear infinite,
+    picture-wheel-in 200ms 250ms ease-out both;
+}
+/* The place was waiting before this frame was in it. */
+[data-waiting='already']::before {
+  animation: picture-wheel 0.9s linear infinite;
+}
+@keyframes picture-wheel {
+  to {
+    transform: rotate(1turn);
+  }
+}
+@keyframes picture-wheel-in {
+  from {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-waiting]::before {
+    animation: none;
+  }
+}

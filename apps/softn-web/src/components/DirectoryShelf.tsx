@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { usePicture } from '@softn/brand';
 import { thumbSrcSet } from '@softn/bundle-format/links';
 import { useOnline } from './useOnline';
 import { appDetailsBase, productUrls } from '../lib/siteUrls';
@@ -6,6 +7,31 @@ import type { AppCard } from '../../../softn-site/src/lib/api';
 
 /** How wide a row draws the picture (Launcher.css), so that the browser takes the directory's smallest copy. */
 const PICTURE_SIZES = '88px';
+
+/** An app's picture, or its first letter where there is none to be had. */
+function ShelfPicture({ name, href, src, srcSet }: { name: string; href: string; src: string | null; srcSet?: string }) {
+  const [lost, setLost] = useState<'copies' | 'picture'>();
+  const { waiting, img } = usePicture(src ?? undefined);
+  const shown = src && lost !== 'picture';
+  return (
+    <a className="softn-explore-picture" href={href} tabIndex={-1} aria-hidden="true" data-waiting={shown && waiting ? '' : undefined}>
+      {!shown ? (
+        <span>{name.charAt(0).toUpperCase()}</span>
+      ) : (
+        <img
+          key={String(lost)}
+          {...img}
+          // The set before the address: WebKit starts on `src` as soon as it is there.
+          {...(srcSet && !lost ? { sizes: PICTURE_SIZES, srcSet } : {})}
+          src={src}
+          alt=""
+          loading="lazy"
+          onError={() => setLost(srcSet && !lost ? 'copies' : 'picture')}
+        />
+      )}
+    </a>
+  );
+}
 
 /** Use the site's API client so this shelf and the directory show the same apps. */
 export function DirectoryShelf({ onOpen }: { onOpen: (bundle: string) => void }) {
@@ -102,26 +128,7 @@ export function DirectoryShelf({ onOpen }: { onOpen: (bundle: string) => void })
 
             return (
               <article className="softn-explore-card" key={app.slug}>
-                <a
-                  className="softn-explore-picture"
-                  href={details}
-                  tabIndex={-1}
-                  aria-hidden="true"
-                >
-                  <span>{app.name.charAt(0).toUpperCase()}</span>
-                  {picture && (
-                    <img
-                      // The set before the address: WebKit starts on `src` as soon as it is there.
-                      {...(srcSet ? { sizes: PICTURE_SIZES, srcSet } : {})}
-                      src={picture}
-                      alt=""
-                      loading="lazy"
-                      onError={(event) => {
-                        event.currentTarget.hidden = true;
-                      }}
-                    />
-                  )}
-                </a>
+                <ShelfPicture key={app.thumbnail} name={app.name} href={details} src={picture} srcSet={srcSet} />
                 <div className="softn-explore-card-body">
                   <h3>
                     <a href={details}>{app.name}</a>

@@ -102,6 +102,34 @@ export function woff2OnlyFontsPlugin() {
   };
 }
 
+/**
+ * Vite: gives a build the same module runtime as the others, and with it the same React.
+ *
+ * Rolldown writes its helpers in a chunk of their own, with the ones a build uses and no others. Some of the
+ * libraries in Runtime, Agent and Builder call `require`, so theirs had a helper that the front page's and Game
+ * Studio's did not. That is another file under another name, React's chunk names it, and so the site held two copies of
+ * React that differ in that one name: a visitor who went from the front page to Agent downloaded React again. A build
+ * with nothing that calls `require` names it here. Nothing calls this.
+ */
+export function sameModuleRuntimePlugin(entry = '/src/main.tsx') {
+  return {
+    name: 'softn-same-module-runtime',
+    apply: 'build',
+    transform(code, id) {
+      if (!id.replaceAll('\\', '/').split('?')[0].endsWith(entry)) return null;
+      return { code: `${code}\nif (globalThis.softnNeedsRequire) globalThis.softnNeedsRequire(require);\n`, map: null };
+    },
+  };
+}
+
+/** The library the whole site is drawn with: of its one group (on-demand-chunks.mjs) there must be one file, whichever build made it. */
+export function requireOneCopy(names, chunk = 'vendor-react') {
+  const copies = names.filter((name) => name.startsWith(`${chunk}-`) && name.endsWith('.js'));
+  if (copies.length > 1) {
+    throw new Error(`The builds hold ${copies.length} copies of ${chunk} (${copies.join(', ')}). Compare them: a build whose copy names another rolldown-runtime uses other helpers than the rest (sameModuleRuntimePlugin)`);
+  }
+}
+
 const sha256 = (file) => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 
 /** Every file under `dir`, as forward-slashed paths relative to it. */

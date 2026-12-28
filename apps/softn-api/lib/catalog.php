@@ -1346,6 +1346,11 @@ final class Catalog
             $foundThumb = self::findImageFile($dir, 'thumb');
             if ($foundThumb !== null) $doc['app']['thumb'] = $foundThumb;
         }
+        // One put here by hand, or stored before this was noted: its address is to be its own, or it is kept for minutes only.
+        if ($doc['app']['thumb'] !== null && !isset($doc['app']['thumb_revision'])) {
+            $sha = @hash_file('sha256', "$dir/" . $doc['app']['thumb']);
+            if (is_string($sha)) $doc['app']['thumb_revision'] = Apps::pictureRevision($sha);
+        }
         if (!$versions) {
             // No bundle. A folder that names a play_url is a linked app: listed
             // with its picture and description, played on its own site, with

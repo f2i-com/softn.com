@@ -28,19 +28,29 @@
   padding: 0 .875rem .75rem;
   font-family: var(--body);
 }
-.softn-starter img {
+.softn-starter .softn-starter-picture {
+  display: block;
+  box-sizing: border-box;
+  overflow: hidden;
   width: calc(100% + 1.75rem);
   margin-inline: -.875rem;
   height: clamp(7.25rem, 12vw, 11rem);
   grid-column: 1 / -1;
-  object-fit: cover;
-  object-position: left top;
   border-bottom: 1px solid var(--line-soft);
   border-radius: 13px 13px 0 0;
 }
+.softn-starter img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: left top;
+}
 .softn-starter[data-game=true] img { object-position: center; }
 @container starters (min-width: 761px) {
-  .softn-starter[data-game=true] img { object-fit: contain; background: #262a35; }
+  .softn-starter[data-game=true] img { object-fit: contain; }
+  /* Not on the picture: it would be over the wheel. */
+  .softn-starter[data-game=true] .softn-starter-picture { background: #262a35; }
 }
 .softn-starter strong {
   display: block;
@@ -85,7 +95,7 @@
   .softn-starters { grid-template-columns: minmax(0, 1fr); gap: .5rem; }
   .softn-starter { position: relative; }
   .softn-starter > button { grid-template-columns: minmax(0, 1fr) auto; padding: .625rem .75rem .375rem 33%; }
-  .softn-starter img { position: absolute; inset: 0 auto 0 0; width: 30%; height: 100%; margin: 0; border: 0; border-radius: 13px 0 0 13px; }
+  .softn-starter .softn-starter-picture { position: absolute; inset: 0 auto 0 0; width: 30%; height: 100%; margin: 0; border: 0; border-radius: 13px 0 0 13px; }
   .softn-starter-change { padding: 0; margin-left: 33%; }
   .softn-starter-change-btn { padding: .45rem .75rem .45rem 0; }
   .softn-starter-run { padding: .4rem .55rem; }
