@@ -4,7 +4,7 @@
   display: flex; flex-direction: column; align-items: flex-start; gap: 12px;
   overflow: auto; padding: 20px; overflow-wrap: anywhere;
 }
-.simulation-body section + section { background: #11151a; border-left: 1px solid var(--border) }
+.simulation-body section + section { background: var(--well); border-left: 1px solid var(--border) }
 .simulation-body section > * { max-width: 100%; flex-shrink: 0 }
 .simulation-body label { display: flex; gap: 6px; align-items: center }
 .simulation-body .actions { flex-wrap: wrap }

@@ -8,17 +8,17 @@
 .clip .icon svg { width: 14px }
 .clip-ask { padding: 8px 10px 10px; margin: 3px 0 6px; border: 1px solid var(--border); border-radius: 7px }
 .clip-ask p { margin: 0 0 8px }
-.fields .actions .danger { background: #40252c; color: #ffaaa3 }
+.fields .actions .danger { background: var(--bad-ground); color: var(--bad) }
 .budget { display: flex; align-items: center; gap: 10px }
 .budget span { flex: 1; height: 5px; border-radius: 3px; background: var(--track); overflow: hidden }
 .budget i { display: block; height: 100%; background: var(--accent) }
-.budget[data-full] i { background: #ffcb77 }
+.budget[data-full] i { background: var(--caution) }
 .hud-preview { position: absolute; inset: 0; overflow: hidden; pointer-events: none }
 /* The shadow page inside starts from the browser's own values, so say it here too. */
 .hud-preview > div { position: absolute; inset: 0; pointer-events: none }
-.hud-preview:not([data-shape=window]) > div { inset: auto; left: 50%; top: 50%; outline: 2px solid #fff6; box-shadow: 0 0 0 4000px #0b0f1640 }
+.hud-preview:not([data-shape=window]) > div { inset: auto; left: 50%; top: 50%; outline: 2px solid var(--muted); box-shadow: 0 0 0 4000px var(--veil) }
 .hud-add { display: flex; flex-wrap: wrap; gap: 5px }
-.hud-add button { flex: 1 0 30%; height: 29px; padding: 0 6px; font-size: 12px; gap: 5px; background: #343d48 }
+.hud-add button { flex: 1 0 30%; height: 29px; padding: 0 6px; font-size: 12px; gap: 5px; background: var(--button) }
 .hud-add svg, .hud-items svg { width: 14px; flex: none }
 .hud-items { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px }
 .hud-items button { width: 100%; height: 28px; padding: 0 8px; font-size: 12px; justify-content: flex-start; min-width: 0 }
@@ -27,10 +27,10 @@
 .hud-items button[aria-pressed=true] { background: var(--tint); color: var(--accent) }
 .hud-edit, .hud-page:has(input[type=text]) { display: grid; gap: 10px; padding: 10px; border: 1px solid var(--border); border-radius: 7px }
 .field.words > input[type=text], .hud-edit .field > input[type=text], .hud-page .field > input[type=text] { flex: 1; min-width: 0; height: 27px; padding: 0 7px; border: 1px solid var(--border); border-radius: 5px; background: var(--field); color: var(--text); font-size: 12px }
-.hud-edit input[aria-invalid=true], .hud-page input[aria-invalid=true] { border-color: #fb928c }
+.hud-edit input[aria-invalid=true], .hud-page input[aria-invalid=true] { border-color: var(--bad-line) }
 .hud-places { display: grid; grid-template-columns: repeat(3, 30px); gap: 3px }
 .hud-places button { height: 20px; padding: 0; border: 1px solid var(--border); border-radius: 4px; background: var(--field) }
-.hud-places button:hover { background: #343d48 }
+.hud-places button:hover { background: var(--button) }
 .hud-places button[aria-pressed=true] { background: var(--accent) }
 .key-list { margin: 0; display: grid; gap: 7px; font-size: 12px }
 .key-list div { display: flex; align-items: center; gap: 8px }

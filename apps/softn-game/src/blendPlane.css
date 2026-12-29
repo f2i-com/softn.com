@@ -2,14 +2,14 @@
   width: 100%;
   touch-action: none;
   cursor: crosshair;
-  border: 1px solid #394959;
-  background: #192029;
+  border: 1px solid var(--edge);
+  background: var(--shell);
   border-radius: 7px;
   user-select: none;
 }
-.blend-plane text { font: 10px var(--mono); fill: #c3ccdd; text-anchor: middle; dominant-baseline: central }
-.blend-plane g text { font-weight: 600; fill: white }
-.blend-plane g[data-point]:hover > circle:first-of-type { stroke: #ffd582; stroke-width: 2 }
+.blend-plane text { font: 10px var(--mono); fill: var(--soft); text-anchor: middle; dominant-baseline: central }
+.blend-plane g text { font-weight: 600; fill: var(--bright) }
+.blend-plane g[data-point]:hover > circle:first-of-type { stroke: var(--caution); stroke-width: 2 }
 .blend-values button { width: 100%; padding: 0; height: 23px; font-size: 12px }
 .blend-values span { flex: 1; overflow: hidden; text-overflow: ellipsis; text-align: left }
 .blend-values b { min-width: 36px; text-align: right; font: 12px var(--mono); color: var(--accent) }

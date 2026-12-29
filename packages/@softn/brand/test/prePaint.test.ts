@@ -10,7 +10,7 @@ import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { PRE_PAINT_SCRIPT, THEME_KEY } from '../src/theme';
 
-const APPS_WITH_BAR = ['softn-site', 'softn-web', 'softn-builder', 'softn-studio', 'softn-loader'];
+const APPS_WITH_BAR = ['softn-site', 'softn-web', 'softn-builder', 'softn-studio', 'softn-game', 'softn-loader'];
 
 const normalise = (text: string) => text.replace(/\s+/g, ' ').trim();
 

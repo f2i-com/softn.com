@@ -30,22 +30,19 @@ const SCREENS = {
 const SOURCE = `
 import { createElement as h } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { Mark, ProductBar, ProductMenu, resolveSiteUrls } from '@softn/brand';
+import { ProductBar, resolveSiteUrls } from '@softn/brand';
 
 const wait = (text) => h('p', { className: 'first-wait', role: 'status' }, text);
 export function draw(section, text, env) {
   const { PRODUCT_URLS } = resolveSiteUrls({ dev: false, env });
-  if (section !== 'game') return renderToStaticMarkup(
-    h('div', { id: 'boot', className: 'first-screen' }, h(ProductBar, { current: section, urls: PRODUCT_URLS }), wait(text)));
-  // Game Studio's page is its editor: the header with its logo, a panel on either side, and the line at the foot.
-  const logo = h('span', { className: 'brand' }, h(Mark, { size: 30 }), h('strong', null, 'SoftN'), h('span', null, 'Game Studio'));
-  return renderToStaticMarkup(h('main', { id: 'boot', 'aria-busy': true },
-    h('header', null, h('div', { className: 'project-area' },
-      h(ProductMenu, { className: 'sections', current: 'game', urls: PRODUCT_URLS, withHome: true, label: 'SoftN Game Studio menu' }, logo))),
-    h('div', { className: 'panel tree' }),
-    h('div', { className: 'stage' }, h('div', { className: 'canvas-frame first-screen' }, wait(text))),
-    h('div', { className: 'panel inspector' }),
-    h('footer')));
+  return renderToStaticMarkup(h('div', { id: 'boot', className: 'first-screen' }, h(ProductBar, { current: section, urls: PRODUCT_URLS }),
+    section !== 'game' ? wait(text) :
+      // Game Studio's page is its editor: its toolbar, a panel on either side, and the line at the foot.
+      h('main', { 'aria-busy': true }, h('header'),
+        h('div', { className: 'panel tree' }),
+        h('div', { className: 'stage' }, h('div', { className: 'canvas-frame first-screen' }, wait(text))),
+        h('div', { className: 'panel inspector' }),
+        h('footer'))));
 }
 `;
 

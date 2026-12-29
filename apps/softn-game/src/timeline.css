@@ -2,12 +2,12 @@
 .library.timeline-active:has(.timeline-imported) { height: 156px }
 .timeline {
   display: flex; flex-direction: column; flex: 1; min-height: 0; container-type: inline-size;
-  user-select: none; border-top: 1px solid var(--border); background: #15181e;
+  user-select: none; border-top: 1px solid var(--border); background: var(--well);
 }
 .timeline-scroll { flex: 1; min-height: 0; overflow: auto; scroll-padding-top: 33px }
 .timeline-track {
   display: grid; grid-template-columns: 140px minmax(0, 1fr); height: 27px;
-  border-bottom: 1px solid #282c35;
+  border-bottom: 1px solid var(--border);
 }
 .timeline-head { position: sticky; top: 0; z-index: 2; height: 33px; background: var(--field) }
 .timeline-controls, .timeline-bone { display: flex; align-items: center; border-right: 1px solid var(--border) }
@@ -24,7 +24,7 @@
   pointer-events: none; background: var(--accent);
 }
 .timeline-ruler {
-  background: linear-gradient(to right, var(--dim) 1px, transparent 1px) 0 100% / 12.5% 8px repeat-x,
+  background: linear-gradient(to right, var(--faint) 1px, transparent 1px) 0 100% / 12.5% 8px repeat-x,
               linear-gradient(to right, var(--track) 1px, transparent 1px) 0 100% / 3.125% 4px repeat-x;
 }
 .timeline-ruler::after { top: 22px }
@@ -46,30 +46,30 @@
   font-size: 12px; background: var(--shell);
 }
 .timeline-bone span, .timeline-clip { overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
-.timeline-track.current { background: #1b292b }
+.timeline-track.current { background: color-mix(in srgb, var(--tint) 45%, var(--well)) }
 .timeline-track.current .timeline-bone { background: var(--tint); box-shadow: inset 2px 0 var(--accent) }
 .timeline-key {
   position: absolute; z-index: 1; top: 50%; transform: translate(-50%, -50%); touch-action: none;
-  width: 20px; height: 23px; padding: 0; cursor: grab; color: #f9c880;
+  width: 20px; height: 23px; padding: 0; cursor: grab; color: var(--caution);
 }
 .timeline-key:active { cursor: grabbing }
-.timeline-weight .timeline-lane > svg { position: absolute; inset: 20% 0; width: 100%; height: 60%; color: #9d9fff }
+.timeline-weight .timeline-lane > svg { position: absolute; inset: 20% 0; width: 100%; height: 60%; color: var(--violet) }
 .timeline-weight .timeline-lane > button {
   position: absolute; transform: translate(-50%, -50%); width: 6px; height: 6px; padding: 0;
-  border-radius: 50%; background: #b0b7ff;
+  border-radius: 50%; background: var(--violet);
 }
-.timeline-weight .timeline-lane > button:hover { background: white; outline: 3px solid var(--tint) }
-.timeline-key svg { width: 12px; height: 12px; filter: drop-shadow(0 1px 1px #181b21) }
+.timeline-weight .timeline-lane > button:hover { background: var(--bright); outline: 3px solid var(--tint) }
+.timeline-key svg { width: 12px; height: 12px; filter: drop-shadow(0 1px 1px var(--shade)) }
 .timeline-imported { height: 44px }
 .timeline-clip {
-  margin-top: 7px; height: 29px; font: 11px/27px var(--mono); color: #a6bffa;
-  padding-inline: 12px; border: 1px solid #546797; border-radius: 4px; background: #2b3854;
+  margin-top: 7px; height: 29px; font: 11px/27px var(--mono); color: var(--blue);
+  padding-inline: 12px; border: 1px solid color-mix(in srgb, var(--blue) 45%, transparent); border-radius: 4px; background: color-mix(in srgb, var(--blue) 16%, var(--shell));
 }
 .timeline-note {
   border-top: 1px solid var(--border); padding: 6px 12px; color: var(--muted);
   font-size: 11px; background: var(--shell); text-align: center;
 }
-.timeline-note svg { vertical-align: -1px; margin-right: 6px; width: 10px; height: 10px; color: #f9c880 }
+.timeline-note svg { vertical-align: -1px; margin-right: 6px; width: 10px; height: 10px; color: var(--caution) }
 .timeline-note strong { color: var(--text); font-weight: 500 }
 @container (max-width: 660px) {
   .timeline-ruler span:nth-child(even) { display: none }
@@ -87,7 +87,7 @@
 @media (max-width: 380px) {
   .library .bar button[aria-pressed], .library .bar .import { padding-inline: 6px }
 }
-@media (max-height: 670px) {
+@media (max-height: 718px) {
   .library.timeline-active { height: 156px }
 }
 @media (max-height: 500px) {

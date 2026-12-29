@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 
 const games: { id: string; file: string }[] = JSON.parse(readFileSync(new URL('../../examples/game-studio/starters.json', import.meta.url), 'utf8'));
 
-test('the landing page loops silent game footage without starting the games', async ({ page, request }) => {
+test('the landing page moves the footage of the game pointed at, without starting it', async ({ page, request }) => {
   const fetched: string[] = [];
   page.on('request', req => {
     const path = new URL(req.url()).pathname;
@@ -17,20 +17,25 @@ test('the landing page loops silent game footage without starting the games', as
   await expect(page.locator('#games')).toBeInViewport();
   const cards = page.locator('#games article');
   await expect(cards).toHaveCount(games.length);
+  const clips = cards.locator('video');
+  await expect(clips).toHaveCount(games.length);
+  await expect(page.locator('#games video[src]')).toHaveCount(0);
   let source: string | null = null;
   for (const card of await cards.all()) {
     const name = await card.getByRole('heading').innerText();
-    // Play, and the file; the editors are behind "Change it".
-    await expect(card.getByRole('link', { name: /^(With AI|By hand|In 3D)/ })).toHaveCount(0);
+    // Play; the editors and the file are behind "Change it".
+    await expect(card.getByRole('link')).toHaveCount(1);
     await card.getByText('Change it', { exact: true }).click();
-    const bundle = (await card.getByRole('link', { name: 'Download ' + name, exact: true }).getAttribute('href'))!;
+    const bundle = (await card.getByRole('link', { name: /^Download The game/ }).getAttribute('href'))!;
     const image = card.locator('img'), clip = card.locator('video');
     await image.scrollIntoViewIfNeeded();
     await expect.poll(() => image.evaluate(i => (i as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+    // The keyboard is on its menu, and the pointer may be as well.
     await expect.poll(() => clip.evaluate(el => {
       const video = el as HTMLVideoElement;
       return video.muted && video.loop && !video.paused && video.currentTime > 0;
     }), name).toBe(true);
+    expect(await clips.evaluateAll(items => items.filter(el => !(el as HTMLVideoElement).paused).length)).toBe(1);
     const archive = await request.get(bundle);
     expect(archive.ok()).toBe(true);
     const files = unzipSync(await archive.body());
@@ -40,7 +45,7 @@ test('the landing page loops silent game footage without starting the games', as
       expect(url.pathname).toBe(path);
       expect(url.searchParams.get('open')).toBe(bundle);
     }
-    if (bundle.endsWith('/Skybound.softn')) source = await card.getByRole('link', { name: 'Download its project', exact: true }).getAttribute('href');
+    if (bundle.endsWith('/Skybound.softn')) source = await card.getByRole('link', { name: /^Download its project/ }).getAttribute('href');
     await page.keyboard.press('Escape');
     await expect(card.getByRole('link', { name: /^With AI/ })).toHaveCount(0);
   }
@@ -49,12 +54,10 @@ test('the landing page loops silent game footage without starting the games', as
   expect(projects['skybound/projects/Driftwood.game.json']).toBeDefined();
   expect(projects['skybound/projects/Bellspire.game.json']).toBeDefined();
   expect(Object.keys(projects).some(name => name.endsWith('.db'))).toBe(false);
-  const clips = cards.locator('video');
-  await expect(clips).toHaveCount(games.length);
-  await page.getByRole('button', { name: 'Pause previews' }).click();
+  // Away from the games nothing moves.
+  await page.mouse.move(2, 2);
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
   await expect.poll(() => clips.evaluateAll(items => items.every(el => (el as HTMLVideoElement).paused))).toBe(true);
-  await page.getByRole('button', { name: 'Resume previews' }).click();
-  await expect.poll(() => clips.first().evaluate(el => (el as HTMLVideoElement).paused)).toBe(false);
   expect(fetched.filter(path => games.some(({ file }) => path.includes(file)))).toEqual([]);
 });
 
@@ -66,7 +69,7 @@ test('reduced motion leaves previews and demos still until requested', async ({ 
   });
   await page.goto('/#games');
   await expect(page.locator('#games')).toBeInViewport();
-  await expect(page.locator('#games').getByRole('button', { name: 'Resume previews' })).toBeVisible();
+  await page.getByRole('link', { name: 'Play Offshore', exact: true }).focus();
   await expect(page.locator('#games video[src]')).toHaveCount(0);
   // Even an address that names a demo, which starts it for everybody else.
   await page.goto('/runtimes?flash=vector-clock#flash-showcase');
@@ -143,9 +146,8 @@ test('a saved Game Studio project opens from the homepage file picker without up
   await page.getByRole('button', { name: /^Save project/ }).click();
   const file = await download;
   expect(file.suggestedFilename()).toMatch(/\.game\.json$/);
-  await menu.click();
   await page.getByRole('link', { name: 'SoftN home' }).click();
-  await expect(page).toHaveURL(/\/#games$/);
+  await expect(page).toHaveURL(/:\d+\/$/);
   await page.setViewportSize({ width: 390, height: 844 });
   const posts: string[] = [];
   page.on('request', req => { if (req.method() === 'POST') posts.push(req.url()); });

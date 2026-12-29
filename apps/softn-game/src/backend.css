@@ -3,12 +3,12 @@
   grid-row: 2 / -2;
   min-height: 0;
   overflow: auto;
-  --backend-code: #12151a;
+  --backend-code: var(--well);
 }
 .game-backend :is(textarea, pre):focus-visible { outline: 1px solid var(--accent); outline-offset: -1px }
 .game-backend :is(button, select) { height: 34px }
-.game-backend .play { font-weight: 600; color: #0e2723; background: var(--accent) }
-.game-backend .play:hover:not(:disabled) { color: #0e2723; background: #a2f6e1 }
+.game-backend .play { font-weight: 600; color: var(--on-accent); background: var(--accent) }
+.game-backend .play:hover:not(:disabled) { color: var(--on-accent); background: var(--accent-high) }
 .backend-title, .backend-setup > *, .backend-toolbar, .backend-files, .backend-settings,
 .backend-settings label, .backend-wins, .backend-request > div {
   display: flex;
@@ -25,7 +25,7 @@
   border: 1px solid var(--border);
   border-radius: 14px;
   padding: clamp(18px, 3.4vw, 32px);
-  box-shadow: 0 15px 40px #0002;
+  box-shadow: 0 15px 40px var(--shade);
 }
 .backend-intro h1 { margin: 0; font-weight: 600; font-size: clamp(19px, 3.5vw, 23px); letter-spacing: -.4px }
 .backend-intro .backend-title > svg {
@@ -61,9 +61,9 @@
 .backend-settings label { color: var(--muted); font-size: 12px }
 .backend-settings select { flex: none }
 .backend-settings .icon { color: var(--muted) }
-.backend-settings .icon:hover, .game-backend .actions .backend-reset:hover:not(:disabled) { color: #ffb8a6; background: #ff977015 }
+.backend-settings .icon:hover, .game-backend .actions .backend-reset:hover:not(:disabled) { color: var(--bad); background: var(--bad-ground) }
 .backend-workspace .script { grid-column: 1; grid-row: 2; background: var(--backend-code) }
-.backend-workspace .editor > pre { color: #8894a8 }
+.backend-workspace .editor > pre { color: var(--faint) }
 .backend-reference { max-height: 50%; overflow: auto; flex: none; background: var(--shell) }
 .backend-reference summary { color: var(--muted); font-size: 12px; gap: 8px }
 .backend-reference summary svg:last-child { margin-left: auto }
@@ -88,7 +88,7 @@
   border-radius: 6px;
   margin: 0;
 }
-.backend-workspace aside pre { white-space: pre-wrap; overflow-wrap: anywhere; color: #c3ddd7 }
+.backend-workspace aside pre { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--soft) }
 .backend-request > div { gap: 6px }
 .backend-request select { flex: none; height: 36px; font-weight: 600 }
 .api-tester input { flex: 1; height: 36px }
@@ -97,7 +97,7 @@
 .backend-result:empty { display: none }
 .backend-result strong { color: var(--accent); font: 600 12px var(--mono); display: block; margin-bottom: 8px }
 .backend-result pre { max-height: 210px; overflow: auto }
-.backend-result[data-error=true] strong, .backend-result[data-error=true] pre { color: #ffb8a6 }
+.backend-result[data-error=true] strong, .backend-result[data-error=true] pre { color: var(--bad) }
 .backend-result + .backend-title { border-top: 1px solid var(--border); margin-top: 6px; padding-top: var(--backend-gap) }
 .api-tester .actions { flex-wrap: wrap }
 .api-tester .actions button, .backend-help > button {

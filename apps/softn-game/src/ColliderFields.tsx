@@ -58,8 +58,8 @@ export function ColliderFields({ parts, change }: {
     </div>
     <div role="group" aria-label="Collider parts" style={{ display: 'flex', gap: 4 }}>
       {parts.map((_, i) => <button key={i} aria-label={'Part ' + (i + 1)} aria-pressed={i === index}
-        style={{ flex: 1, padding: 0, height: 27, color: i === index ? '#16202c' : partColors[i],
-          background: i === index ? partColors[i] : undefined }} onClick={() => select(i)}>{i + 1}</button>)}
+        style={{ flex: 1, padding: 0, height: 27, color: i === index ? '#16202c' : undefined,
+          background: i === index ? partColors[i] : undefined, boxShadow: 'inset 0 -3px ' + partColors[i] }} onClick={() => select(i)}>{i + 1}</button>)}
     </div>
     <label className="field"><span>Part shape</span>
       <select value={part.shape} onChange={e => reshape(e.target.value as ColliderSettings['shape'])}>

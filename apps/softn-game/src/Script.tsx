@@ -162,7 +162,7 @@ function MainScript({ project, change, fault, clear, picker }: {
   const code = project.code ?? starterCode;
   const reference = useRef<HTMLDetailsElement>(null);
   useEffect(() => {
-    const tall = matchMedia('(min-height: 620px)');
+    const tall = matchMedia('(min-height: 668px)');
     const fit = () => { if (reference.current) reference.current.open = tall.matches; };
     fit();
     tall.addEventListener('change', fit);

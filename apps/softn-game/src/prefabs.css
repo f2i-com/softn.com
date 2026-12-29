@@ -11,6 +11,6 @@
 .prefab-panes section>input { color:inherit; padding:9px; border-radius:5px; background:var(--field) }
 .prefab-list small,.prefab-list>div button:nth-child(2) { margin-left:auto }
 .prefab-list>div button:first-child { white-space:normal; overflow-wrap:anywhere; text-align:left; height:auto; min-height:32px }
-.prefab-panes small { color:var(--dim); line-height:1.5; font-size:12px }
-.prefabs [role=alert] { color:#ffbc83; padding:12px 18px }
+.prefab-panes small { color:var(--faint); line-height:1.5; font-size:12px }
+.prefabs [role=alert] { color:var(--bad); padding:12px 18px }
 @media(max-width:620px){ .prefab-panes { display:block } }

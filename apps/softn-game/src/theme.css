@@ -1,0 +1,118 @@
+/*
+ * Every colour of Game Studio, in the site's dark and light theme. The other
+ * style files name these and hold none of their own (test/theme.test.ts).
+ *
+ * The light set is the brand's (@softn/brand/tokens.css). The dark one is a
+ * shade lighter than the brand's, so that a scene has something to stand on.
+ */
+:root,
+/* What shows a scene, a model or a picture stays dark in both, with what floats on it. */
+.canvas-frame, .play-view, .logic-live, .dialog-view, .shader-preview, .mat-preview, .model-view, .sprite-area, .blend-plane, .gn-spline, .sample-play {
+  /* Grounds, from the lowest up. */
+  --well: #12151b;
+  --chrome: #14171c;
+  --shell: #181c23;
+  --raised: #20252e;
+  --field: #242a34;
+  --button: #343d48;
+  --track: #393f4b;
+  --hover: #ffffff0b;
+  /* Lines: between parts, and around something that stands by itself. */
+  --border: #30343d;
+  --edge: #3d4450;
+  --dots: #3a414e;
+  /* Text. */
+  --bright: #ffffff;
+  --text: #ecedf3;
+  --soft: #c9d0dc;
+  --muted: #acb5c5;
+  --faint: #949fb0;
+  /* What is chosen, and what is running. */
+  --accent: #71e2c1;
+  --accent-high: #a2f6e1;
+  --on-accent: #0e2723;
+  --tint: #203d39;
+  --tint-high: #28483f;
+  /* What is wrong, and what to look at. */
+  --bad: #ffb1a6;
+  --bad-line: #f3918a;
+  --bad-ground: #3a262a;
+  --stop: #ff8b7d;
+  --on-stop: #321510;
+  --caution: #ffce7d;
+  --caution-line: #6b5a33;
+  --caution-ground: #3a3222;
+  /* Kinds of things: axes, objects, nodes, words of a script. */
+  --red: #f68d91;
+  --orange: #ffab79;
+  --green: #90d59c;
+  --blue: #95b6f8;
+  --violet: #bfabff;
+  /* What lies over something else. */
+  --veil: #12151a77;
+  --backdrop: #070910ba;
+  --shade: #060a1266;
+  /* Behind the picture of a model, from its middle outwards. */
+  --card: #35404e;
+  --card-rim: #222832;
+}
+:root[data-theme='light'] {
+  --well: var(--ink);
+  --chrome: var(--ink-2);
+  --shell: var(--ink-2);
+  --raised: var(--ink-2);
+  --field: var(--ink-3);
+  --button: #e2e8ef;
+  --track: #c3ccd7;
+  --hover: #14181d0d;
+  --border: var(--line);
+  --edge: var(--line-strong);
+  --dots: #c5cdd8;
+  --bright: #000000;
+  --text: var(--paper);
+  --soft: #303842;
+  --muted: #525c69;
+  --faint: #5c6674;
+  --accent: var(--mint);
+  --accent-high: #0b5f58;
+  --on-accent: #ffffff;
+  --tint: #e6f4f1;
+  --tint-high: #dcf0ec;
+  --bad: #b3261e;
+  --bad-line: #d4544a;
+  --bad-ground: #fdeceb;
+  --stop: #b42318;
+  --on-stop: #ffffff;
+  --caution: #855400;
+  --caution-line: #dcbd7d;
+  --caution-ground: #fcf2dc;
+  --red: #b8323f;
+  --orange: #a84510;
+  --green: #1d7540;
+  --blue: #2b5cc0;
+  --violet: #6541c0;
+  --veil: #f4f6f9b0;
+  --backdrop: #14181d80;
+  --shade: #14181d26;
+  --card: #f7f9fb;
+  --card-rim: #e1e7ee;
+}
+/* The same in both: grounds of scenes and pictures, and pictures drawn in CSS. */
+:root {
+  --scene: #242a35;
+  --glass: #171c24f5;
+  --day: #5f93b8;
+  --day-low: #8fc1d4;
+  --check: #2a303b;
+  --check-low: #222731;
+  --heat: linear-gradient(90deg, #264bb4, #4affdc, #ff7040);
+  --sun: #fffdf6;
+  --cloud: #ffffff;
+  --cloud-dusk: #ffb77f;
+  --cloud-night: #6d7fa8;
+  --moonlight: #b9ccff66;
+}
+.canvas-frame, .play-view, .logic-live, .dialog-view, .shader-preview, .mat-preview, .model-view, .sprite-area {
+  color: var(--text);
+  color-scheme: dark;
+}

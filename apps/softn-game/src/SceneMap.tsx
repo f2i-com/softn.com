@@ -44,22 +44,22 @@ export function SceneMap({ project, selected, onSelect }: Props) {
       <svg width="100%" height="100%" aria-label={flat ? 'Object positions on X and Y' : 'Object positions on X and Z'} role="img">
         <defs>
           <pattern id={grid} x={x(0)} y={z(0)} width={spacing} height={spacing} patternUnits="userSpaceOnUse">
-            <path d={`M ${spacing} 0 H 0 V ${spacing}`} fill="none" stroke="#394552"/>
+            <path d={`M ${spacing} 0 H 0 V ${spacing}`} fill="none" stroke="var(--edge)"/>
           </pattern>
         </defs>
         <rect width="100%" height="100%" fill={`url(#${grid})`}/>
-        <path d={`M0 ${z(0)} H${width} M${x(0)} 0 V${height}`} stroke="#627480" strokeDasharray="5 5"/>
-        <g fill="#becad4" fontSize="11"><text x={width-21} y={z(0)-7}>+X</text><text x={x(0)+7} y="15">{flat ? '+Y' : '−Z'}</text></g>
+        <path d={`M0 ${z(0)} H${width} M${x(0)} 0 V${height}`} stroke="var(--faint)" strokeDasharray="5 5"/>
+        <g fill="var(--soft)" fontSize="11"><text x={width-21} y={z(0)-7}>+X</text><text x={x(0)+7} y="15">{flat ? '+Y' : '−Z'}</text></g>
         {nodes.map(n => {
           const current = selected?.id === n.id;
           return <g key={n.id} transform={`translate(${x(n.position[0])} ${z(along(n))})`}
             onClick={() => onSelect(n.id)} className="map-marker">
             <title>{n.name}</title>
             <circle r="15" fill="transparent" />
-            {current && <circle r="13" stroke="#71e2c1" strokeWidth="2" fill="#16292b"/>}
+            {current && <circle r="13" stroke="var(--accent)" strokeWidth="2" fill="var(--tint)"/>}
             {n.role === 'player' && !flat
               ? <path d="M0 10 L-7 -6 L0 -3 L7 -6 Z" transform={`rotate(${-n.rotation[1]})`} stroke="white" fill={n.color}/>
-              : <circle r={n.interaction ? 7 : 5} stroke={n.interaction ? '#f9d289' : '#ccd7e5'} fill={n.color}/>}
+              : <circle r={n.interaction ? 7 : 5} stroke={n.interaction ? 'var(--caution)' : 'var(--soft)'} fill={n.color}/>}
           </g>;
         })}
       </svg>

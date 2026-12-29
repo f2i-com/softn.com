@@ -1,69 +1,69 @@
 .file .options {
   display: grid; grid-template-columns: 185px 220px; width: max-content; padding: 8px;
-  overflow: hidden; max-height: none; border-radius: 10px; box-shadow: 0 12px 52px #060a1280;
+  overflow: hidden; max-height: none; border-radius: 10px; box-shadow: 0 12px 52px var(--shade);
 }
-.file-actions { padding-right: 8px; border-right: 1px solid #3c424d; overflow-y: auto }
+.file-actions { padding-right: 8px; border-right: 1px solid var(--edge); overflow-y: auto }
 .file-actions > button { height: 34px }
 .file-actions > a {
   display: flex; align-items: center; gap: 10px; height: 34px; padding: 0 10px; text-decoration: none;
   font-size: 13px; color: var(--text); border-radius: 5px
 }
 .file-actions > a svg { width: 16px; height: 16px; flex-shrink: 0 }
-.file-actions > a:hover { background: #303844 }
+.file-actions > a:hover { background: var(--button) }
 .starter-status { margin: auto; padding: 3rem 1.5rem; text-align: center }
 .starter-status a { color: var(--accent) }
 .editor-failure p { margin-bottom: 9px; overflow-wrap: anywhere }
 .editor-failure .actions { justify-content: center; margin-top: 18px }
 .editor-failure .actions button { flex: none; padding-inline: 14px }
-.editor-failure .play { color: #102620; background: var(--accent) }
-.file-actions svg, .sample-list svg { color: #a8b5c5 }
+.editor-failure .play { color: var(--on-accent); background: var(--accent) }
+.file-actions svg, .sample-list svg { color: var(--muted) }
 .quick-examples { padding-left: 8px; display: flex; flex-direction: column; min-height: 0 }
-.file-actions, .quick-examples { max-height: min(410px, 100dvh - 90px) }
+.file-actions, .quick-examples { max-height: min(410px, 100dvh - var(--above) - 76px) }
 .quick-examples .browse-all { color: var(--accent); font-weight: 600; flex-shrink: 0 }
 .browse-all svg:last-child { margin-left: auto }
-.quick-examples .search { margin: 5px 2px; background: #151a20; border-color: var(--border) }
+.quick-examples .search { margin: 5px 2px; background: var(--well); border-color: var(--border) }
 .sample-list { overflow-y: auto; flex: 1; min-height: 0; height: 220px; overscroll-behavior: contain }
 .sample-list button { font-size: 12px; font-weight: 400; height: 30px }
 .sample-list p { padding: 7px }
-.file .options button:hover:not(:disabled) { background: #303844 }
-.studio-dialog.example-browser { width: min(948px,95vw); height: min(790px,92dvh); background: #161a21; border-radius: 16px }
-.example-browser > .bar, .shortcut-dialog > .bar { padding: 15px 20px; background: #1b2028; border-bottom: none }
+.file .options button:hover:not(:disabled) { background: var(--button) }
+.studio-dialog.example-browser { width: min(948px,95vw); height: min(790px,92dvh); background: var(--well); border-radius: 16px }
+.example-browser > .bar, .shortcut-dialog > .bar { padding: 15px 20px; background: var(--shell); border-bottom: none }
 .example-browser > .bar h2, .shortcut-dialog > .bar h2 { font-size: 21px; letter-spacing: -.6px; font-family: 'Bricolage Grotesque Variable', system-ui, sans-serif }
 .example-filters {
   display: flex; align-items: center; justify-content: space-between; gap: 15px; padding: 0 20px 16px;
-  background: #1b2028; border-bottom: 1px solid var(--border)
+  background: var(--shell); border-bottom: 1px solid var(--border)
 }
 .example-filters .search { margin: 0; flex: 1; min-width: 0; max-width: 320px }
 .example-filters input { height: 36px; font-size: 13px }
 .example-filters [role=group] { display: flex; gap: 4px; flex-wrap: wrap }
 .example-filters button { padding: 0 12px; font-size: 13px; color: var(--muted); border-radius: 7px }
-.example-filters button[aria-pressed=true], .example-empty button { background: #23423e; color: var(--accent) }
+.example-filters button[aria-pressed=true], .example-empty button { background: var(--tint); color: var(--accent) }
 .example-choices {
   flex: 1; display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); grid-auto-rows: max-content; gap: 16px;
   align-content: start; padding: 20px; overflow: auto; overscroll-behavior: contain; min-height: 0
 }
 .sample-card { position: relative; min-width: 0 }
 .sample-card .sample-open {
-  display: flex; flex-direction: column; justify-content: flex-start; border: 1px solid #343b49;
-  background: #21262f; border-radius: 11px; width: 100%; height: 100%; padding: 0 0 14px;
+  display: flex; flex-direction: column; justify-content: flex-start; border: 1px solid var(--edge);
+  background: var(--raised); border-radius: 11px; width: 100%; height: 100%; padding: 0 0 14px;
   text-align: left; align-items: stretch; overflow: hidden; white-space: normal; gap: 5px
 }
 .sample-open:hover:not(:disabled), .sample-open:focus-visible {
-  background: #27343b; border-color: var(--accent);
+  background: var(--tint); border-color: var(--accent);
 }
 .sample-card .sample-play {
   position: absolute; top: 9px; right: 9px; height: 38px; width: 38px; padding: 0;
-  border-radius: 50%; color: #fff; background: #0e1722df; border: 1px solid #ffffff60;
-  box-shadow: 0 2px 6px #07121f44
+  border-radius: 50%; color: var(--bright); background: var(--glass); border: 1px solid var(--faint);
+  box-shadow: 0 2px 6px var(--shade)
 }
 .sample-play svg { margin-left: 2px; width: 15px; height: 15px }
 .sample-play:hover:not(:disabled), .sample-play:focus-visible {
-  background: var(--accent); color: #102620; border-color: var(--accent); outline-offset: 2px
+  background: var(--accent); color: var(--on-accent); border-color: var(--accent); outline-offset: 2px
 }
 @media(pointer:coarse) {
   .sample-card .sample-play { width: 44px; height: 44px; top: 6px; right: 6px }
 }
-.example-choices img { width: 100%; height: auto; aspect-ratio: 16 / 9; object-fit: cover; background: #252b36; margin-bottom: 6px }
+.example-choices img { width: 100%; height: auto; aspect-ratio: 16 / 9; object-fit: cover; background: var(--field); margin-bottom: 6px }
 .example-choices strong { font-size: 15px; font-weight: 600; color: var(--text); display: flex; align-items: center; padding-inline: 14px }
 .example-choices strong svg { color: var(--muted); margin-left: auto }
 .sample-open:is(:hover,:focus-visible) svg { color: var(--accent) }
@@ -71,7 +71,7 @@
 .example-note { display: flex; gap: 12px; padding: 12px 20px; color: var(--muted); border-top: 1px solid var(--border); font-size: 12px }
 .example-note [role=status] { color: var(--accent); margin-right: auto; flex: none }
 .example-empty { grid-column: 1/-1; text-align: center; display: flex; flex-direction: column; align-items: center; gap: 14px; padding: 5vh 0 }
-.example-empty > svg { color: var(--dim); width: 32px; height: 32px }
+.example-empty > svg { color: var(--faint); width: 32px; height: 32px }
 .studio-dialog.shortcut-dialog { width: min(620px,95vw); height: auto; max-height: 93dvh }
 .shortcut-groups { display: grid; grid-template-columns: 1fr 1fr; padding: 20px; column-gap: 34px; row-gap: 20px; overflow: auto }
 .shortcut-groups section > div { display: flex; align-items: center; justify-content: space-between; margin-top: 8px; color: var(--muted); gap: 8px }
@@ -85,7 +85,7 @@
 @media (max-width:545px) {
   .shortcut-groups { grid-template-columns: 1fr }
   .file .options {
-    position: fixed; inset: 47px 8px auto; max-height: calc(100dvh - 58px); width: auto;
+    position: fixed; inset: calc(var(--above) + 47px) 8px auto; max-height: calc(100dvh - var(--above) - 58px); width: auto;
     grid-template-columns: minmax(0,1fr); overflow-y: auto
   }
   .file-actions { display: grid; grid-template-columns: 1fr 1fr; padding: 0 0 6px; border: 0; border-bottom: 1px solid var(--border); max-height: none }

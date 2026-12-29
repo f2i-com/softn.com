@@ -18,8 +18,8 @@ interface Props {
 
 const width = 182;
 const row = 27;
-const accents = { source: '#aa9af9', texture: '#f1a96d', process: '#8fbdfb', color: '#ecbe68', result: '#6fe3be' };
-const socket = { value: '#b2bfd3', vector: '#a795fc', color: '#f5c774', shader: '#6fe3be' };
+const accents = { source: 'var(--violet)', texture: 'var(--orange)', process: 'var(--blue)', color: 'var(--caution)', result: 'var(--accent)' };
+const socket = { value: 'var(--muted)', vector: 'var(--violet)', color: 'var(--caution)', shader: 'var(--accent)' };
 const icons: Record<MaterialType, [LucideIcon, keyof typeof accents]> = {
   Surface: [Aperture, 'result'], Color: [Palette, 'color'], Value: [SlidersHorizontal, 'source'],
   Time: [Clock3, 'source'], Coordinates: [Box, 'source'], Mapping: [Box, 'process'],

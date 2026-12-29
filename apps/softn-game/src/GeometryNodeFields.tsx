@@ -66,7 +66,7 @@ function Diagram({group,selected,select,move}:{group:GeometryGroup;selected:stri
         {edges.map(({from,to,label})=>{
           const [x,y]=coords.get(from)!,[u,v]=coords.get(to)!;
           return <path key={to+'-'+label} d={`M${x+150} ${y+28} C ${x+213} ${y+28},${u-63} ${v+28},${u} ${v+28}`}
-            stroke={selected===from || selected===to ? 'var(--accent)' : '#75869d'} strokeWidth="2" fill="none"/>;
+            stroke={selected===from || selected===to ? 'var(--accent)' : 'var(--faint)'} strokeWidth="2" fill="none"/>;
         })}
       </svg>
       {boxes.map(box=>{

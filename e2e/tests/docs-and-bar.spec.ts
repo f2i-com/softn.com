@@ -8,9 +8,9 @@
  * and a person alike, rather than the site's front page with a 200.
  *
  * The bar is the same element on every surface, with the same seven sections on
- * the site as in Runtime, Agent, Builder and the guides, and it is the only bar
+ * the site as in Runtime, Agent, Builder, Game Studio and the guides, and it is the only bar
  * a page has: the front page's own places are the hero's actions, not a second
- * row of links under the bar. Game Studio's header has the same menu.
+ * row of links under the bar.
  * On a phone the bar is one 48 px row: the mark, the section's name, the theme
  * switch and Menu, which lists every section with a line about each.
  */
@@ -91,7 +91,7 @@ test('guide search takes keyboard users directly to the matching Builder section
 
 test('the bar has every section at 1024 px, and marks the one it is on', async ({ page }) => {
   await page.setViewportSize({ width: 1024, height: 768 });
-  for (const path of ['/apps', '/web/', '/docs/']) {
+  for (const path of ['/apps', '/web/', '/game/', '/docs/']) {
     await page.goto(path);
     const bar = page.getByRole('navigation', { name: 'SoftN', exact: true }).first();
     const links = bar.locator('.softn-bar-links a');
@@ -106,7 +106,7 @@ test('the bar has every section at 1024 px, and marks the one it is on', async (
 
 test('the menu opens, closes and gives focus back by keyboard at 320 px', async ({ page, browserName }) => {
   await page.setViewportSize({ width: 320, height: 740 });
-  for (const path of ['/', '/docs/']) {
+  for (const path of ['/', '/game/', '/docs/']) {
     await page.goto(path);
     const menu = page.locator('.softn-bar .softn-menu');
     const toggle = menu.locator('summary');
@@ -128,7 +128,7 @@ test('the menu opens, closes and gives focus back by keyboard at 320 px', async 
 test.describe('at 390 px', () => {
   test.use({ viewport: { width: 390, height: 844 } });
 
-  for (const [where, path] of [['the site', '/'], ['the runtime', '/web/'], ['Agent', '/studio/'], ['Builder', '/builder/'], ['the docs', '/docs/']] as const) {
+  for (const [where, path] of [['the site', '/'], ['the runtime', '/web/'], ['Agent', '/studio/'], ['Builder', '/builder/'], ['Game Studio', '/game/'], ['the docs', '/docs/']] as const) {
   test(`on ${where}, the bar is one row and its menu lists every section`, async ({
     page,
   }, testInfo) => {
@@ -168,7 +168,7 @@ test.describe('at 390 px', () => {
   });
   }
 
-  test('on the front page, one bar, and the box to make an app and the links under it are in the first screen', async ({ page }, testInfo) => {
+  test('on the front page, one bar, and the ways in and the first app are in the first screen', async ({ page }, testInfo) => {
     const log = watchConsole(page, testInfo);
     try {
       await page.goto('/');
@@ -182,13 +182,13 @@ test.describe('at 390 px', () => {
       await expect(browse).toHaveAttribute('href', '/apps');
       await expect(browse).toBeInViewport({ ratio: 1 });
       await expect(hero.getByRole('button', { name: 'Open a file', exact: true })).toBeInViewport({ ratio: 1 });
-      await expect(hero.getByRole('textbox', { name: 'What do you want to make?' })).toBeInViewport({ ratio: 1 });
-      await expect(hero.getByRole('link', { name: 'Build it', exact: true })).toBeInViewport({ ratio: 1 });
-      // Under them the apps begin, and a wide screen has the first one's Play on it as well.
-      await expect(hero.getByRole('heading', { name: 'Featured apps' })).toBeInViewport({ ratio: 1, timeout: 30_000 });
+      await expect(hero.getByRole('link', { name: 'Make your own', exact: true })).toBeInViewport({ ratio: 1 });
+      // Under them the apps: the first with its name on a phone, and all of them on a wide screen.
+      const apps = hero.locator('.featured-app:not(.featured-skeleton)');
+      await expect(apps.first().getByRole('link', { name: /^Play / })).toBeInViewport({ ratio: 1, timeout: 30_000 });
+      await expect(apps.first().locator('.featured-name')).toBeInViewport({ ratio: 1 });
       await page.setViewportSize({ width: 1440, height: 900 });
-      await expect(hero.getByRole('link', { name: /^Play / }).first()).toBeInViewport({ ratio: 1, timeout: 30_000 });
-      await expect(hero.getByRole('link', { name: 'Build it', exact: true })).toBeInViewport({ ratio: 1 });
+      await expect(apps.last().locator('.featured-name')).toBeInViewport({ ratio: 1 });
       await page.setViewportSize({ width: 390, height: 844 });
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
       await page.goto('/apps');

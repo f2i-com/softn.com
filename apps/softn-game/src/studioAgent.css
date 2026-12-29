@@ -8,11 +8,11 @@
 .sa-consent input { accent-color: var(--accent); flex: none; width: 17px; height: 17px }
 .sa-consent select { background: var(--field); border-radius: 6px; padding: 7px; flex: 1; min-width: 0 }
 .sa-preview { flex: none; padding: 6px 14px; color: var(--muted); font-size: 12px; border-bottom: 1px solid var(--border) }
-.sa-preview > div { margin-top: 6px; height: min(34dvh, 360px); overflow: auto; contain: strict; isolation: isolate; position: relative; background: white; color-scheme: light }
+.sa-preview > div { margin-top: 6px; height: min(34dvh, 360px); overflow: auto; contain: strict; isolation: isolate; position: relative; background: Canvas; color-scheme: light }
 .sa-consent .play { font-size: 14px; height: 40px; width: 100%; margin-bottom: 12px }
 .sa-consent p:last-child { margin: 0; font-size: 12px }
 .sa-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); min-height: 0; flex: 1 }
-.sa-grid section + section { background: #11151a; border-left: 1px solid var(--border) }
+.sa-grid section + section { background: var(--well); border-left: 1px solid var(--border) }
 .sa-grid img { width: 100%; border-radius: 9px; margin-bottom: 12px }
 .sa-grid summary { cursor: pointer; font-weight: 500; padding: 10px 0 }
 .sa-grid summary::before { content: '▸'; color: var(--accent) }

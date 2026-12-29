@@ -74,11 +74,11 @@ export function BlendPlane({tree,clips,values,change,preview}:Props) {
       onPointerMove={place} onLostPointerCapture={()=>{drag.current=undefined;}}>
       {[0,1,2,3,4,5,6,7,8].map(i=>{
         const p = center+radius*(i-4)/4;
-        return <path key={i} d={'M23 '+p+'H221 M'+p+' 23V221'} stroke={i===4 ? '#658593' : '#2b3a48'}/>;
+        return <path key={i} d={'M23 '+p+'H221 M'+p+' 23V221'} stroke={i===4 ? 'var(--faint)' : 'var(--border)'}/>;
       })}
       {triangles.map((t,i)=><polygon key={i} points={t.map(j=>at(points[j].x,points[j].y).join(',')).join(' ')}
-        stroke="#659d9e" fill={t.some(j=>weights[j]>0) && t.reduce((s,j)=>s+weights[j],0)>.99999 ? '#4cd1ac26':'none'}/>)}
-      {!triangles.length && <polyline fill="none" stroke="#659d9e"
+        stroke="var(--muted)" fill={t.some(j=>weights[j]>0) && t.reduce((s,j)=>s+weights[j],0)>.99999 ? 'var(--accent)':'none'} fillOpacity=".15"/>)}
+      {!triangles.length && <polyline fill="none" stroke="var(--muted)"
         points={[...points].sort((a,b)=>a.x-b.x||a.y-b.y).map(p=>at(p.x,p.y).join(',')).join(' ')}/>}
       {[[-width,0],[width,0],[0,height],[0,-height]].map(([x,y],i)=>{
         const [px,py] = at(x,y);
@@ -88,13 +88,13 @@ export function BlendPlane({tree,clips,values,change,preview}:Props) {
         const [px,py] = at(p.x,p.y);
         return <g key={i} data-point={i} style={{cursor:moving?'grab':'crosshair'}}>
           <title>{p.clip} · {p.x}, {p.y}</title>
-          <circle cx={px} cy={py} r="10" stroke={moving && i===selected ? '#ffbd67' : '#6bb8ad'}
-            strokeWidth={moving && i===selected ? 2.5 : 1} fill="#152c33"/>
-          <circle cx={px} cy={py} r="9.5" fill="#32ceaf" fillOpacity={weights[i]*.65}/>
+          <circle cx={px} cy={py} r="10" stroke={moving && i===selected ? 'var(--caution)' : 'var(--accent)'}
+            strokeWidth={moving && i===selected ? 2.5 : 1} fill="var(--well)"/>
+          <circle cx={px} cy={py} r="9.5" fill="var(--accent)" fillOpacity={weights[i]*.4}/>
           <text x={px} y={py}>{i+1}</text>
         </g>;
       })}
-      <g pointerEvents="none" stroke="#ffe091" strokeWidth="2" fill="none">
+      <g pointerEvents="none" stroke="var(--caution)" strokeWidth="2" fill="none">
         <circle cx={cx} cy={cy} r="6"/>
         <path d={'M'+(cx-10)+' '+cy+'h20 M'+cx+' '+(cy-10)+'v20'}/>
       </g>

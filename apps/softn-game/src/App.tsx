@@ -1,5 +1,5 @@
 import { useCallback, lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Mark, ProductMenu, resolveSiteUrls } from '@softn/brand';
+import { Mark } from '@softn/brand';
 import { BookOpen, Box, CheckCheck, ChevronDown, Code2, Database, Download, FilePlus2, Focus, FolderOpen, Gamepad2, House, RotateCcw,
   ArrowDownToLine, Axis3d, Check, Grid2x2, Keyboard, Magnet, Maximize, Minimize, MousePointer2, Move, Orbit, Pause, Pencil, Play, Plus,
   Redo2, Rotate3d, PanelLeft, PanelRight, Folder, Save, Scaling, Square, TriangleAlert, Undo2, Workflow, X } from 'lucide-react';
@@ -8,6 +8,7 @@ import { carryAttached, copyNodes, createAnimation, createFlatPiece, dropLinks, 
 import { butterflySource } from './butterfly';
 import { embedGltf } from './importModel';
 import { Menu } from './Menu';
+import { home, SiteBar, useLowWindow } from './SiteBar';
 import { OpenIn } from './OpenIn';
 import { ExamplesPanel, QuickExamples } from './ExamplesPanel';
 import type { GameExample } from './examples';
@@ -69,8 +70,6 @@ function originOf(previewId: string) {
 }
 const editable = (target: EventTarget | null) => target instanceof Element && target.matches('input,textarea,select,[contenteditable]');
 
-const { SITE_URL, PRODUCT_URLS: sections } = resolveSiteUrls({ dev: import.meta.env.DEV && !import.meta.env.VITE_GAME_URL, env: import.meta.env });
-const home = SITE_URL.replace(/\/*$/, '/');
 
 export function App({ initial, connection, example, open: sent }: {
   initial?: GameProject; connection?: { host: EditorHost; port: MessagePort }; example?: string;
@@ -120,6 +119,7 @@ export function App({ initial, connection, example, open: sent }: {
   const [prefabs, showPrefabs] = useState(false);
   const [starting, showStarters] = useState(false);
   const problems = useMemo(() => playProblems(project), [project]);
+  const low = useLowWindow();
   const [simulation, showSimulation] = useState(false);
   const [authoring, showAuthoring] = useState(() => !connection && window.top === window &&
     new URLSearchParams(location.search).get('agent') === '1');
@@ -540,18 +540,18 @@ export function App({ initial, connection, example, open: sent }: {
     };
   });
 
-  const logo = <span className="brand"><Mark size={30}/><strong>SoftN</strong><span>Game Studio</span></span>;
   return <PreviewId.Provider value={previewId}>
+  {!playing && tab !== 'Backend' && <a className="skip" href="#scene" onClick={e => {
+    e.preventDefault();
+    (document.getElementById('scene') ?? document.getElementById('stage'))?.focus();
+  }}>Skip to the {tab.toLowerCase()}</a>}
+  {/* A game that plays has the whole page. */}
+  {!connection && !playing && <SiteBar/>}
   <main className={(expanded && tab === 'Scene' && !playing ? 'expanded ' : '') + (playing ? 'playing' : '')} data-drawer={drawer} data-tab={tab}>
-    {!playing && tab !== 'Backend' && <a className="skip" href="#scene" onClick={e => {
-      e.preventDefault();
-      (document.getElementById('scene') ?? document.getElementById('stage'))?.focus();
-    }}>Skip to the {tab.toLowerCase()}</a>}
     <h1 className="sr-only">{project.name}, Game Studio</h1>
     <header>
       <div className="project-area">
-      {/* Inside Builder or Agent the way to the rest of SoftN is around this page; while playing it is Stop, then the logo. */}
-      {connection || playing ? logo : <ProductMenu className="sections" current="game" urls={sections} withHome label="SoftN Game Studio menu">{logo}</ProductMenu>}
+      {(connection || playing) && <span className="brand"><Mark size={24}/><strong>SoftN</strong><span>Game Studio</span></span>}
       {!playing && <Menu className="file" title="Project menu" label={<><Folder/><span>{project.name}</span><ChevronDown/></>}>
         <div className="file-actions">
         <button onClick={() => showStarters(true)}><FilePlus2/>New scene</button>
@@ -571,7 +571,8 @@ export function App({ initial, connection, example, open: sent }: {
         <button onClick={() => setShortcuts(true)}><Keyboard/>Shortcuts<kbd>?</kbd></button>
         {!connection && <>
           <a href={home + 'docs/game-studio/'} target="_blank" rel="noreferrer"><BookOpen/>Game Studio guide</a>
-          <a href={home + (example ? '#games' : '')}><House/>SoftN home</a>
+          {/* Where the window is too low for the bar at the top. */}
+          {low && <a href={home}><House/>SoftN home</a>}
         </>}
         </div>
         <QuickExamples load={openExample} browse={setExampleQuery}/>

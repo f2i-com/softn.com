@@ -86,12 +86,12 @@ export function CurvePathFields({knots,zUp,cyclic,change}:{
       {(['left','right'] as const).map(key=>{
         const p=knot[key];
         return p && <g key={key}>
-          <path d={'M'+coord(p)+' L'+coord(knot.position)} stroke="#feb484" fill="none" strokeDasharray="3 2"/>
-          <circle cx={x(p)} cy={y(p)} r="4" fill="#feb484" onPointerDown={e=>start(e,index,key)}/>
+          <path d={'M'+coord(p)+' L'+coord(knot.position)} stroke="var(--orange)" fill="none" strokeDasharray="3 2"/>
+          <circle cx={x(p)} cy={y(p)} r="4" fill="var(--orange)" onPointerDown={e=>start(e,index,key)}/>
         </g>;
       })}
       {points.map((p,i)=><circle key={i} cx={x(p.position)} cy={y(p.position)} r={index===i?5:4}
-        fill={index===i?'var(--accent)':'#fff'} stroke="#10171e" onPointerDown={e=>start(e,i,'position')}/>)}
+        fill={index===i?'var(--accent)':'var(--bright)'} stroke="var(--well)" onPointerDown={e=>start(e,i,'position')}/>)}
     </svg>
     <div className="gn-row">
       <button onClick={split}>Split segment</button>

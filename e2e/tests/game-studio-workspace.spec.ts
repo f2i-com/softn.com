@@ -177,3 +177,69 @@ test('try Manta School without replacing the open draft, then edit and undo', as
   await button('Undo (Ctrl+Z)').click();
   await expect(button('Project menu')).toContainText('Maple Shrine');
 });
+
+test('the bar of the site is over the studio, and leaves a phone on its side to the scene', async ({ page }) => {
+  const bar = page.getByRole('navigation', { name: 'SoftN', exact: true });
+  const box = async (selector: string) => (await page.locator(selector).boundingBox())!;
+  const menu = page.getByRole('button', { name: 'Project menu' });
+  for (const [width, height] of [[1280, 800], [768, 1024], [390, 844]]) {
+    await page.setViewportSize({ width, height });
+    await expect.poll(async () => (await box('.softn-bar')).height).toBe(48);
+    const studio = await box('main');
+    expect([studio.y, studio.height, studio.width], `${width} px`).toEqual([48, height - 48, width]);
+    // What opens in the window opens under the bar and is whole.
+    await menu.click();
+    const list = await box('.file .options');
+    expect(list.y).toBeGreaterThanOrEqual((await box('.file > button')).y + (await box('.file > button')).height);
+    expect(list.y + list.height).toBeLessThanOrEqual(height);
+    await page.keyboard.press('Escape');
+  }
+  await page.setViewportSize({ width: 844, height: 390 });
+  await expect(bar).toBeHidden();
+  expect((await box('main')).height).toBe(390);
+  await menu.click();
+  await expect(page.getByRole('link', { name: 'SoftN home' })).toHaveAttribute('href', /\/$/);
+  await page.keyboard.press('Escape');
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await expect(bar).toBeVisible();
+  await page.getByRole('button', { name: 'Play', exact: true }).click();
+  await expect(bar).toBeHidden();
+  expect((await box('main')).height).toBe(800);
+  await page.getByRole('button', { name: 'Stop', exact: true }).click();
+  await expect(bar).toBeVisible();
+});
+
+test('the studio is in the theme of the site, and its scene is dark in both', async ({ page, context }) => {
+  const ground = (selector: string) => page.locator(selector).first().evaluate(el => {
+    const [r, g, b] = getComputedStyle(el).backgroundColor.match(/[\d.]+/g)!.map(Number);
+    return (r + g + b) / 3 > 128 ? 'light' : 'dark';
+  });
+  const all = async () => [await ground('main'), await ground('.inspector'), await ground('.canvas-frame'), await ground('.toolbox')];
+  await page.evaluate(() => localStorage.setItem('softn.site.theme', 'light'));
+  await page.reload();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+  await expect(page.locator('.toolbox')).toBeVisible();
+  expect(await all()).toEqual(['light', 'light', 'dark', 'dark']);
+  await page.getByRole('button', { name: 'Switch to dark mode' }).click();
+  expect(await all()).toEqual(['dark', 'dark', 'dark', 'dark']);
+  // Another tab of the site, while a game plays and there is no bar.
+  await page.getByRole('button', { name: 'Play', exact: true }).click();
+  const other = await context.newPage();
+  await other.goto('/game/');
+  await other.getByRole('button', { name: 'Switch to light mode' }).click();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+});
+
+test('there is room to draw a sprite on a phone', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const button = (name: string | RegExp) => page.getByRole('button', { name });
+  await button('Project menu').click();
+  await button('New scene').click();
+  await button(/2D platformer/).click();
+  await button(/Edit sprites|Draw pictures/).first().click();
+  const area = page.locator('.sprite-area');
+  await expect.poll(async () => (await area.boundingBox())!.height).toBeGreaterThan(250);
+  await expect.poll(async () => (await area.locator('canvas').boundingBox())!.width).toBeGreaterThan(200);
+  // The list of sheets above it is whole as well.
+  expect(await page.locator('.sprite-body > nav').evaluate(el => el.scrollHeight - el.clientHeight)).toBeLessThanOrEqual(1);
+});

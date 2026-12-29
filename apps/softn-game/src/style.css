@@ -1,172 +1,170 @@
-:root {
-  color-scheme: dark;
-  --shell: #181c23;
-  --border: #30343d;
-  --field: #242a34;
-  --track: #393f4b;
-  --text: #ecedf3;
-  --muted: #acb5c5;
-  --dim: #909bac;
-  --accent: #71e2c1;
-  --tint: #203d39;
-  --mono: 'IBM Plex Mono', monospace;
-  font: 13px 'IBM Plex Sans', system-ui, sans-serif;
+/* The bar at the top is the site's own (@softn/brand/bar.css), in the site's own type size. What is said of a bare
+   element here is for the studio under it alone, and :where() keeps that as weak as the element's name. */
+#root { height: 100dvh; display: flex; flex-direction: column }
+main, .skip, .gn-panel, .starter-status {
+  font: 13px var(--body);
   color: var(--text);
-  background: var(--shell);
   -webkit-font-smoothing: antialiased;
 }
 * { box-sizing: border-box; scrollbar-width: thin; scrollbar-color: var(--track) transparent }
-button, input, select, textarea { font: inherit; color: inherit; border: 0; outline: none; min-width: 0 }
-button, select { cursor: pointer }
-button, .bar, .tools, .actions, .object-name, .field, summary, h2, header, footer, .row, .search, .brand, nav,
-.commands, .hints, footer > *, .now-playing, .fields strong { display: flex; align-items: center; gap: 8px }
-button {
+:where(main, .gn-panel, .starter-status) :is(button, input, select, textarea) { font: inherit; color: inherit; border: 0; outline: none; min-width: 0 }
+:where(main, .gn-panel, .starter-status) :is(button, select) { cursor: pointer }
+:where(main, .gn-panel, .starter-status) :is(button, summary, h2, header, footer, nav),
+.bar, .tools, .actions, .object-name, .field, .row, .search, .brand, .commands, .hints, footer > *, .now-playing, .fields strong { display: flex; align-items: center; gap: 8px }
+:where(main, .gn-panel, .starter-status) button {
   background: transparent;
   justify-content: center;
   white-space: nowrap;
   border-radius: 6px;
   height: 32px;
   padding: 0 11px;
-  color: #c6ccd7;
+  color: var(--soft);
   font-weight: 500;
 }
-button:hover:not(:disabled), summary:hover { background-color: #ffffff0b; color: #fff }
-button[aria-pressed=true], button[aria-expanded=true] { color: var(--accent) }
-button:disabled { opacity: .36; cursor: default }
-button:focus-visible, summary:focus-visible, select:focus-visible, input:focus-visible, .search:focus-within, .vector label:focus-within {
-  outline: 1px solid var(--accent); outline-offset: -1px;
+:where(main, .gn-panel, .starter-status) button:hover:not(:disabled), :where(main, .gn-panel, .starter-status) summary:hover { background-color: var(--hover); color: var(--bright) }
+:where(main, .gn-panel, .starter-status) :is(button[aria-pressed=true], button[aria-expanded=true]) { color: var(--accent) }
+:where(main, .gn-panel, .starter-status) button:disabled { opacity: .36; cursor: default }
+:where(main, .gn-panel, .starter-status) :is(button, summary, select, input):focus-visible, .search:focus-within, .vector label:focus-within {
+  outline: 2px solid var(--accent); outline-offset: -2px;
 }
-button svg, h2 svg, summary svg, strong svg, footer svg { width: 16px; height: 16px; flex-shrink: 0 }
+:where(main, .gn-panel, .starter-status) :is(button, h2, summary, strong, footer) svg { width: 16px; height: 16px; flex-shrink: 0 }
 .lucide { stroke-width: 1.8 }
 .icon, .add > button { width: 30px; padding: 0; height: 30px; flex-shrink: 0 }
 .tools { gap: 0 }
 hr { height: 1px; background: var(--border); border: 0; margin: 5px 0 }
 h2 { font-size: 14px; margin: 0; font-weight: 600; gap: 9px }
-h2 svg { color: #b6bfcd }
+h2 svg { color: var(--muted) }
 p { margin: 0; font-size: 12px; color: var(--muted); line-height: 1.6 }
+/* What is over the studio: for a menu that is placed in the window. */
+:root { --above: 0px }
+:root:has(.softn-bar) { --above: var(--bar-height) }
+@media (max-height: 540px) {
+  .softn-bar { display: none }
+  :root:has(.softn-bar) { --above: 0px }
+}
 main {
   display: grid;
   grid-template-columns: clamp(224px,17.5vw,284px) minmax(0,1fr) clamp(286px,21.5vw,348px);
-  grid-template-rows: 60px minmax(0,1fr) 30px;
-  height: 100dvh;
+  --header-size: 46px; --footer-size: 30px;
+  grid-template-rows: var(--header-size) minmax(0,1fr) var(--footer-size);
+  flex: 1; min-height: 0; position: relative;
+  accent-color: var(--accent);
   background: var(--shell);
   overflow: hidden;
 }
-header, footer { background: #14171c; grid-column: 1 / -1; position: relative }
+header, footer { background: var(--chrome); grid-column: 1 / -1; position: relative }
 header {
   border-bottom: 1px solid var(--border); padding-inline: 16px; gap: 12px; z-index: 6;
   display: grid; grid-template-columns: minmax(0,1fr) auto minmax(0,1fr);
 }
+/* One edge with the bar over it. */
+@media (min-width: 961px) { main:not(.playing) > header { padding-inline: var(--gutter) } }
 .project-area { display:flex; align-items:center; gap: 17px; min-width: 0 }
-.brand { font: 600 17px 'Bricolage Grotesque Variable', system-ui, sans-serif; gap: 5px; letter-spacing: -.5px }
-.brand svg { width: 30px; height: 30px }
+.brand { font: 600 15px var(--display); gap: 5px; letter-spacing: -.3px; white-space: nowrap }
+.brand svg { width: 24px; height: 24px }
 .brand strong { font-weight: 750; margin-left: 4px }
-.brand span { color: #acb4c4; font-weight: 500 }
-/* The logo opens the list of SoftN's other parts (@softn/brand's menu.css), in this page's own colours. */
-details.sections { border: 0 }
-.sections { --softn-menu-ground: #1b2028; --softn-menu-hover: #262d38; --softn-menu-line: var(--border); --softn-menu-focus: var(--accent) }
-.sections > summary { padding-inline: 6px; margin-left: -6px }
-.softn-mark-ground { fill: #292e36 }
-.softn-mark-bracket { stroke: #ff896f }
-.softn-mark-dot { fill: var(--accent) }
+.brand span { color: var(--soft); font-weight: 500 }
 .file { min-width: 0 }
-.file > button { background: #1f242d; border: 1px solid #333944; max-width: 100%; color: var(--text); height: 34px }
+.file > button { background: var(--raised); border: 1px solid var(--edge); max-width: 100%; color: var(--text); height: 32px }
 .file > button svg { color: var(--muted) }
 .file button span, .node span, .now-playing { white-space: nowrap; text-overflow: ellipsis; overflow: hidden }
 .file button span { max-width: 16vw }
 .file .lucide-chevron-down, .camera .lucide-chevron-down { width: 13px; color: var(--muted) }
 .now-playing { max-width: 48vw; text-overflow: ellipsis; color: var(--text); font-weight: 600 }
 .sr-only { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap }
-.skip { position: fixed; left: 12px; top: 10px; z-index: 11; padding: 10px 16px; border-radius: 7px; background: var(--accent); color: #0e2723; font-weight: 600 }
+.skip { position: fixed; left: 12px; top: 5px; z-index: 51; padding: 9px 16px; border-radius: 7px; background: var(--accent); color: var(--on-accent); font-weight: 600 }
 .skip:not(:focus) { transform: translateY(-80px) }
 .workspace { display: flex; align-items: center; gap: 6px; min-width: 0 }
-.workspace .panel-toggle { display: none; width: 34px; padding: 0; background: #20242b; border: 1px solid #2c3039; flex-shrink: 0 }
+.workspace .panel-toggle { display: none; width: 34px; padding: 0; background: var(--raised); border: 1px solid var(--edge); flex-shrink: 0 }
 .workspace .panel-toggle[aria-expanded=true] { background: var(--tint) }
-nav { padding: 3px; border-radius: 8px; background: #20242b; gap: 3px; border: 1px solid #2c3039 }
-nav button { color: var(--muted); padding: 0 clamp(10px,1vw,16px); height: 30px }
-nav button[aria-pressed=true] { color: var(--accent); background: #27433e; box-shadow: 0 1px 3px #0004 }
+:where(main, .gn-panel, .starter-status) nav { padding: 2px; border-radius: 8px; background: var(--raised); gap: 3px; border: 1px solid var(--edge) }
+:where(main, .gn-panel, .starter-status) nav button { color: var(--muted); padding: 0 clamp(10px,1vw,16px); height: 28px }
+:where(main, .gn-panel, .starter-status) nav button[aria-pressed=true], :where(main, .gn-panel, .starter-status) nav button[aria-pressed=true]:hover:not(:disabled) { color: var(--accent); background: var(--tint-high); box-shadow: 0 1px 3px var(--shade) }
 .commands { margin-left: auto; gap: 10px }
 .commands .tools { gap: 3px; padding-right: 12px; margin-right: 5px; border-right: 1px solid var(--border) }
-.commands > button { padding: 0 16px; height: 34px; font-weight: 600 }
-.play, .stop { background: var(--accent); color: #0e2723 }
+.commands > button { padding: 0 16px; height: 32px; font-weight: 600 }
+.play, .stop { background: var(--accent); color: var(--on-accent) }
 .play svg, .stop svg { width: 14px }
-.stop { background: #ff8b7d; color: #321510 }
-.play:hover:not(:disabled), .stop:hover:not(:disabled) { background: #a2f6e1; color: #0e2723 }
-.export { background: #292e37; border: 1px solid #404653; color: var(--text) }
+.stop { background: var(--stop); color: var(--on-stop) }
+.play:hover:not(:disabled) { background: var(--accent-high); color: var(--on-accent) }
+.stop:hover:not(:disabled) { filter: brightness(1.08); background: var(--stop); color: var(--on-stop) }
+.export { background: var(--field); border: 1px solid var(--edge); color: var(--text) }
 .menu { position: relative }
 .options {
-  position: absolute; left: 0; top: calc(100% + 6px); background: #21262e;
-  border: 1px solid #3b4350; border-radius: 8px; padding: 5px; min-width: 165px;
-  box-shadow: 0 8px 32px #060a1266; z-index: 10; max-height: 60vh; overflow: auto;
+  position: absolute; left: 0; top: calc(100% + 6px); background: var(--raised);
+  border: 1px solid var(--edge); border-radius: 8px; padding: 5px; min-width: 165px;
+  box-shadow: 0 8px 32px var(--shade); z-index: 10; max-height: 60vh; overflow: auto;
 }
 .options button { justify-content: flex-start; width: 100%; gap: 10px }
-.options kbd { font: 11px var(--mono); color: var(--dim); margin-left: auto }
+.options kbd { font: 11px var(--mono); color: var(--faint); margin-left: auto }
 
 .panel { min-width: 0; display: flex; flex-direction: column; background: var(--shell) }
 .bar { border-bottom: 1px solid var(--border); min-height: 48px; padding: 0 16px; justify-content: space-between; flex-shrink: 0 }
 .panel .bar { padding-right: 10px }
 .tree { border-right: 1px solid var(--border); z-index: 3 }
-.search { margin: 14px 13px 10px; background: #111419; border: 1px solid #2b303a; border-radius: 6px; padding: 0 9px; flex-shrink: 0; color: var(--dim) }
+.search { margin: 14px 13px 10px; background: var(--well); border: 1px solid var(--edge); border-radius: 6px; padding: 0 9px; flex-shrink: 0; color: var(--faint) }
 .search input { height: 30px; font-size: 12px; background: transparent; padding: 0; color: var(--text); flex: 1 }
 .search input:focus-visible, .vector input:focus-visible { outline: 0 }
-.search input::placeholder { color: #828c9c }
+.search input::placeholder { color: var(--faint) }
 .tree-list, .scroll { flex: 1; overflow-y: auto; overflow-x: hidden }
 .tree-list { padding: 0 8px 8px }
 .tree-list > p { padding: 12px }
 .row { position: relative; border-radius: 5px; gap: 0; margin-bottom: 1px }
-.node { flex: 1; overflow: hidden; justify-content: flex-start; padding: 0 4px; font-weight: 400; height: 33px; gap: 10px; color: #c9d0dd }
-.node svg { color: #95aef5; width: 15px }
-.root-row .node { padding-left: 0; font-weight: 600; color: #e3e6ec }
-.root-row .node svg, .object-name > svg { color: #b9c4d5 }
+.node { flex: 1; overflow: hidden; justify-content: flex-start; padding: 0 4px; font-weight: 400; height: 33px; gap: 10px; color: var(--soft) }
+.node svg { color: var(--blue); width: 15px }
+.root-row .node { padding-left: 0; font-weight: 600; color: var(--soft) }
+.root-row .node svg, .object-name > svg { color: var(--muted) }
 .root-row .icon { width: 24px }
 .child { padding-left: 34px }
 .child::before, .child::after { content: ''; position: absolute; left: 19px; top: -1px; height: calc(100% + 1px); width: 1px; background: var(--border) }
 .child::after { top: 50%; height: 1px; width: 11px }
 .child:last-child::before { height: calc(50% + 1px) }
-.row .eye { color: #707a8b; width: 34px }
+.row .eye { color: var(--faint); width: 34px }
 .eye svg { width: 14px }
-.row:hover { background: #ffffff07 }
+.row:hover { background: var(--hover) }
 .row .node:hover { background: none }
 .selected, .selected:hover { background: var(--tint) }
 .selected .eye { color: var(--accent) }
 .row.hidden .node { opacity: .5 }
-svg.icon-maple { color: #86cc94 }
-svg.icon-island { color: #9ec1ff }
-svg.icon-gate { color: #eb8b79 }
-svg.icon-fox { color: #ffa46c }
-svg.icon-lantern { color: #c2a3ff }
-svg.icon-coin { color: #f3c762 }
+svg.icon-maple { color: var(--green) }
+svg.icon-island { color: var(--blue) }
+svg.icon-gate { color: var(--red) }
+svg.icon-fox { color: var(--orange) }
+svg.icon-lantern { color: var(--violet) }
+svg.icon-coin { color: var(--caution) }
 .settings { height: 46px; flex-shrink: 0; border-radius: 0; border-top: 1px solid var(--border); padding: 0 17px; justify-content: flex-start }
-.settings svg:last-child, summary svg:last-child, .color svg { margin-left: auto; color: var(--dim) }
+.settings svg:last-child, :where(main, .gn-panel, .starter-status) summary svg:last-child, .color svg { margin-left: auto; color: var(--faint) }
 .stage { display: flex; flex-direction: column; min-height: 0; min-width: 0 }
-.canvas-frame { flex: 1; min-height: 0; position: relative; background: #252a35 }
+.canvas-frame { flex: 1; min-height: 0; position: relative; background: var(--scene) }
+/* The line that says what is opening (scripts/build/first-screen.mjs) is on the scene, which is dark in both themes. */
+.canvas-frame .first-wait { color: var(--muted) }
 .viewport { width: 100%; height: 100%; display: block; touch-action: none }
 .canvas-frame .viewport-error {
   top: 10px; left: 10px; z-index: 1; transform: none; max-width: calc(100% - 20px);
   display: flex; gap: 12px; align-items: center; padding: 6px 10px; font-size: 12px;
 }
-.viewport-error button { flex: none; min-height: 38px; padding: 0 10px; background: #31414c; color: white }
+.viewport-error button { flex: none; min-height: 38px; padding: 0 10px; background: var(--button); color: var(--bright) }
 .viewport-error details { border: none }
-.viewport-error summary { height: 28px; padding: 0; color: #c3cdd8; text-decoration: underline }
+.viewport-error summary { height: 28px; padding: 0; color: var(--soft); text-decoration: underline }
 .viewport-error details[open] { max-width: 25em }
-@media (max-height: 520px) {
+@media (max-height: 568px) {
   .canvas-frame .viewport-error { max-width: max(206px, 39%); gap: 6px }
 }
 .compass, .view-bar, .toolbox, .expand, .edit-mode { position: absolute }
 .compass { top: 12px; right: 14px; width: 76px; pointer-events: none }
 .view-bar { top: 15px; left: 16px; display: flex; gap: 8px; z-index: 2 }
 .glass, .camera > button, .edit-mode {
-  background: #171b22ed; border: 1px solid #414752; box-shadow: 0 2px 5px #070b121c;
+  background: var(--glass); border: 1px solid var(--edge); box-shadow: 0 2px 9px var(--shade);
   border-radius: 7px; padding: 3px;
 }
 .camera > button { padding: 0 11px; font-size: 12px; height: 34px }
-.camera > button:hover:not(:disabled), .expand:hover:not(:disabled) { background: #333a45 }
+.camera > button:hover:not(:disabled), .expand:hover:not(:disabled) { background: var(--button) }
 .view-bar .icon { height: 26px; width: 29px }
 .toolbox .icon svg { width: 18px; height: 18px }
 .toolbox { left: 16px; top: 50%; transform: translateY(-50%); display: flex; flex-direction: column; gap: 4px; padding: 4px }
 .toolbox .icon { width: 34px; height: 34px }
-.toolbox hr { margin: 0 4px; background: #39404c }
-.toolbox .icon[aria-pressed=true] { color: var(--accent); background: #294943 }
+.toolbox hr { margin: 0 4px; background: var(--edge) }
+.toolbox .icon[aria-pressed=true] { color: var(--accent); background: var(--tint-high) }
 .expand { right: 16px; bottom: 15px; width: 34px; height: 34px }
 .edit-mode { left: 16px; bottom: 15px; padding: 6px 12px }
 .library { height: clamp(144px,19vh,185px); border-top: 1px solid var(--border); display: flex; flex-direction: column }
@@ -180,9 +178,9 @@ svg.icon-coin { color: #f3c762 }
 .cards button { height: 100%; flex-direction: column; flex: 1; max-width: 150px; min-width: 77px; font-size: 12px; font-weight: 400; padding: 0; gap: 5px }
 .cards button span {
   width: 100%; flex: 1; min-height: 0; border: 1px solid var(--border); border-radius: 7px;
-  background: radial-gradient(ellipse at 50% 45%,#303642,#21252c); display: grid; place-items: center; overflow: hidden;
+  background: radial-gradient(ellipse at 50% 45%, var(--card), var(--card-rim)); display: grid; place-items: center; overflow: hidden;
 }
-.cards button img { object-fit: contain; height: 100%; width: 100%; min-height: 0; filter: drop-shadow(0 4px 5px #10131b70) }
+.cards button img { object-fit: contain; height: 100%; width: 100%; min-height: 0; filter: drop-shadow(0 4px 5px var(--shade)) }
 .cards button:hover:not(:disabled) { background: none; color: var(--accent) }
 .cards button:hover span { border-color: var(--accent) }
 .inspector { border-left: 1px solid var(--border) }
@@ -192,14 +190,14 @@ svg.icon-coin { color: #f3c762 }
 .object-name { margin: 15px 16px; gap: 10px }
 .object-name > svg { width: 19px; height: 19px; flex-shrink: 0 }
 .object-name input, .field input[type=number], select, .color, .vector label {
-  padding: 0 9px; border-radius: 5px; background: var(--field); border: 1px solid #343943; height: 30px;
+  padding: 0 9px; border-radius: 5px; background: var(--field); border: 1px solid var(--edge); height: 30px;
 }
 .object-name input { flex: 1; font-weight: 500 }
-details, .mesh-tools { border-top: 1px solid var(--border) }
-summary { height: 43px; font-weight: 600; padding: 0 16px; cursor: pointer; list-style: none }
-summary::-webkit-details-marker { display: none }
-summary svg:first-child { color: #9ba6b8 }
-details:not([open]) summary svg:last-child { transform: rotate(-90deg) }
+:where(main, .gn-panel, .starter-status) details, .mesh-tools { border-top: 1px solid var(--border) }
+:where(main, .gn-panel, .starter-status) summary { height: 43px; font-weight: 600; padding: 0 16px; cursor: pointer; list-style: none }
+:where(main, .gn-panel, .starter-status) summary::-webkit-details-marker { display: none }
+:where(main, .gn-panel, .starter-status) summary svg:first-child { color: var(--muted) }
+:where(main, .gn-panel, .starter-status) details:not([open]) summary svg:last-child { transform: rotate(-90deg) }
 .fields { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 2px 16px 17px }
 .field { min-height: 27px; gap: 10px }
 .field > span, .vector > span { color: var(--muted); font-size: 12px }
@@ -212,28 +210,28 @@ details:not([open]) summary svg:last-child { transform: rotate(-90deg) }
 .vector > span { display: block; margin-bottom: 6px }
 .vector > div { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 6px }
 .vector label { display: flex; align-items: center; padding: 0 6px; gap: 5px }
-.vector b { font-size: 11px; font-weight: 600; color: #f68091 }
-.vector label:nth-child(2) b { color: #84daa3 }
-.vector label:nth-child(3) b { color: #83b8ff }
+.vector b { font-size: 11px; font-weight: 600; color: var(--red) }
+.vector label:nth-child(2) b { color: var(--green) }
+.vector label:nth-child(3) b { color: var(--blue) }
 input[type=number], .color span { font: 12px var(--mono); font-variant-numeric: tabular-nums }
 input[type=number] { appearance: textfield; background: none; padding: 0; width: 100% }
 input::-webkit-inner-spin-button, input::-webkit-outer-spin-button { appearance: none }
 .field input[type=number] { width: 48px; text-align: center; padding: 0 3px; height: 26px }
 input[type=range] { flex: 1; padding: 0; margin: 0 3px; appearance: none; height: 4px; border-radius: 10px; cursor: pointer }
-input[type=range]::-webkit-slider-thumb { appearance: none; width: 11px; height: 11px; border-radius: 50%; background: #ddfff6 }
+input[type=range]::-webkit-slider-thumb { appearance: none; width: 11px; height: 11px; border-radius: 50%; background: var(--accent) }
 select, .color { display: flex; align-items: center; flex: 1; gap: 9px; cursor: pointer; font-size: 12px }
 input[type=color] { border: 0; cursor: pointer; padding: 0; width: 32px; background: transparent; height: 18px }
 input[type=color]::-webkit-color-swatch-wrapper { padding: 0 }
 input[type=color]::-webkit-color-swatch { border: none; border-radius: 3px }
-.mesh-tools { padding-top: 12px; background: #20252d }
-.mesh-tools button, .actions button { background: #343d48; flex: 1 }
+.mesh-tools { padding-top: 12px; background: var(--raised) }
+.mesh-tools button, .actions button { background: var(--button); flex: 1 }
 .constraints .actions button { font-size: 12px; padding-inline: 6px; gap: 5px }
 .constraints .field select, .constraints .actions select { min-width: 0; text-overflow: ellipsis }
 .constraints .actions select { flex: 2 }
 .constraints button[aria-pressed=true] { color: var(--accent); background: var(--tint) }
 .constraints .actions:has(select) button { flex: none }
 .constraints .actions .icon { width: 26px; height: 26px; padding: 0 }
-.constraints .field button { padding: 0 5px; height: 26px; flex: 1; font-size: 12px; background-color: #343d48 }
+.constraints .field button { padding: 0 5px; height: 26px; flex: 1; font-size: 12px; background-color: var(--button) }
 .constraints .field button[aria-pressed=true] { background: var(--tint) }
 .constraints .actions > svg { flex: none; color: var(--muted) }
 .mesh-tools .field:first-child { justify-content: space-between }
@@ -244,28 +242,28 @@ footer { border-top: 1px solid var(--border); padding: 0 17px; font-size: 11px; 
 footer svg { width: 14px }
 .save-state svg { color: var(--accent) }
 .hints { gap: 18px }
-footer b { color: var(--dim); margin-left: 2px; font-weight: 400 }
+footer b { color: var(--faint); margin-left: 2px; font-weight: 400 }
 .engine i { width: 6px; height: 6px; border-radius: 50%; background: var(--accent) }
 .engine b { padding-left: 12px; border-left: 1px solid var(--border) }
-.script { background: #13161b; display: flex; flex: 1; min-height: 0; flex-direction: column }
+.script { background: var(--well); display: flex; flex: 1; min-height: 0; flex-direction: column }
 .script .bar { background: var(--shell) }
 .script select { flex: none }
 .editor { flex: 1; min-height: 0; display: flex }
 .editor textarea, .editor pre { font: 13px/1.8 var(--mono); padding: 18px 16px; margin: 0 }
-.editor > pre { text-align: right; color: var(--dim); overflow: hidden; border-right: 1px solid var(--border); padding-bottom: 42px; flex-shrink: 0 }
+.editor > pre { text-align: right; color: var(--faint); overflow: hidden; border-right: 1px solid var(--border); padding-bottom: 42px; flex-shrink: 0 }
 .source-field { position: relative; min-width: 0; flex: 1; overflow: hidden }
 .editor .source-field > * { position: absolute; inset: 0; width: 100%; height: 100%; tab-size: 2; white-space: pre; font-variant-ligatures: none }
-.editor .source-colors { overflow: visible; height: auto; color: #d4dfed; pointer-events: none; padding-bottom: 42px; padding-right: 40px }
-.editor textarea { resize: none; background: transparent; color: #d5deeb; caret-color: var(--accent) }
+.editor .source-colors { overflow: visible; height: auto; color: var(--soft); pointer-events: none; padding-bottom: 42px; padding-right: 40px }
+.editor textarea { resize: none; background: transparent; color: var(--soft); caret-color: var(--accent) }
 .editor .source-colors + textarea { color: transparent }
-.editor .source-colors + textarea::selection { background: #508cc05c; color: transparent }
-.syntax-keyword, .syntax-decorator { color: #c7adff }
-.syntax-string, .syntax-regex { color: #a9df9e }
-.syntax-literal, .syntax-number { color: #ffb687 }
-.syntax-comment { color: #8999af }
-.syntax-property, .syntax-attr { color: #91c2ff }
-.syntax-function, .syntax-type { color: #74e1c8 }
-.syntax-punct { color: #b2bdd0 }
+.editor .source-colors + textarea::selection { background: color-mix(in srgb, var(--blue) 34%, transparent); color: transparent }
+.syntax-keyword, .syntax-decorator { color: var(--violet) }
+.syntax-string, .syntax-regex { color: var(--green) }
+.syntax-literal, .syntax-number { color: var(--orange) }
+.syntax-comment { color: var(--faint) }
+.syntax-property, .syntax-attr { color: var(--blue) }
+.syntax-function, .syntax-type { color: var(--accent) }
+.syntax-punct { color: var(--soft) }
 @media(forced-colors: active) {
   .source-colors { display: none }
   .editor .source-colors + textarea { color: CanvasText }
@@ -281,7 +279,7 @@ code { font: 12px var(--mono); color: var(--accent) }
 main.playing { grid-template-columns: minmax(0, 1fr) }
 .game-host, .player { height: 100%; width: 100%; min-height: 0; position: relative }
 .game-host { outline: none }
-.game-paused { position: absolute; inset: 0; display: grid; place-items: center; background: #080e1a6b }
+.game-paused { position: absolute; inset: 0; display: grid; place-items: center; background: var(--veil) }
 .game-paused button { height: 44px; padding-inline: 22px; font-weight: 600; font-size: 15px; border-radius: 10px }
 .playing header { grid-template-columns: auto minmax(0,1fr) auto }
 .playing .now-playing { max-width: 100%; margin-inline: auto }
@@ -298,13 +296,13 @@ main.playing { grid-template-columns: minmax(0, 1fr) }
   .playing .commands > button { padding-inline: 8px }
 }
 .toast, [role=alert], .loading {
-  position: absolute; z-index: 8; left: 50%; top: 12%; transform: translateX(-50%); background: #181b21;
-  border: 1px solid #ef9080; color: #ffc1b7; padding: 12px 16px; border-radius: 7px; white-space: pre-wrap;
+  position: absolute; z-index: 8; left: 50%; top: 12%; transform: translateX(-50%); background: var(--shell);
+  border: 1px solid var(--bad-line); color: var(--bad); padding: 12px 16px; border-radius: 7px; white-space: pre-wrap;
   overflow: auto; max-height: 65%; width: max-content; max-width: 90%; overflow-wrap: anywhere;
 }
 .toast { display: flex; gap: 12px; align-items: center }
 .draft-notice { max-width: min(90%, 760px) }
-.saved-notice { border-color: #3f6b60; color: var(--text); pointer-events: none }
+.saved-notice { border-color: var(--accent); color: var(--text); pointer-events: none }
 .draft-notice span { flex: 1; min-width: 0 }
 .draft-notice .actions { flex-shrink: 0 }
 .draft-notice .actions button { background: var(--field); padding-inline: 11px; flex: none }
@@ -315,12 +313,12 @@ main.playing { grid-template-columns: minmax(0, 1fr) }
   .draft-notice .actions { order: 2 }
 }
 .loading { top: 48%; border-color: var(--border); color: var(--accent) }
-.asset-loading { position: absolute; inset: 0; z-index: 9; background: #12151a77 }
+.asset-loading { position: absolute; inset: 0; z-index: 9; background: var(--veil) }
 .later-part { flex: 1; min-height: 0; position: relative }
-.later-part.over { position: fixed; inset: 0; z-index: 9; background: #12151a77 }
+.later-part.over { position: fixed; inset: 0; z-index: 9; background: var(--veil) }
 main > .later-part:not(.over) { grid-column: 1 / -1 }
-.glsl { background: #13161e; color: #b8e4d8; padding: 9px; font: 12px/1.55 var(--mono); resize: vertical; border-radius: 6px }
-.glsl-error { color: #ffab95; overflow-wrap: anywhere; white-space: pre-wrap }
+.glsl { background: var(--well); color: var(--soft); padding: 9px; font: 12px/1.55 var(--mono); resize: vertical; border-radius: 6px }
+.glsl-error { color: var(--bad); overflow-wrap: anywhere; white-space: pre-wrap }
 .pose-keys { display: flex; flex-wrap: wrap; gap: 4px }
 .pose-keys:empty { display: none }
 .pose-keys button { font: 11px var(--mono); background: var(--field); gap: 5px; padding: 0 7px }
@@ -337,7 +335,7 @@ main > .later-part:not(.over) { grid-column: 1 / -1 }
   .commands .tools { gap: 0; padding-right: 8px; margin-right: 2px }
   .commands > button { padding-inline: 12px }
 }
-@media(max-height:690px) {
+@media(max-height:738px) {
   .library { height: 125px }
   .compass { width: 60px }
   .fields { gap: 8px }
@@ -345,33 +343,31 @@ main > .later-part:not(.over) { grid-column: 1 / -1 }
 }
 @media(max-width:960px) {
   header { padding-inline: 10px; gap: 6px }
-  nav button { padding-inline: 8px; gap: 6px }
+  :where(main, .gn-panel, .starter-status) nav button { padding-inline: 8px; gap: 6px }
   .brand strong, .export span { display: none }
   .brand { gap: 0 }
   .file > button { padding-inline: 8px; gap: 5px }
   .file > button .lucide-folder { display: none }
   .commands > button { padding-inline: 9px }
   main:not(.playing) {
-    --header-size: 54px;
     --footer-size: 28px;
-    grid-template-columns: minmax(0,1fr);
-    grid-template-rows: var(--header-size) minmax(0,1fr) var(--footer-size)
+    grid-template-columns: minmax(0,1fr)
   }
   .workspace .panel-toggle { display: flex }
   .panel, main[data-drawer] .drawer-shade {
     position: absolute; top: var(--header-size); bottom: var(--footer-size); z-index: 4;
-    display: none; box-shadow: 0 8px 24px #06091280
+    display: none; box-shadow: 0 8px 24px var(--shade)
   }
   main[data-drawer=tree] .tree { display: flex; left: 0; width: min(82vw,285px) }
   main[data-drawer=inspector] .inspector { display: flex; right: 0; width: min(90vw,332px) }
-  main[data-drawer] .drawer-shade { display: block; z-index: 3; inset-inline: 0; width: 100%; height: auto; background: #070c154a; border-radius: 0 }
+  main[data-drawer] .drawer-shade { display: block; z-index: 3; inset-inline: 0; width: 100%; height: auto; background: var(--shade); border-radius: 0 }
   .hints { gap: 8px }
-  .options { max-height: min(55vh,calc(100dvh - 150px)) }
+  .options { max-height: min(55vh,calc(100dvh - var(--above) - 136px)) }
 }
 @media(max-width:810px) {
-  .hints, .library h2, nav svg { display: none }
+  .hints, .library h2, :where(main, .gn-panel, .starter-status) nav svg { display: none }
   .commands { gap: 4px }
-  nav button { padding: 0 7px; font-size: 12px }
+  :where(main, .gn-panel, .starter-status) nav button { padding: 0 7px; font-size: 12px }
   .cards button { min-width: 86px }
   .library .bar { gap: 0; padding-inline: 6px }
   .compass { width: 58px }
@@ -380,25 +376,24 @@ main > .later-part:not(.over) { grid-column: 1 / -1 }
   footer { padding-inline: 8px }
   footer > span:not(.engine) { display: none }
 }
-@media(max-width:810px), (max-height:550px) {
+@media(max-width:810px), (max-height:598px) {
   .toolbox { left: 9px; top: auto; bottom: 10px; flex-direction: row; transform: none }
   .toolbox hr { margin: 4px 0; height: auto; width: 1px }
   .expand { bottom: 10px; right: 10px }
 }
 @media(max-width:640px) {
-  main:not(.playing) { --header-size: 96px }
-  main:not(.playing) header { grid-template-columns: minmax(0,1fr) auto; grid-template-rows: 50px 46px; gap: 0 6px; padding-inline: 8px }
+  main:not(.playing) { --header-size: 88px }
+  main:not(.playing) header { grid-template-columns: minmax(0,1fr) auto; grid-template-rows: 46px 42px; gap: 0 6px; padding-inline: 8px }
   .workspace { grid-row: 2; grid-column: 1 / -1; align-self: start }
-  nav { flex: 1; min-width: 0; gap: 1px }
-  nav button { flex: 1; height: 32px; padding: 0 4px; gap: 6px }
-  nav svg { display: block }
+  :where(main, .gn-panel, .starter-status) nav { flex: 1; min-width: 0; gap: 1px }
+  :where(main, .gn-panel, .starter-status) nav button { flex: 1; height: 30px; padding: 0 4px; gap: 6px }
+  :where(main, .gn-panel, .starter-status) nav svg { display: block }
   .file button span { max-width: 42vw }
   .file > button { width: 100% }
   .project-area { gap: 7px }
   .commands .tools { border: none; padding: 0; margin: 0 }
   .commands .icon { width: 31px }
   .commands .play { gap: 5px }
-  .brand svg { width: 26px }
   .playing header { grid-template-columns: auto minmax(0,1fr) auto }
   .playing .now-playing { max-width: 100%; margin: auto; display: block; text-overflow: ellipsis; white-space: nowrap }
   .now-playing svg { display: none }
@@ -407,23 +402,22 @@ main > .later-part:not(.over) { grid-column: 1 / -1 }
   .hints { display: none }
 }
 @media(max-width:400px) {
-  .brand, .sections { display:none }
+  .brand { display:none }
   .playing .brand { display: flex }
 }
 @media(max-width:370px) {
-  nav svg { display: none }
+  :where(main, .gn-panel, .starter-status) nav svg { display: none }
   .commands > button { padding-inline: 7px }
 }
 @media(max-height:490px) {
-  main:not(.playing) { --header-size: 46px; --footer-size: 0px }
+  main:not(.playing) { --footer-size: 0px }
   main:not(.playing) footer { display:none }
-  main:not(.playing) { grid-template-rows: var(--header-size) minmax(0,1fr) 0 }
   .panel { min-height: 0 }
   .library { max-height: 42% }
   .reference { max-height: 36% }
   .toolbox .icon { width: 30px; height: 30px }
   .view-bar { top: 6px }
-  .playing { grid-template-rows: 44px minmax(0,1fr) }
+  main.playing { grid-template-rows: 44px minmax(0,1fr) }
   .playing footer { display: none }
 }
 @media(max-width:640px) and (max-height:490px) {

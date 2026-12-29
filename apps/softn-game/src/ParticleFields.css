@@ -26,7 +26,7 @@
 .particle-extra[open] > :not(summary) { margin-top: 8px }
 .particle-contact {
   display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 9px;
-  border: 1px solid var(--border); border-radius: 7px; background: #0002;
+  border: 1px solid var(--border); border-radius: 7px; background: var(--well);
 }
 .particle-contact > .actions:first-child > svg { color: var(--accent) }
 .particle-contact > .actions:first-child button { margin-left: auto; flex: 0 0 24px; height: 24px; padding: 0 }
