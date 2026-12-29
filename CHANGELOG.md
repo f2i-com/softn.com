@@ -6,7 +6,7 @@ notes, above the downloads table; it refuses to package a tag that has no
 section here. Write the section before tagging. Headings are the tag
 (`## v1.2.3`); anything after the tag on the heading line is ignored.
 
-## Unreleased
+## v0.0.70
 
 - **A calmer front page.** One app at a time, in a large picture with nothing laid over it, beside what SoftN is. Choose another by its name, or swipe on a phone. Under the picture is one line about it and one Play button. Before there were five pictures side by side, each with its own buttons.
 - **`ResizeObserver` in web apps** is told when an element's size changes, and no longer when it only moves, scrolls more inside or is drawn larger by a transform. An app that drew itself again each time could keep setting itself off.

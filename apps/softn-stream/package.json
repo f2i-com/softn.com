@@ -1,6 +1,6 @@
 {
   "name": "@softn/stream",
-  "version": "0.0.69",
+  "version": "0.0.70",
   "private": true,
   "description": "Local, per-session SoftN application streaming host",
   "license": "Apache-2.0",
