@@ -1,0 +1,16 @@
+:root { color-scheme: light dark; --edge: light-dark(#c9ced6, #3a4250); --soft: light-dark(#5b6472, #a4adbb); }
+* { box-sizing: border-box; }
+body { margin: 0 auto; max-width: 44rem; padding: 1.5rem 1.25rem 3rem; font: 16px/1.5 system-ui, sans-serif; color: light-dark(#1b2029, #edf0f4); background: light-dark(#fbfbfc, #14181f); }
+h1 { margin: 0 0 1rem; font-size: 1.6rem; }
+h2 { margin: 1.75rem 0 .5rem; font-size: 1.05rem; }
+form { display: grid; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); gap: .75rem; align-items: end; }
+label { display: grid; gap: .25rem; font-size: .875rem; color: var(--soft); }
+input, select, button { min-height: 2.75rem; width: 100%; padding: 0 .75rem; border: 1px solid var(--edge); border-radius: 8px; font: inherit; color: inherit; background: transparent; }
+button { font-weight: 600; cursor: pointer; }
+form button { background: light-dark(#1b2029, #edf0f4); color: light-dark(#fff, #14181f); }
+.connect { display: flex; flex-wrap: wrap; gap: .5rem 1rem; align-items: center; justify-content: space-between; padding: .5rem 0; border-bottom: 1px solid var(--edge); }
+.connect button { width: auto; }
+ul { margin: 0; padding: 0; list-style: none; }
+li { padding: .5rem 0; border-bottom: 1px solid var(--edge); overflow-wrap: anywhere; }
+#said:not(:empty) { margin-top: 1rem; font-weight: 600; }
+#create:disabled { opacity: .5; cursor: default; }

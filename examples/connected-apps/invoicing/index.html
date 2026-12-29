@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Invoicing</title>
+<link rel="stylesheet" href="style.css">
+<h1>Invoicing</h1>
+<div class="connect"><span id="customers-state">Customers</span><button id="connect-customers">Connect customers</button></div>
+<div class="connect"><span id="stock-state">Stock</span><button id="connect-stock">Connect stock</button></div>
+<h2>New invoice</h2>
+<form id="add">
+  <label>Customer <select id="customer" required disabled></select></label>
+  <label>Item <select id="item" required disabled></select></label>
+  <label>How many <input id="quantity" type="number" min="1" step="1" value="1" required></label>
+  <button id="create" disabled>Create invoice</button>
+</form>
+<p id="said" role="status"></p>
+<h2>Invoices</h2>
+<ul id="invoices"></ul>
+<script type="module" src="app.js"></script>
+</html>

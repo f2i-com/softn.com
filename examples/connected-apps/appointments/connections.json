@@ -1,0 +1,5 @@
+{
+  "uses": [
+    { "module": "customers", "version": "1.0", "read": ["id", "name"], "send": ["customer_id", "what"], "why": "To book appointments with them." }
+  ]
+}

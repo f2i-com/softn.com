@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Appointments</title>
+<link rel="stylesheet" href="style.css">
+<h1>Appointments</h1>
+<div class="connect"><span id="customers-state">Customers</span><button id="connect-customers">Connect customers</button></div>
+<h2>New appointment</h2>
+<form id="add">
+  <label>Customer <select id="customer" required disabled></select></label>
+  <label>Day and time <input id="at" type="datetime-local" required></label>
+  <button id="create" disabled>Book</button>
+</form>
+<p id="said" role="status"></p>
+<h2>Appointments</h2>
+<ul id="appointments"></ul>
+<script type="module" src="app.js"></script>
+</html>

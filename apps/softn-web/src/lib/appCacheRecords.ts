@@ -421,6 +421,10 @@ export async function noteVersion(id: string, note: Pick<CachedApp, 'startedAfre
     const now = app && { ...app, ...note };
     if (now) await store.put(now);
     await tx.done;
+    if (now?.origin && now.continuedFrom) {
+      const { followVersion } = await import('../connections/store');
+      await (now.wentBackTo ? followVersion(now.origin, now.wentBackTo) : followVersion(now.continuedFrom.origin, now.origin));
+    }
   } catch {
     console.warn('[SoftN Web] Failed to note which version an app went on from:', id);
   }

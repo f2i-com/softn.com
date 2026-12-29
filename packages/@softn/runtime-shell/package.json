@@ -22,6 +22,7 @@
     "./PermissionBar": "./src/PermissionBar.tsx",
     "./PermissionPrompt": "./src/PermissionPrompt.tsx",
     "./consentStyles": "./src/consentStyles.ts",
+    "./consentDialogStyles": "./src/consentDialogStyles.ts",
     "./permissionSlot": "./src/permissionSlot.ts",
     "./LoadProgress": "./src/LoadProgress.tsx",
     "./containerBundle": "./src/containerBundle.ts",
@@ -34,6 +35,7 @@
     "./appLog": "./src/appLog.ts",
     "./developerReport": "./src/developerReport.ts",
     "./requestTests": "./src/requestTests.ts",
+    "./connections": "./src/connections.ts",
     "./ClassicPreviewRenderer": "./src/ClassicPreviewRenderer.tsx",
     "./uiBackendBridge": "./src/uiBackendBridge.ts",
     "./package.json": "./package.json"

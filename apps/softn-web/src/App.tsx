@@ -60,6 +60,11 @@ import { reopenTab } from './lib/reopenTab';
 import type { EditHost } from './edit/host';
 import type { AppUpdateResult } from '@softn/core';
 
+/** An app is removed: who was let use it, and what it was let use. */
+const forgetConnections = async (origin: string): Promise<void> => {
+  try { await (await import('./connections/store')).forgetConnections(origin); } catch { /* No storage to have kept it in, or no network for the code. */ }
+};
+
 // The editor for a running app: its source beside it, changed while it runs.
 // Everything of it (the pane, the code editor, what traces an element to its
 // source, the store its changes are kept in) is fetched when a person asks for
@@ -103,6 +108,7 @@ interface RunnerHost {
   /** Close this version and open the one it went on from, on its own data. */
   goBack: (tabId: string) => void;
   closeTools: () => void;
+  closeConnections: () => void;
 }
 
 /**
@@ -112,7 +118,7 @@ interface RunnerHost {
  * away, a line on Home, a toast or a change made to another tab drew every
  * open app again.
  */
-const TabRunner = React.memo(function TabRunner({ tab, active, tools, host }: { tab: OpenTab; active: boolean; tools: boolean; host: RunnerHost }): React.ReactElement {
+const TabRunner = React.memo(function TabRunner({ tab, active, tools, connections, host }: { tab: OpenTab; active: boolean; tools: boolean; connections: boolean; host: RunnerHost }): React.ReactElement {
   const id = tab.id;
   const onUpdate = useCallback((result: AppUpdateResult) => host.update(id, result), [host, id]);
   const onShownPage = useCallback((path: string | null) => host.shownPage(tab, path), [host, tab]);
@@ -171,6 +177,7 @@ const TabRunner = React.memo(function TabRunner({ tab, active, tools, host }: { 
       earlier={tab.earlier}
       onGoBack={onGoBack}
       onCloseTools={tools ? host.closeTools : undefined}
+      onCloseConnections={connections ? host.closeConnections : undefined}
     />
   );
 });
@@ -346,6 +353,7 @@ async function removeWhole(app: CachedApp): Promise<RemovedAppUndoItem> {
     const edits = origin ? await peekEdits(origin) : null;
     const dropped = await removeAppDataAsync(origin);
     if (origin) await forgetAppSync(origin);
+    if (origin) await forgetConnections(origin);
     await removeCachedApp(id);
     if (origin) await forgetEdits(origin);
     debug(`[SoftN Web] Removed "${app.name}" v${app.version} and its ${dropped} saved keys.`);
@@ -1387,6 +1395,8 @@ function App(): React.ReactElement {
   const [editingTabId, setEditingTabId] = useState<string | null>(null);
   /** The app the developer panel is open on: one at a time. */
   const [toolsTabId, setToolsTabId] = useState<string | null>(null);
+  /** The tab whose connections with other apps are shown. */
+  const [connectionsTabId, setConnectionsTabId] = useState<string | null>(null);
   /**
    * The editor, fetched when it is first drawn. Made anew after a fetch that
    * failed: a lazy component remembers its failure for good, and asking for
@@ -1854,6 +1864,7 @@ function App(): React.ReactElement {
       cancelOpen: closeAndLeave,
       goBack: (tabId) => void goBack(tabId),
       closeTools: () => setToolsTabId(null),
+      closeConnections: () => setConnectionsTabId(null),
     }),
     [editHost, handlePageChange, announceReady, closeAndLeave, goBack]
   );
@@ -1946,6 +1957,7 @@ function App(): React.ReactElement {
             editing={editingTabId === activeTab.id}
             onTools={activeTab.source ? (id) => setToolsTabId((now) => (now === id ? null : id)) : undefined}
             toolsOpen={toolsTabId === activeTab.id}
+            onConnections={activeTab.source && !activeTab.continueFrom && activeTab.textFiles?.get('manifest.json')?.includes('"connections"') ? setConnectionsTabId : undefined}
             permissionSlotRef={setPermissionSlot}
           />
         )}
@@ -2073,7 +2085,7 @@ function App(): React.ReactElement {
           {/* All open app tabs — stay mounted, toggled via display */}
           <PermissionSlot.Provider value={permissionSlot}>
             {openTabs.map((tab) => (
-              <TabRunner key={tab.id} tab={tab} active={activeTabId === tab.id && !error} tools={toolsTabId === tab.id} host={runnerHost} />
+              <TabRunner key={tab.id} tab={tab} active={activeTabId === tab.id && !error} tools={toolsTabId === tab.id} connections={connectionsTabId === tab.id} host={runnerHost} />
             ))}
           </PermissionSlot.Provider>
         </div>

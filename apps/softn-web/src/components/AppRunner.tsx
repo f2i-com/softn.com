@@ -12,6 +12,7 @@ import { graphicsProblem } from '@softn/runtime-shell/failure';
 import { containerStoragePrefix, handKeysToContainer } from '../lib/appCacheStorage';
 import { buildRunnerInitialState, savedSyncRoomKey } from '../lib/runnerState';
 import { whileRunning } from '../lib/runningApps';
+import { useConnections } from '../connections/useConnections';
 import { getLoadedUiAppSurface, preloadUiAppSurface, type LoadedUiAppSurface } from '../lib/uiSurfaceLoader';
 import { SlowOpen } from './SlowOpen';
 import './AppRunner.css';
@@ -103,6 +104,8 @@ interface AppRunnerProps {
   onGoBack?: () => void;
   /** Closes the developer panel. Given while it is open. */
   onCloseTools?: () => void;
+  /** Set while the list of the apps it uses, and that use it, is open. */
+  onCloseConnections?: () => void;
 }
 
 interface ErrorBoundaryState {
@@ -196,7 +199,7 @@ class RunnerErrorBoundary extends Component<
   }
 }
 
-export function AppRunner({ tabId, source, appName, appId, active, initialPage, permissions, importResolver, assetResolver, logicBasePath, preIncludedLogicPaths, python, textFiles, parseProblem, executionPreference, themeMode, permissionConfig, consent, onPageChange, onReady, onCancelOpen, serverUrl, serverToken, serverCollections, storageEndpoint, live, onUpdate, editMarks, onShownPage, webContainer, bundleData, edited, backendUrl, agentOffer, bundleVersion, earlier, onGoBack, onCloseTools }: AppRunnerProps): React.ReactElement {
+export function AppRunner({ tabId, source, appName, appId, active, initialPage, permissions, importResolver, assetResolver, logicBasePath, preIncludedLogicPaths, python, textFiles, parseProblem, executionPreference, themeMode, permissionConfig, consent, onPageChange, onReady, onCancelOpen, serverUrl, serverToken, serverCollections, storageEndpoint, live, onUpdate, editMarks, onShownPage, webContainer, bundleData, edited, backendUrl, agentOffer, bundleVersion, earlier, onGoBack, onCloseTools, onCloseConnections }: AppRunnerProps): React.ReactElement {
   const [barHeight, setBarHeight] = useState(0);
   // What the app is waiting on the permission bar for, and whether allowing
   // will start it again, as its renderer says: the bar says both before it
@@ -444,6 +447,16 @@ export function AppRunner({ tabId, source, appName, appId, active, initialPage, 
   };
   useEffect(() => whileRunning(runtimeAppId, () => saveNow.current()), [runtimeAppId]);
 
+  const { backendCall, dialog: connectionDialog, ready: mayStart } = useConnections({
+    app: runtimeAppId, appName, manifest,
+    online: requestedCapabilities(permissionConfig ?? { permissions: {} }).includes('net'),
+    listOpen: onCloseConnections !== undefined, onCloseList: () => onCloseConnections?.(),
+    running: () => ({
+      name: appName, pending: consentPendingRef.current, save: () => saveNow.current(),
+      ...(webContainer ? { backend: container.current?.backendTransport } : { bridge: uiBackendBridge ?? null }),
+    }),
+  });
+
   // An update that went wrong is one the person can go back from: the version before it is here
   // still, with the data as it was.
   const goBack = earlier !== undefined && onGoBack ? (
@@ -482,8 +495,8 @@ export function AppRunner({ tabId, source, appName, appId, active, initialPage, 
 
   const [graphicsFailure, setGraphicsFailure] = useState<{ bytes?: Uint8Array; why: string }>();
 
-  // Skeleton tab (source not yet loaded) — show loading inside the tab
-  if (!source) {
+  // Skeleton tab (source not yet loaded, or its data in use for a moment) — show loading inside the tab
+  if (!source || !mayStart) {
     return (
       <div
         data-softn-tab={tabId}
@@ -567,6 +580,7 @@ export function AppRunner({ tabId, source, appName, appId, active, initialPage, 
               // update can bring it forward (lib/appCacheStorage.ts).
               storagePrefix={containerStoragePrefix(runtimeAppId)}
               backendUrl={backendUrl}
+              backendCall={backendCall}
               initialPage={initialPage}
               declaredPermissions={consent?.config ?? permissionConfig}
               grantedCapabilities={containerGrants}
@@ -772,6 +786,8 @@ export function AppRunner({ tabId, source, appName, appId, active, initialPage, 
           over the top of the app, under the permission bar. Drawn after the
           app's box, whose own stacking keeps everything the app draws below. */}
       <LoadProgress variant="bar" top={barsHeight > 0 ? `${barsHeight}px` : undefined} />
+      {/* Asked by this shell, over the app: the app cannot draw it or press it. */}
+      {connectionDialog}
       {onCloseTools && (
         <React.Suspense fallback={null}>
           <DeveloperPanel name={appName} app={webContainer ? containerLook : databases?.diagnostics ?? null} log={log} onClose={onCloseTools} />

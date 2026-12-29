@@ -1,0 +1,2 @@
+CREATE TABLE customers (id INTEGER PRIMARY KEY, name TEXT NOT NULL, email TEXT NOT NULL, phone TEXT, note TEXT);
+CREATE TABLE activity (delivery TEXT PRIMARY KEY, app TEXT NOT NULL, customer_id INTEGER NOT NULL, what TEXT NOT NULL);

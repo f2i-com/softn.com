@@ -1,0 +1,6 @@
+{
+  "uses": [
+    { "module": "customers", "version": "1.0", "read": ["id", "name", "email"], "send": ["customer_id", "what"], "why": "To write invoices to them." },
+    { "module": "stock", "version": "1.0", "read": ["id", "name", "price", "in_stock"], "send": ["item_id", "quantity"], "why": "To put what you sell on an invoice." }
+  ]
+}

@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Customers</title>
+<link rel="stylesheet" href="style.css">
+<h1>Customers</h1>
+<form id="add">
+  <label>Name <input id="name" required></label>
+  <label>Email <input id="email" type="email" required></label>
+  <label>Phone <input id="phone"></label>
+  <label>Note for yourself <input id="note"></label>
+  <button>Add customer</button>
+</form>
+<p id="said" role="status"></p>
+<h2>Customers</h2>
+<ul id="customers"></ul>
+<h2>What other apps told</h2>
+<ul id="activity"></ul>
+<script type="module" src="app.js"></script>
+</html>

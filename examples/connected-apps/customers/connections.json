@@ -1,0 +1,10 @@
+{
+  "offers": [
+    {
+      "module": "customers",
+      "version": "1.0",
+      "read": { "path": "/api/customers", "fields": { "id": "INTEGER", "name": "TEXT", "email": "TEXT", "phone": "TEXT" } },
+      "receive": { "path": "/api/activity", "fields": { "customer_id": "INTEGER", "what": "TEXT" } }
+    }
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "offers": [
+    {
+      "module": "stock",
+      "version": "1.0",
+      "read": { "path": "/api/items", "fields": { "id": "INTEGER", "name": "TEXT", "price": "REAL", "in_stock": "INTEGER" } },
+      "receive": { "path": "/api/sold", "fields": { "item_id": "INTEGER", "quantity": "INTEGER" } }
+    }
+  ]
+}

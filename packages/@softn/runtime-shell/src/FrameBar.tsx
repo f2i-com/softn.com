@@ -40,6 +40,8 @@ interface FrameBarProps {
   /** Opens, or puts away, what a person who builds apps looks at one with (DeveloperPanel). */
   onTools?: (id: string) => void;
   toolsOpen?: boolean;
+  /** Shows which apps this one uses, and which use it, for an app that speaks of any. */
+  onConnections?: (id: string) => void;
   /**
    * What Home is called and does. The runtime's bar goes back to the runtime
    * with the app still running; the site's play page has no runtime behind
@@ -249,6 +251,7 @@ export function FrameBar({
   onEdit,
   editing = false,
   onTools,
+  onConnections,
   toolsOpen = false,
   homeLabel = 'Runtime',
   homeTitle = 'Back to Runtime. The app keeps running.',
@@ -361,6 +364,11 @@ export function FrameBar({
                 <button type="button" role="menuitem" className="softn-frame-menu-item softn-frame-phone-only" onClick={() => { close(true); onHide(); }}>
                   Hide bar
                 </button>
+                {onConnections && (
+                  <button type="button" role="menuitem" className="softn-frame-menu-item" onClick={() => { close(true); onConnections(tab.id); }}>
+                    Connections
+                  </button>
+                )}
                 {onTools && (
                   <button type="button" role="menuitem" className="softn-frame-menu-item" onClick={() => { close(true); onTools(tab.id); }}>
                     {toolsOpen ? 'Close developer tools' : 'Developer tools'}

@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Inventory</title>
+<link rel="stylesheet" href="style.css">
+<h1>Inventory</h1>
+<form id="add">
+  <label>Item <input id="name" required></label>
+  <label>Price <input id="price" type="number" min="0" step="0.01" required></label>
+  <label>In stock <input id="amount" type="number" min="0" step="1" required></label>
+  <button>Add item</button>
+</form>
+<p id="said" role="status"></p>
+<h2>Items</h2>
+<ul id="items"></ul>
+<script type="module" src="app.js"></script>
+</html>
