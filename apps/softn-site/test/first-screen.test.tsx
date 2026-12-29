@@ -81,6 +81,9 @@ async function settle(): Promise<void> {
   }
 }
 
+/** The names under the picture on the first screen, which choose what it shows. */
+const names = (): HTMLButtonElement[] => [...container.querySelectorAll<HTMLButtonElement>('.hero-shelf .stage-names button')];
+const onStage = (): (string | null)[] => names().map((name) => name.textContent);
 const listed = (): string[] => [...container.querySelectorAll('.app-grid a.app-card-name')].map((a) => a.textContent ?? '');
 
 beforeEach(() => {
@@ -193,7 +196,7 @@ describe('the front page', () => {
       expect(container.querySelector(link.hash), link.hash).not.toBeNull();
     }
     // With no shelf to show, games that come with the site stand in its place, and it says why.
-    expect([...hero.querySelectorAll('.hero-shelf .game-poster')].map((a) => a.getAttribute('aria-label'))).toEqual(['Play Skybound', 'Play Offshore', 'Play Snowcap Sprint', 'Play Dune Rally', 'Play Skyport']);
+    expect(onStage()).toEqual(['Skybound', 'Offshore', 'Snowcap Sprint', 'Dune Rally', 'Skyport']);
     expect(hero.querySelector('.hero-shelf-note')?.textContent).toMatch(/^No apps have been published here yet/);
   });
 
@@ -201,7 +204,7 @@ describe('the front page', () => {
     listApps.mockResolvedValue(reply([...shelf, ...others]));
     act(() => root.render(<HomePage categories={[]} categoriesError={null} onRetryCategories={() => {}} />));
     await settle();
-    expect([...container.querySelectorAll('.hero-shelf a.featured-name')].map((a) => a.textContent)).toEqual(['Alpha', 'Beta', 'Gamma', 'Delta', 'Epsilon']);
+    expect(onStage()).toEqual(['Alpha', 'Beta', 'Gamma', 'Delta', 'Epsilon']);
     expect(listed()).toEqual([]);
     // The hand's apps may be far down the ranking, as new ones are.
     expect(listApps.mock.calls.map(([params]) => params)).toEqual([{ sort: 'runs', perPage: 12, first: ['powder-and-salt', 'cloverbrook', 'brewdesk-cafe-ops', 'job-invoice-management', 'the-keepsake-workshop'] }]);
@@ -214,7 +217,31 @@ describe('the front page', () => {
     expect(chooseShelf(others.concat(shelf)).map((a) => a.slug)).toEqual(['alpha', 'beta', 'gamma', 'delta', 'epsilon']);
   });
 
-  it('says what an app is under its name, and not who made it', async () => {
+  it('shows one app at a time, the one whose name is pressed, and asks for the other pictures later', async () => {
+    vi.useFakeTimers();
+    try {
+      listApps.mockResolvedValue(reply(shelf.map((a) => ({ ...a, size: 2048, thumbnailKind: 'image' as const, thumbnail: `/api/apps/${a.slug}/thumbnail` }))));
+      act(() => root.render(<HomePage categories={[GAMES]} categoriesError={null} onRetryCategories={() => {}} />));
+      await settle();
+      const pictures = () => [...container.querySelectorAll('.stage-view')].map((view) => [view.hasAttribute('data-on'), view.querySelectorAll('img').length]);
+      const about = () => [container.querySelector('.stage-about p')!.textContent, ...[...container.querySelectorAll('.stage-about a')].map((a) => a.getAttribute('aria-label'))];
+      expect(pictures()).toEqual([[true, 1], [false, 0], [false, 0], [false, 0], [false, 0]]);
+      expect(about()).toEqual(['Games. One file, 2 KB', 'About it: Alpha', 'Play Alpha']);
+      // Pressed before the others were asked for: its own picture comes at once.
+      act(() => names()[2].click());
+      expect(pictures()).toEqual([[false, 0], [false, 0], [true, 1], [false, 0], [false, 0]]);
+      expect(about()).toEqual(['Games. One file, 2 KB', 'About it: Gamma', 'Play Gamma']);
+      expect(names().map((b) => b.getAttribute('aria-pressed'))).toEqual(['false', 'false', 'true', 'false', 'false']);
+      act(() => { vi.advanceTimersByTime(5000); });
+      expect(pictures()).toEqual([[false, 1], [false, 1], [true, 1], [false, 1], [false, 1]]);
+      // Only one Play to hear and to reach by keyboard. The pictures are for the pointer.
+      expect([...container.querySelectorAll('.stage a[href]:not([tabindex="-1"])')].map((a) => a.textContent)).toEqual(['About it', 'Play']);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('says what an app is under its picture, and not who made it', async () => {
     const listed = [
       card('powder-and-salt', { description: 'Turnkey' }), card('job-invoice-management'),
       card('alpha', { runs: 5, subcategory: 'arcade' }), card('beta', { runs: 4 }), card('gamma', { runs: 3, category: 'gone' }),
@@ -223,12 +250,15 @@ describe('the front page', () => {
     const kinds: Category = { ...GAMES, emoji: '🎮', subcategories: [{ id: 'games/arcade', slug: 'arcade', parent: 'games', name: 'Arcade', description: '', emoji: '🕹️', status: 'core', suggested: false, apps: 1 }] };
     act(() => root.render(<HomePage categories={[kinds]} categoriesError={null} onRetryCategories={() => {}} />));
     await settle();
-    expect([...container.querySelectorAll('.hero-shelf .featured-body')].map((body) => [...body.children].map((line) => line.textContent))).toEqual([
-      ['Powder-and-salt', 'A sailing adventure: five captains hold the pieces of one chart'],
-      ['Job-invoice-management', 'Quotes, jobs and invoices'],
-      ['Alpha', 'Arcade'],
-      ['Beta', 'Games'],
-      ['Gamma', ''],
+    expect(names().map((name) => {
+      act(() => name.click());
+      return [name.textContent, container.querySelector('.stage-about p')!.textContent];
+    })).toEqual([
+      ['Powder-and-salt', 'A sailing adventure: five captains hold the pieces of one chart. One file, 1000 B'],
+      ['Job-invoice-management', 'Quotes, jobs and invoices. One file, 1000 B'],
+      ['Alpha', 'Arcade. One file, 1000 B'],
+      ['Beta', 'Games. One file, 1000 B'],
+      ['Gamma', 'One file, 1000 B'],
     ]);
     expect(container.querySelector('.hero-shelf')!.textContent).not.toContain('SoftN');
     expect(container.querySelector('#main, .hero')!.parentElement!.textContent).not.toMatch(/\p{Extended_Pictographic}/u);
@@ -249,7 +279,7 @@ describe('the front page', () => {
     listApps.mockResolvedValue(reply(shelf.slice(0, 2)));
     act(() => root.render(<HomePage categories={[]} categoriesError={null} onRetryCategories={() => {}} />));
     await settle();
-    expect(container.querySelectorAll('.hero-shelf .game-poster')).toHaveLength(5);
+    expect(onStage()).toHaveLength(5);
     expect(listed()).toEqual(['Alpha', 'Beta']);
     expect(container.querySelector('.hero-shelf-note')).toBeNull();
     // Four make a shelf of three.
@@ -263,7 +293,7 @@ describe('the front page', () => {
     await settle();
 
     expect(container.querySelector('.hero-shelf-note')?.textContent).toBe('The app directory is not answering right now. These games come with the site. Try again');
-    expect(container.querySelectorAll('.hero-shelf .game-poster')).toHaveLength(5);
+    expect(onStage()).toHaveLength(5);
     const again = [...container.querySelectorAll('button')].filter((b) => /again|retry/i.test(b.textContent ?? ''));
     expect(again).toHaveLength(1);
     listApps.mockResolvedValue(reply(shelf));
@@ -274,7 +304,7 @@ describe('the front page', () => {
     await settle();
     expect(onRetryCategories).toHaveBeenCalledTimes(1);
     expect(container.querySelector('.hero-shelf-note')).toBeNull();
-    expect([...container.querySelectorAll('.hero-shelf a.featured-name')].map((a) => a.textContent)).toEqual(['Alpha', 'Beta', 'Gamma', 'Delta', 'Epsilon']);
+    expect(onStage()).toEqual(['Alpha', 'Beta', 'Gamma', 'Delta', 'Epsilon']);
   });
 });
 
@@ -299,7 +329,7 @@ describe('the Apps page', () => {
     await settle();
 
     expect(listApps.mock.calls.some(([params]) => (params as { sort?: string }).sort === 'runs')).toBe(false);
-    expect(container.querySelector('.featured')).toBeNull();
+    expect(container.querySelector('.stage')).toBeNull();
     const rows = [...container.querySelectorAll('.app-card')];
     expect(rows).toHaveLength(2);
     for (const row of rows) {

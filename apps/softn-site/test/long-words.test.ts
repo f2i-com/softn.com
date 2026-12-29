@@ -66,7 +66,7 @@ describe('a long word in text the site did not write', () => {
       expect(declares(page, /overflow-wrap:\s*anywhere/), page).toBe(true);
     }
     // The home page shows the same cards, shelf and category pills.
-    for (const box of ['.app-card', '.featured', '.pill']) {
+    for (const box of ['.app-card', '.stage', '.pill']) {
       expect(declares(box, /overflow-wrap:\s*anywhere/), box).toBe(true);
     }
   });

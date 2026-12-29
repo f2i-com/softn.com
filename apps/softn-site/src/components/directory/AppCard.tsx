@@ -5,8 +5,9 @@ import type { AppCard as AppCardData, Category } from '../../lib/api';
 import { recordRun } from '../../lib/api';
 import { playAheadProps } from '../../lib/playAhead';
 import { runtimeAppUrl } from '../../lib/appUrls';
-import { formatCount, runsLabel } from '../../lib/format';
+import { formatBytes, formatCount, runsLabel } from '../../lib/format';
 import { ExternalGlyph, PlayGlyph } from '../glyphs';
+import { HeroStage, type Act } from '../home/HeroStage';
 import { Stars } from './Stars';
 
 /** How wide a card draws its picture. */
@@ -68,8 +69,11 @@ export function Thumb({ app, className = '', loading = 'lazy', priority = false,
  * A linked app plays on its own site instead: a real link, in a new tab,
  * so the directory stays behind it and the browser's own link behaviours
  * (middle-click, copy address) all do the expected thing.
+ *
+ * A `quiet` one is for the pointer only: a picture beside a Play that says the same.
  */
-function PlayLink({ app, className, children }: { app: AppCardData; className: string; children: React.ReactNode }): React.ReactElement {
+function PlayLink({ app, className, quiet = false, children }: { app: AppCardData; className: string; quiet?: boolean; children: React.ReactNode }): React.ReactElement {
+  const unsaid = quiet ? { tabIndex: -1, 'aria-hidden': true } : undefined;
   if (app.external) {
     return (
       <a
@@ -78,16 +82,17 @@ function PlayLink({ app, className, children }: { app: AppCardData; className: s
         target="_blank"
         rel="noopener noreferrer"
         onClick={() => void recordRun(app.slug)}
-        aria-label={`Play ${app.name} on ${app.external.host} (opens in a new tab)`}
+        aria-label={quiet ? undefined : `Play ${app.name} on ${app.external.host} (opens in a new tab)`}
         title={`Opens ${app.external.host} in a new tab`}
+        {...unsaid}
       >
         {children}
-        <ExternalGlyph size={11} />
+        {!quiet && <ExternalGlyph size={11} />}
       </a>
     );
   }
   return (
-    <a className={className} href={runtimeAppUrl(app.slug)} onClick={() => void recordRun(app.slug)} aria-label={`Play ${app.name}`} {...playAheadProps(app)}>
+    <a className={className} href={runtimeAppUrl(app.slug)} onClick={() => void recordRun(app.slug)} aria-label={quiet ? undefined : `Play ${app.name}`} {...unsaid} {...playAheadProps(app)}>
       {children}
     </a>
   );
@@ -280,23 +285,8 @@ function whatItIs(app: AppCardData, category: Category | undefined): string {
     ?? category?.name ?? '';
 }
 
-/** Reserve the same shelf layout while the directory is loading. */
-export function FeaturedSkeleton(): React.ReactElement {
-  return (
-    <div className="featured" aria-hidden="true">
-      {Array.from({ length: 5 }, (_, i) => (
-        <div key={i} className={'featured-app featured-skeleton' + (i === 0 ? ' featured-lead' : '')}>
-          <div className="featured-picture"><div className="thumb" data-waiting={i === 0 ? '' : undefined} /></div>
-          <div className="featured-body" />
-        </div>
-      ))}
-    </div>
-  );
-}
-
-/** How wide the shelf's pictures are: the first the page on a phone and half of it on a wide screen, and the others half as wide. */
-const LEAD_SIZES = '(max-width: 979px) 100vw, 50vw';
-const PICK_SIZES = '(max-width: 979px) 50vw, 25vw';
+/** How wide the picture on the first screen is: the page on a phone, and beside the headline on a wide screen. */
+const LEAD_SIZES = '(max-width: 979px) 100vw, 58vw';
 
 /** Has the browser fetch the shelf's first picture, in the size the shelf will ask for, before the shelf is drawn. */
 export function fetchLeadPicture(shelf: AppCardData[]): void {
@@ -312,34 +302,17 @@ export function fetchLeadPicture(shelf: AppCardData[]): void {
   picture.src = lead.thumbnail;
 }
 
-/** The featured apps: one large and up to four small, each a picture that plays it, and its name, which leads to its page. */
+/** The chosen apps, one at a time. The most played first, as they come, when nobody has chosen. */
 export function Featured({ apps, categories }: { apps: AppCardData[]; categories: Category[] }): React.ReactElement | null {
-  const shown = shelfApps(apps);
-  if (shown.length === 0) return null;
   const byId = new Map(categories.map((c) => [c.id, c]));
-  const chosen = CHOSEN.some(({ slug }) => slug === shown[0].slug);
-  return (
-    <section className="featured" aria-labelledby="featured-title">
-      <h2 id="featured-title" className="visually-hidden">Featured apps</h2>
-      {shown.map((app, i) => {
-        const lead = i === 0;
-        return (
-          <article key={app.slug} className={'featured-app' + (lead ? ' featured-lead' : '')}>
-            <div className="featured-picture">
-              <Thumb app={app} loading="eager" priority={lead} sizes={lead ? LEAD_SIZES : PICK_SIZES} />
-              <PlayLink app={app} className="round-play">
-                <PlayGlyph size={lead ? 22 : 18} />
-              </PlayLink>
-            </div>
-            <div className="featured-body">
-              <a className="featured-link featured-name" href={app.urls.page}>
-                {app.name}
-              </a>
-              <p className="featured-is">{lead && !chosen ? app.description || whatItIs(app, byId.get(app.category)) : whatItIs(app, byId.get(app.category))}</p>
-            </div>
-          </article>
-        );
-      })}
-    </section>
-  );
+  const acts = shelfApps(apps).map((app): Act => ({
+    id: app.slug,
+    name: app.name,
+    is: whatItIs(app, byId.get(app.category)),
+    fact: !app.external && app.size > 0 ? `One file, ${formatBytes(app.size)}` : undefined,
+    page: app.urls.page,
+    picture: (first) => <Thumb app={app} loading="eager" priority={first} sizes={LEAD_SIZES} />,
+    play: ({ className, children, quiet }) => <PlayLink app={app} className={className} quiet={quiet}>{children}</PlayLink>,
+  }));
+  return acts.length === 0 ? null : <HeroStage acts={acts} label="Featured apps" />;
 }

@@ -1,7 +1,8 @@
 import React, { useRef } from 'react';
 import '../components/home-sections.css';
 import type { Category } from '../lib/api';
-import { AppGrid, Featured, FeaturedSkeleton } from '../components/directory/AppCard';
+import { AppGrid, Featured } from '../components/directory/AppCard';
+import { HeroStageSkeleton } from '../components/home/HeroStage';
 import { useFeaturedShelf } from '../components/directory/featured';
 import { OpenLocalApp } from '../components/DropAnywhere';
 import { MakeYourOwn } from '../components/home/MakeYourOwn';
@@ -48,26 +49,24 @@ export function HomePage({
   return (
     <>
       <header className="hero" id="top">
-        <div className="wrap">
+        <div className="wrap hero-layout">
           <div className="hero-copy">
             <h1 className="hero-title">
-              Open an app. <br className="hero-break" />Change it. <br />Share it as one file.
+              Open an app. <br />Change it. <br />Share it as one file.
             </h1>
-            <div>
-              <p className="hero-lede">
-                Whole apps and 3D games that run in your browser. Nothing to install, no account, and every app is kept
-                in a sandbox.
-              </p>
-              <div className="hero-actions">
-                <a className="cta cta-primary" href="/apps">Browse apps</a>
-                <a className="cta" href="#create">Make your own</a>
-                <OpenLocalApp className="quiet-link" />
-              </div>
+            <p className="hero-lede">
+              Whole apps and 3D games that run in your browser. Nothing to install, no account, and every app is kept
+              in a sandbox.
+            </p>
+            <div className="hero-actions">
+              <a className="cta cta-primary" href="/apps">Browse apps</a>
+              <a className="cta" href="#create">Make your own</a>
+              <OpenLocalApp className="quiet-link" />
             </div>
           </div>
           <div className="hero-shelf" id="directory" ref={shelf} tabIndex={-1}>
             {featured === null ? (
-              <FeaturedSkeleton />
+              <HeroStageSkeleton />
             ) : featured.length >= 3 ? (
               <Featured apps={featured} categories={categories} />
             ) : (

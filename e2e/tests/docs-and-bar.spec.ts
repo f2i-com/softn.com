@@ -183,12 +183,25 @@ test.describe('at 390 px', () => {
       await expect(browse).toBeInViewport({ ratio: 1 });
       await expect(hero.getByRole('button', { name: 'Open a file', exact: true })).toBeInViewport({ ratio: 1 });
       await expect(hero.getByRole('link', { name: 'Make your own', exact: true })).toBeInViewport({ ratio: 1 });
-      // Under them the apps: the first with its name on a phone, and all of them on a wide screen.
-      const apps = hero.locator('.featured-app:not(.featured-skeleton)');
-      await expect(apps.first().getByRole('link', { name: /^Play / })).toBeInViewport({ ratio: 1, timeout: 30_000 });
-      await expect(apps.first().locator('.featured-name')).toBeInViewport({ ratio: 1 });
-      await page.setViewportSize({ width: 1440, height: 900 });
-      await expect(apps.last().locator('.featured-name')).toBeInViewport({ ratio: 1 });
+      // Under them one app, large, with its name and its Play. A name shows its own app, on a wide screen too.
+      const stage = hero.locator('.stage:not(.stage-skeleton)');
+      const names = stage.locator('.stage-names button');
+      const play = stage.getByRole('link', { name: /^Play / });
+      await expect(play).toBeInViewport({ ratio: 1, timeout: 30_000 });
+      await expect(names.first()).toBeInViewport({ ratio: 1 });
+      await expect(names.first()).toHaveAttribute('aria-pressed', 'true');
+      for (const width of [390, 1440]) {
+        await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+        for (const i of [1, 0]) {
+          const name = (await names.nth(i).textContent())!.trim();
+          await names.nth(i).click();
+          await expect(play).toHaveAccessibleName('Play ' + name);
+          await expect(play).toBeInViewport({ ratio: 1 });
+          await expect(stage.locator('.stage-view[data-on] img')).toBeVisible();
+          // What the picture opens is what Play opens.
+          expect(await stage.locator('.stage-view[data-on] a').getAttribute('href')).toBe(await play.getAttribute('href'));
+        }
+      }
       await page.setViewportSize({ width: 390, height: 844 });
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
       await page.goto('/apps');

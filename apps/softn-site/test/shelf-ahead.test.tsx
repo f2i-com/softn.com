@@ -54,7 +54,7 @@ it('the shelf asked for ahead is the one the page draws, and its first picture i
   expect(pictures).toHaveLength(1);
   await act(async () => root.render(<Shelf />));
   expect(listApps).toHaveBeenCalledTimes(1);
-  const drawn = host.querySelector('.featured-lead img')!;
+  const drawn = host.querySelector('.stage-view img')!;
   for (const name of ['src', 'srcset', 'sizes', 'fetchpriority']) expect(pictures[0].getAttribute(name), name).toBe(drawn.getAttribute(name));
   // Only the first: a page come back to asks for the shelf as it is now.
   await act(async () => root.render(<Shelf key="again" />));

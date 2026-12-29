@@ -6,6 +6,10 @@ notes, above the downloads table; it refuses to package a tag that has no
 section here. Write the section before tagging. Headings are the tag
 (`## v1.2.3`); anything after the tag on the heading line is ignored.
 
+## Unreleased
+
+- **A calmer front page.** One app at a time, in a large picture with nothing laid over it, beside what SoftN is. Choose another by its name, or swipe on a phone. Under the picture is one line about it and one Play button. Before there were five pictures side by side, each with its own buttons.
+
 ## v0.0.69
 
 - **Local AI models answer faster.** `softn.ai.model` runs on ZIPP v0.0.58's new decoder. On a large graphics card a reply of 100 tokens takes 0.2 s in place of 0.9, and a long prompt is read in 0.1 s in place of 3. On the small graphics chip in a processor the same prompt takes 4 s in place of 22. The replies are the same word for word.

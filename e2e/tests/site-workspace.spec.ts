@@ -64,9 +64,10 @@ test.describe('landing workspace and the Fieldnotes teaching app', () => {
       await create.getByRole('textbox', { name: 'What do you want to make?' }).fill('A tide table');
       await expect(make).toHaveAttribute('href', /^\/studio\/#/);
       // The directory's featured shelf is the hero's picture: the deployment seeds it from the shipped examples.
-      const cards = hero.locator('.featured-link');
-      await expect(cards.first()).toBeVisible({ timeout: 30_000 });
-      expect(await cards.count()).toBeGreaterThanOrEqual(3);
+      const names = hero.locator('.stage-names button');
+      await expect(names.first()).toBeVisible({ timeout: 30_000 });
+      expect(await names.count()).toBeGreaterThanOrEqual(3);
+      await expect(hero.getByRole('link', { name: /^About it: / })).toHaveAttribute('href', /^\/app\//);
       // Nothing runs on the front page: no app is embedded in it.
       await expect(page.locator('iframe')).toHaveCount(0);
 

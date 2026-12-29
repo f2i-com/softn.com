@@ -54,7 +54,7 @@ it('has the whole page in what is sent, first screen first', () => {
   expect(document.querySelector('h1')?.textContent?.replace(/\s+/g, ' ')).toBe('Open an app. Change it. Share it as one file.');
   expect([...document.querySelectorAll('#main > .band')].map((band) => band.id)).toEqual(['create', 'games', 'how', 'formats', 'developers', 'faq']);
   // Room for the shelf, which waits for the directory.
-  expect(document.querySelectorAll('.hero-shelf .featured-skeleton')).toHaveLength(5);
+  expect(document.querySelectorAll('.hero-shelf .stage-skeleton .thumb')).toHaveLength(1);
   expect(document.getElementById('boot')).not.toBeNull();
 });
 

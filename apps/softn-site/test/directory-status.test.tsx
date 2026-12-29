@@ -99,8 +99,8 @@ describe('the front page with the categories request failed', () => {
     expect(listApps).toHaveBeenCalled();
     expect(container.textContent).toContain('Notes');
     expect(container.textContent).toContain('Snake');
-    const plays = [...container.querySelectorAll('#directory a[aria-label^="Play "]')];
-    expect(plays.length).toBe(3);
+    expect(container.querySelectorAll('#directory .stage-names button')).toHaveLength(3);
+    expect(container.querySelectorAll('#directory a[aria-label^="Play "]')).toHaveLength(1);
     // Without the categories the cards only go without their labels: there is nothing here to press for them.
     expect(container.textContent).not.toContain('Categories could not be loaded');
     expect(container.textContent).not.toContain('The directory is not answering');

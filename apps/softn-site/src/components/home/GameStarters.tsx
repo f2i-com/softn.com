@@ -5,6 +5,7 @@ import starters from '../../../../../examples/game-studio/starters.json';
 import { GAME_HREF, STUDIO_HREF } from '../../lib/appUrls';
 import { exampleLinks } from '../../lib/examples';
 import { ChangeMenu } from './ChangeMenu';
+import { HeroStage, type Act } from './HeroStage';
 import { PlayGlyph } from '../glyphs';
 
 // Real game footage, and a still of each, recorded in Runtime by scripts/build/capture-game-previews.mjs.
@@ -37,23 +38,23 @@ export function GamePoster({ file, name, runtime, moving = false }: { file: stri
   );
 }
 
-/** Five of the games as the featured shelf, for a directory with nothing to put on it. */
+/** Five of the games on the first screen, for a directory with nothing to put there. */
 export function GameShelf() {
-  return (
-    <section className="featured" aria-label="Games">
-      {starters.slice(0, 5).map(({ id, name, file, topic }, i) => (
-        <article key={id} className={'featured-app' + (i === 0 ? ' featured-lead' : '')}>
-          <div className="featured-picture">
-            <GamePoster file={file} name={name} runtime={exampleLinks('/examples/' + file + '.softn', '/').runtime} />
-          </div>
-          <div className="featured-body">
-            <p className="featured-name">{name}</p>
-            <p className="featured-is">{topic}</p>
-          </div>
-        </article>
-      ))}
-    </section>
-  );
+  const acts = starters.slice(0, 5).map(({ id, name, file, topic }): Act => {
+    const { runtime } = exampleLinks('/examples/' + file + '.softn', '/');
+    return {
+      id, name, is: topic,
+      picture: (first) => <GameStill src={stills['../../previews/' + file + '.webp']} first={first} />,
+      play: ({ className, children, quiet }) => <a className={className} href={runtime}
+        {...(quiet ? { tabIndex: -1, 'aria-hidden': true } : { 'aria-label': 'Play ' + name })}>{children}</a>,
+    };
+  });
+  return <HeroStage acts={acts} label="Games" />;
+}
+
+function GameStill({ src, first }: { src: string; first: boolean }) {
+  const { waiting, img } = usePicture(src, first);
+  return <div className="thumb thumb-image" data-waiting={waiting ? '' : undefined}><img {...img} src={src} width="512" height="288" alt="" decoding="async" /></div>;
 }
 
 // Games that stood here before. A link to one of them still lands on the games.

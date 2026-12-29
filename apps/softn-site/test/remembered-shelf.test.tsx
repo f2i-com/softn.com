@@ -135,7 +135,10 @@ describe('the remembered shelf', () => {
     const shelf = container.querySelector('.hero-shelf');
     expect(shelf?.textContent).toContain('Pocket');
     expect(shelf?.textContent).toContain('These apps are as they were on');
-    const pages = [...shelf!.querySelectorAll('a.featured-link')].map((a) => a.getAttribute('href'));
+    const pages = [...shelf!.querySelectorAll<HTMLButtonElement>('.stage-names button')].map((name) => {
+      act(() => name.click());
+      return shelf!.querySelector('.stage-about .quiet-link')!.getAttribute('href');
+    });
     expect(pages.length).toBeGreaterThanOrEqual(3);
     expect(pages.every((href) => /^\/app\/(pocket|notes|snake)$/.test(href ?? ''))).toBe(true);
   });
