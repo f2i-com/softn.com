@@ -121,12 +121,13 @@ export class WeightStore {
     return info;
   }
   /** Gather rows without decoding the whole tensor, where the index can.
-   * A Safetensors index decodes and slices; a GGUF one reads only those rows. */
-  async rows(name, indices) {
+   * A Safetensors index decodes and slices; a GGUF one reads only those rows,
+   * or takes them from `blocks`, the tensor's bytes a caller already holds. */
+  async rows(name, indices, blocks) {
     const {index} = this.#byName.get(name) ?? {};
     this.info(name);
     if (typeof index?.readRows !== 'function') return null;
-    return index.readRows(name, indices);
+    return index.readRows(name, indices, blocks);
   }
   /** The Graph v2 dtype this tensor can stay as on a device, or null if it
    * must be decoded to float32. A Safetensors index has no blocks at all. */

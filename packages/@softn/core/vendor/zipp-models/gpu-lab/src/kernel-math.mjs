@@ -92,3 +92,43 @@ export function quantizeRow(src, at, k, dst, to) {
   }
   return s;
 }
+
+/**
+ * `next_token`: one token from a row of logits, as a language model's host
+ * would choose it. `settings`: temperature, top-k (1 to 256), top-p, repetition
+ * penalty, and a draw from [0, 1). In that order of work: the tokens in
+ * `recent` (values that are no token are empty places) have a positive logit
+ * divided by the penalty and any other multiplied by it; the top-k highest are
+ * kept, the lower id first among equals; of those, the fewest whose probability
+ * reaches top-p; and the draw picks among what is left by softmax at the
+ * temperature. A temperature of 0 takes the highest. -1 when a logit is not
+ * finite.
+ */
+export function nextToken(logits, recent, [temperature, topK, topP, penalty, draw]) {
+  for (let i = 0; i < logits.length; i++) if (!Number.isFinite(logits[i])) return -1;
+  let scores = logits;
+  if (penalty !== 1) {
+    scores = Float32Array.from(logits);
+    for (const id of new Set(recent)) if (Number.isInteger(id) && id >= 0 && id < scores.length) scores[id] = scores[id] > 0 ? scores[id] / penalty : scores[id] * penalty;
+  }
+  const count = temperature === 0 ? 1 : Math.max(1, Math.min(topK, 256, scores.length)), kept = [];
+  for (let i = 0; i < scores.length; i++) {
+    if (kept.length === count && scores[i] <= scores[kept[count - 1]]) continue;
+    let at = kept.length;
+    while (at > 0 && scores[kept[at - 1]] < scores[i]) at--;
+    kept.splice(at, 0, i);
+    if (kept.length > count) kept.pop();
+  }
+  if (count === 1) return kept[0];
+  const best = scores[kept[0]];
+  if (topP < 1) {
+    const plain = kept.map(i => Math.exp(scores[i] - best)), total = plain.reduce((a, b) => a + b, 0);
+    let sum = 0, n = 0;
+    while (n < kept.length && (n === 0 || sum < topP * total)) sum += plain[n++];
+    kept.length = n;
+  }
+  const weights = kept.map(i => Math.exp((scores[i] - best) / temperature));
+  let pick = draw * weights.reduce((a, b) => a + b, 0);
+  for (let i = 0; i < kept.length; i++) { pick -= weights[i]; if (pick < 0) return kept[i]; }
+  return kept[kept.length - 1];
+}

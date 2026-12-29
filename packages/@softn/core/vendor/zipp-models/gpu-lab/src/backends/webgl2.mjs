@@ -1,5 +1,5 @@
 import {check, ComputeError, DEFAULT_LIMITS} from '../graph.mjs';
-const UNSUPPORTED=new Set(['matmul_fixed']);
+const UNSUPPORTED=new Set(['matmul_fixed','take_rows','next_token']);
 
 // Shared GLSL: texel addressing, the shared erf-based CDF and an overflow-free
 // tanh. Shapes and scalars arrive as uniforms, so one program serves every shape.

@@ -1,4 +1,4 @@
-import {gelu, geluGrad, sigmoid, relu, quantizeRow} from '../kernel-math.mjs';
+import {gelu, geluGrad, sigmoid, relu, quantizeRow, nextToken} from '../kernel-math.mjs';
 import {uniformKeys, uniformValue} from '../graph.mjs';
 
 /**
@@ -47,6 +47,14 @@ function rowStats(a, r, cols) {
   let s = 0;
   for (let j = 0; j < cols; j++) s = f(s + f(Math.exp(f(a[r*cols+j] - m))));
   return [m, s];
+}
+
+/** `take_rows` into `out`: rows of a table held as values or as a checkpoint's blocks. */
+export function takeRows(n, table, index, out) {
+  const row = i => Math.min(Math.max(index[i], 0), n.len - 1);
+  if (!n.aQuant) { for (let i = 0; i < n.count; i++) out.set(table.subarray(row(i) * n.inner, (row(i) + 1) * n.inner), i * n.inner); return; }
+  const {dtype, block, bytes} = n.aQuant, decode = blockDecoder(dtype), across = n.inner / block;
+  for (let i = 0; i < n.count; i++) for (let j = 0; j < across; j++) decode(table, (row(i) * across + j) * bytes, out, i * n.inner + j * block);
 }
 
 export class CPUBackend {
@@ -107,6 +115,8 @@ export class CPUBackend {
         }
         break;
       }
+      case 'take_rows': takeRows(n, a, b, out); break;
+      case 'next_token': out[0] = nextToken(a, b, refs[2]); break;
       case 'index_add': {
         out.set(a);
         const src = refs[1], index = refs[2], {outer, len, inner, count} = n;

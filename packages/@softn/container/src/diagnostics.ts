@@ -256,8 +256,9 @@ export function containerDiagnostics(
   const engines = typeof __SOFTN_ENGINES__ === 'undefined' ? { softn: null, zipp: null, xdb: null } : __SOFTN_ENGINES__;
   /**
    * From a copy of the database, in a workspace with limits of its own, both gone when it has. A
-   * statement can ask for more than there is (three tables with no join between them), and the
-   * engine that runs out of memory over it is the app's.
+   * statement can ask for more than there is (three tables with no join between them), and a
+   * connection that has reached its limits answers nothing more: the app's would go back to its
+   * last save over it.
    */
   const reading = async <T>(dbKey: string, work: (ask: (op: SqliteOpName, ...args: unknown[]) => Promise<T>) => Promise<T>): Promise<T> => {
     if (!local) throw new Error('This app has no database in this browser.');

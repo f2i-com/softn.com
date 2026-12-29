@@ -3,8 +3,8 @@
   "lockVersion": 1,
   "registry": {
     "repository": "https://github.com/f2i-com/zipp-extensions",
-    "minSequence": 26,
-    "registrySha256": "70ec8f577c4989f68a414971ca3164b15c7ba05a3d9d0d22d84e7dd7176a3a06"
+    "minSequence": 31,
+    "registrySha256": "1beb3de192e39039db014921dbc23f48e0f5f54a5c2681c80ceb07ca2fb9989f"
   },
   "license": "LicenseRef-ZIPP-Runtime-Proprietary",
   "licenseVersion": "1.1",
@@ -32,15 +32,15 @@
   "runtimes": {
     "zipp-dotnet": {
       "enabled": false,
-      "version": "0.0.5",
+      "version": "0.0.6",
       "adapterApiVersion": 1,
-      "tag": "dotnet-v0.0.5",
+      "tag": "dotnet-v0.0.6",
       "source": "github-release",
-      "archiveFile": "zipp-dotnet-0.0.5.zip",
-      "archiveBytes": 2631657,
-      "archiveSha256": "bb7113b66069f0ad4a143a151d388c1a6514e332000624e9344d8b8e405cc22d",
-      "manifestSha256": "7aa30c28422ea723aa842c0cc6e3f44875de30cfd7af54e8b770bba9e6319a11",
-      "sumsSha256": "7ef09cf4583be00c71a7ace898703c8f63c17753c53dff1717ee6a936f2e93ff",
+      "archiveFile": "zipp-dotnet-0.0.6.zip",
+      "archiveBytes": 2643853,
+      "archiveSha256": "e0a5579d118d001555d77601e258c801794df04682fb32f53b2d1cc314d54948",
+      "manifestSha256": "3149559360588f0660f5e16484de3e0709ea33ee78fad14b17eb723954a8bb3c",
+      "sumsSha256": "505088f0d90164380e705f0aab59c04aa1eba92a646fb42b0b05d4d74996f03b",
       "signatureKeyId": "zipp-ext-release-2026-1",
       "optionalModules": [
         "vb6"
@@ -70,19 +70,19 @@
         "userCodeUnencumbered": true
       },
       "experimental": false,
-      "notes": "Signed CI release dotnet-v0.0.5 (Licence v1.1). Includes lazy Classic VB6 submodule; Roslyn compiler and ZBC sidecar excluded by default."
+      "notes": "Signed CI release dotnet-v0.0.6 (Licence v1.1). Includes lazy Classic VB6 submodule; Roslyn compiler and ZBC sidecar excluded by default."
     },
     "zipp-flash": {
       "enabled": false,
-      "version": "0.0.7",
+      "version": "0.0.8",
       "adapterApiVersion": 1,
-      "tag": "flash-v0.0.7",
+      "tag": "flash-v0.0.8",
       "source": "github-release",
-      "archiveFile": "zipp-flash-0.0.7.zip",
-      "archiveBytes": 2413216,
-      "archiveSha256": "a6653c114923c06526068fcca3a13658891a285fe2269a4bfb15ed9a870758ab",
-      "manifestSha256": "8bffaa5ca8f1f098e724711347128de65d89912d0e92a20465135b3a6f1a793f",
-      "sumsSha256": "6ca3dd9d45e55f65d5a4cf8af1d8a6704ff090a6c5f25d5f86dd108f6d5641ca",
+      "archiveFile": "zipp-flash-0.0.8.zip",
+      "archiveBytes": 2491018,
+      "archiveSha256": "9cd8bb54a33952b564e5aa1a4e92af02889b6044c890fc004031a4de3c27e03a",
+      "manifestSha256": "e96d487b4dbb042d798ea8b66c7aa222be227352b8b9d4ada065d9bfa841b6e4",
+      "sumsSha256": "070e13f97616d679cb8ad3f8b5d52167fd9dee6fb35affbce7100bde9d90d9af",
       "signatureKeyId": "zipp-ext-release-2026-1",
       "formats": [
         "swf",
@@ -109,19 +109,19 @@
         "userCodeUnencumbered": true
       },
       "experimental": false,
-      "notes": "Signed CI release flash-v0.0.7 (Licence v1.1). Dedicated Web Worker player (worker-with-canvas-host, AVM1/AVM2 SWF + ZBC) using zipp-vm v0.0.50. VZFD authoring IDE and decompiler WASM excluded."
+      "notes": "Signed CI release flash-v0.0.8 (Licence v1.1). Dedicated Web Worker player (worker-with-canvas-host, AVM1/AVM2 SWF + ZBC) using zipp-vm v0.0.57. VZFD authoring IDE and decompiler WASM excluded."
     },
     "zipp-android": {
       "enabled": false,
-      "version": "0.0.6",
+      "version": "0.0.7",
       "adapterApiVersion": 1,
-      "tag": "android-v0.0.6",
+      "tag": "android-v0.0.7",
       "source": "github-release",
-      "archiveFile": "zipp-android-0.0.6.zip",
-      "archiveBytes": 4414556,
-      "archiveSha256": "9324aa954ee8848a3d1f7b14992a03313f9db0ba573add94a2d5bdba229ca036",
-      "manifestSha256": "a712b49c1485a7aa5618955597c549452227c74bad575210702961138e5f1679",
-      "sumsSha256": "f391a21935256d00ac344e7cef75f3a9b8fc1d644b9db7b803c9369093901065",
+      "archiveFile": "zipp-android-0.0.7.zip",
+      "archiveBytes": 4536459,
+      "archiveSha256": "8633c631fbd5379394066c1df7c9ed3d79539dc9645c9e1742f97c6d696d49b9",
+      "manifestSha256": "5ac1df30e4981f56ee401a9d2297caae086a1ccf22261bf800459e115fd78469",
+      "sumsSha256": "c5e4b89b4fdb386becc267b45403e5884a978a986e3eede0cb568ccf2215d929",
       "signatureKeyId": "zipp-ext-release-2026-1",
       "formats": [
         "apk",
@@ -149,7 +149,7 @@
         "userCodeUnencumbered": true
       },
       "experimental": false,
-      "notes": "Signed CI release android-v0.0.6 (Licence v1.1). Dedicated Worker APK/DEX/JAR runtime with standalone embeddable adapter; internal zipp-vm pinned independently (v0.0.50)."
+      "notes": "Signed CI release android-v0.0.7 (Licence v1.1). Dedicated Worker APK/DEX/JAR runtime with standalone embeddable adapter; internal zipp-vm pinned independently (v0.0.57)."
     },
     "zipp-ios": {
       "enabled": false,
@@ -192,15 +192,15 @@
     },
     "zipp-bi": {
       "enabled": false,
-      "version": "0.0.1",
+      "version": "0.0.2",
       "adapterApiVersion": 1,
-      "tag": "bi-v0.0.1",
+      "tag": "bi-v0.0.2",
       "source": "github-release",
-      "archiveFile": "zipp-bi-0.0.1.zip",
-      "archiveBytes": 1154593,
-      "archiveSha256": "41b6c5edd5e2ef28567a09ed3e12af6816b3dad72f3c1db3712d5a810dd737fc",
-      "manifestSha256": "9de8138387ad16fe0b1f2997dd291f092830b365010cd1c879da1dbea8556dd7",
-      "sumsSha256": "f3558c0e03a8af1f8807abc5ca801d203679b9539473bf5467ef782852aa19ce",
+      "archiveFile": "zipp-bi-0.0.2.zip",
+      "archiveBytes": 1279899,
+      "archiveSha256": "648c26303bbffa048ee3b423668b51ff2987883fd69191c478e2bc56e87a859d",
+      "manifestSha256": "96f940a71b1f24ecdab55fe8b5fc6e6f5f44a32f7af41994130f392bd52aa9ee",
+      "sumsSha256": "7a57928936ac840ada84564c798523691d0cede742e6920116ba1bcfa42aeb32",
       "signatureKeyId": "zipp-ext-release-2026-1",
       "formats": [
         "pbip-zip",
@@ -229,19 +229,19 @@
         "userCodeUnencumbered": true
       },
       "experimental": false,
-      "notes": "Signed CI release bi-v0.0.1 (Licence v1.1). Clean-room dedicated-Worker analytics runtime for PBIP/PBIR/TMDL and FormLogic native dashboards with DAX, Power Query M, and XSS-safe SVG visuals (PBIX/PBIT inspect-only)."
+      "notes": "Signed CI release bi-v0.0.2 (Licence v1.1). Clean-room dedicated-Worker analytics runtime for PBIP/PBIR/TMDL and FormLogic native dashboards with DAX, Power Query M, and XSS-safe SVG visuals (PBIX/PBIT inspect-only)."
     },
     "zipp-office": {
       "enabled": false,
-      "version": "0.0.1",
+      "version": "0.0.2",
       "adapterApiVersion": 1,
-      "tag": "office-v0.0.1",
+      "tag": "office-v0.0.2",
       "source": "github-release",
-      "archiveFile": "zipp-office-0.0.1.zip",
-      "archiveBytes": 3882409,
-      "archiveSha256": "fcb2295157933669e1f787ad0d6a5fd29cd503e8261b37224a0892aafce45a97",
-      "manifestSha256": "d6f22b1ae19ad11fab8645993fcdf26e19d57114b9c7ab5d179a792082569c27",
-      "sumsSha256": "5fc06ef463e9053509e70f4156a180320ffd305040d58280253a842047ebda5c",
+      "archiveFile": "zipp-office-0.0.2.zip",
+      "archiveBytes": 4416617,
+      "archiveSha256": "0647ce42dfac7a9ad4f76c2267c1813f8ce0fe3b83c6c1ed89770124b18598ef",
+      "manifestSha256": "b37e16bf5706496f53f011694795a105c82b45e0de05a915e9f8996ec0778c5b",
+      "sumsSha256": "fc6a66c83c984e40d7fe0452a75593dbdfe941a49a340c15b32ebb1d836eadff",
       "signatureKeyId": "zipp-ext-release-2026-1",
       "optionalModules": [
         "access",
@@ -280,7 +280,7 @@
         "userCodeUnencumbered": true
       },
       "experimental": false,
-      "notes": "Signed CI release office-v0.0.1 (Licence v1.1). Clean-room dedicated-Worker VBA runtime with lazy Access (XDB SQLite) and Excel submodules; refuses encrypted Office files."
+      "notes": "Signed CI release office-v0.0.2 (Licence v1.1). Clean-room dedicated-Worker VBA runtime with lazy Access (XDB SQLite) and Excel submodules; refuses encrypted Office files."
     }
   }
 }

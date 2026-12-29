@@ -125,6 +125,27 @@ describe('the limits of a SQLite connection that is kept', () => {
     sql.execute(id, "INSERT INTO t(v) VALUES ('again')");
     expect(sql.flushDirty()[0].meta.revision).toBe(2);
   });
+
+  // The engine gathers the rows of a join before it counts them. Up to XDB v0.1.8 it ran out of
+  // memory there, which ended the engine: every database of the app, and not one statement.
+  it('is opened again when a join asks for more rows than there is memory for', async () => {
+    const sql = await manager({ databases: [{ name: 'app', file: 'app.db' }, { name: 'other', file: 'other.db' }] });
+    const id = open(sql);
+    const other = (sql.open('other.db') as { id: number }).id;
+    sql.execute(other, 'CREATE TABLE t(id INTEGER PRIMARY KEY, v TEXT)');
+    sql.execute(other, fill(3));
+    sql.execute(id, 'CREATE TABLE t(id INTEGER PRIMARY KEY, v TEXT)');
+    sql.execute(id, fill(1000));
+    expect(sql.flushDirty()).toHaveLength(2);
+    for (let i = 0; i < 2; i++) {
+      expect(one(sql, id, 'SELECT count(*) FROM t a, t b, t c')).toMatch(/resource limit exceeded.*memory/);
+      expect(one(sql, id, 'SELECT count(*) FROM t')).toBe(1000);
+      expect(one(sql, other, 'SELECT count(*) FROM t')).toBe(3);
+    }
+    sql.execute(id, "INSERT INTO t(v) VALUES ('after')");
+    expect(sql.flushDirty()).toHaveLength(1);
+    expect(one(sql, id, 'SELECT count(*) FROM t')).toBe(1001);
+  });
 });
 
 describe('a write whose answer is too large to give', () => {

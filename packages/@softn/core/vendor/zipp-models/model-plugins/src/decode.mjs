@@ -38,6 +38,8 @@ const residentDtype = (weights, name) =>
 const STEP_SLOTS = new Set(['rows', 'mask', 'write', 'rope', 'hidden', 'select']);
 const ROPE_PARTS = new Set(['cos', 'sin', 'matrix']);
 const INDEXES = new Set(['token', 'position']);
+/** Weights read together while a plan is prepared. */
+const READS_AT_ONCE = 4;
 /** Graph v2 wants finite float32; this is the mask sentinel, not -Infinity. */
 const MASKED = -1e9;
 
@@ -98,8 +100,13 @@ export function validateDecodeTemplate(template, limits) {
  * `checkpoint_digest`. A host whose stages hand hidden states to one another
  * should pass it: the configuration digest a plugin can compute says which
  * architecture a stage runs, and only this says which model.
+ *
+ * `like` is a plan already prepared from the same weights -- a decode step's,
+ * when this one is a chunk of a prompt. Every weight both bind is that plan's
+ * own array: read once, and one tensor on the device for sessions prepared
+ * with gpu-lab's `share`.
  */
-export async function prepareDecode(template, weights, limits, {quantize = null, checkpoint} = {}) {
+export async function prepareDecode(template, weights, limits, {quantize = null, checkpoint, like} = {}) {
   const {graph, outputs} = validateDecodeTemplate(template, limits);
   if (checkpoint !== undefined) {
     check(typeof checkpoint === 'string' && /^[0-9a-f]{64}$/.test(checkpoint), 'FORMAT',
@@ -272,49 +279,78 @@ export async function prepareDecode(template, weights, limits, {quantize = null,
     check(inputBytes <= limits.maxBoundInputBytes, 'LIMIT', 'Bound graph inputs exceed budget');
   }
   // Weights and zeroed caches become the plan's static data, uploaded once.
+  // What each weight binding resolved to, and for a tensor still in its blocks
+  // its bytes: `like` reads the first, a gathered row the second.
+  const bound = new Map(), blocks = new Map(), zeros = new Map();
   // A tensor bound as `fixed` is quantized once and kept, so that naming it for
   // both its quants and its scales reads and quantizes it a single time.
   const quantized = new Map();
+  const quantizedOf = async (name, [n, k]) => {
+    if (residentDtype(weights, name) === null) return quantize(await weights.tensor(name), n, k, 'f32');
+    const {dtype, bytes} = await weights.blocks(name);
+    return quantize(bytes, n, k, dtype);
+  };
+  /** A weight binding's array, and its block or integer format if it has one. */
+  const load = async ({kind, tensor, transpose}) => {
+    const shape = weights.info(tensor).shape;
+    if (kind === 'fixed' || kind === 'fixed_scales') {
+      if (!quantized.has(tensor)) quantized.set(tensor, quantizedOf(tensor, shape));
+      const {quants, scales} = await quantized.get(tensor);
+      return kind === 'fixed' ? {data: quants, dtype: 'i16'} : {data: scales};
+    }
+    if (kind !== 'tensor' && residentDtype(weights, tensor) !== null) {
+      const {dtype, bytes} = await weights.blocks(tensor);
+      blocks.set(tensor, bytes);
+      return {data: bytes, dtype};
+    }
+    const data = await weights.tensor(tensor);
+    if (!transpose) return {data};
+    const [rows, columns] = shape, out = new Float32Array(data.length);
+    for (let row = 0; row < rows; row++) {
+      for (let column = 0; column < columns; column++) out[column * rows + row] = data[row * columns + column];
+    }
+    return {data: out};
+  };
+  const loads = new Map(), keys = new Map();
   for (const [id, binding] of byNode) {
-    if (binding.kind === 'fixed' || binding.kind === 'fixed_scales') {
-      const [n, k] = weights.info(binding.tensor).shape;
-      if (!quantized.has(binding.tensor)) {
-        const resident = residentDtype(weights, binding.tensor);
-        quantized.set(binding.tensor, resident
-          ? await weights.blocks(binding.tensor).then(({dtype, bytes}) => quantize(bytes, n, k, dtype))
-          : quantize(await weights.tensor(binding.tensor), n, k, 'f32'));
-      }
-      const {quants, scales} = quantized.get(binding.tensor);
-      if (binding.kind === 'fixed') { nodes[id].dtype = 'i16'; nodes[id].data = quants; }
-      else nodes[id].data = scales;
-    } else if (binding.kind === 'matrix' || binding.kind === 'blocks') {
-      if (residentDtype(weights, binding.tensor) !== null) {
-        const {dtype, bytes} = await weights.blocks(binding.tensor);
-        nodes[id].dtype = dtype;
-        nodes[id].data = bytes;
-      } else {
-        nodes[id].data = await weights.tensor(binding.tensor);
-      }
-    } else if (binding.kind === 'tensor') {
-      const data = await weights.tensor(binding.tensor);
-      if (!binding.transpose) nodes[id].data = data;
-      else {
-        const [rows, columns] = weights.info(binding.tensor).shape, out = new Float32Array(data.length);
-        for (let row = 0; row < rows; row++) {
-          for (let column = 0; column < columns; column++) out[column * rows + row] = data[row * columns + column];
-        }
-        nodes[id].data = out;
-      }
-    } else if (binding.kind === 'zeros') {
-      nodes[id].data = new Float32Array(shapeSize(nodes[id].shape, limits));
+    if (binding.kind === 'zeros') {
+      // Every cache starts as the same zeros, which nothing writes to: one
+      // array for all of a size, where a model may have 56 of them.
+      const size = shapeSize(nodes[id].shape, limits);
+      if (!zeros.has(size)) zeros.set(size, new Float32Array(size));
+      nodes[id].data = zeros.get(size);
+    } else if (binding.kind !== 'step') {
+      const key = `${binding.kind === 'blocks' ? 'matrix' : binding.kind} ${binding.transpose === true} ${binding.tensor}`;
+      if (like?.bound.has(key)) bound.set(key, like.bound.get(key));
+      else if (!loads.has(key)) loads.set(key, binding);
+      keys.set(id, key);
     }
   }
+  // A few at a time: a read is mostly waiting, and four together take half as
+  // long as one after another. The first to fail stops the rest, and nothing
+  // is still reading when it is reported.
+  const queue = loads.entries();
+  let failure = null;
+  await Promise.all(Array.from({length: READS_AT_ONCE}, async () => {
+    for (const [key, binding] of queue) {
+      if (failure) return;
+      try { bound.set(key, await load(binding)); } catch (error) { failure ??= {error}; }
+    }
+  }));
+  if (failure) throw failure.error;
+  for (const [id, key] of keys) {
+    const {data, dtype} = bound.get(key);
+    if (dtype) nodes[id].dtype = dtype;
+    nodes[id].data = data;
+  }
+  for (const [name, bytes] of like?.blocks ?? []) if (!blocks.has(name)) blocks.set(name, bytes);
   return {
     program: {version: 2, nodes, outputs: graph.outputs.map(o => ({...o}))},
     steps, context: template.context,
     // One for a decode step; more for a chunk of a prompt (see chunkInputs).
     tokens,
     resident: [...carries.keys()],
+    bound, blocks,
     // Present when this graph is part of a model rather than all of it: which
     // layers it runs, and how wide the residual stream it passes on is. A host
     // holding several stages uses these to say what it has without
@@ -326,6 +362,73 @@ export async function prepareDecode(template, weights, limits, {quantize = null,
     ...(template.manifest !== undefined ? {manifest: checkpoint === undefined
       ? template.manifest : {...template.manifest, checkpoint_digest: checkpoint}} : {}),
   };
+}
+
+/**
+ * `plan` (a decode step of a whole model) made to feed itself: each step's
+ * token is the one the step before it chose, so a host can submit several and
+ * read back only the tokens. Nothing of the plugin's is needed for it: the row
+ * it asked the host to gather is read on the device (`take_rows`), and its
+ * logits go into a `next_token` in place of a readback.
+ *
+ * The first step of a run is fed the token and the tokens to penalise
+ * (`start`); the rest carry them. Weights and caches are `plan`'s own arrays
+ * and names, for a session prepared with gpu-lab's `share`.
+ */
+export async function prepareSelfFeeding(plan, weights, limits, {recent = 64} = {}) {
+  check(plan.tokens === 1, 'SHAPE', 'Only a decode step of one token can feed itself');
+  integer(recent, 1, 1024, 'Recent tokens');
+  const rows = plan.steps.filter(step => step.slot === 'rows' && step.index === 'token'), logits = plan.program.outputs.find(o => o.name === 'logits');
+  check(rows.length === 1 && logits, 'FORMAT', 'A graph that takes no token, or gives no logits, cannot feed itself');
+  const [{node: gathered, tensor}] = rows, [vocab, width] = weights.info(tensor).shape, scores = plan.program.nodes[logits.id];
+  // The table as the model's own head has it, when they are one tensor.
+  let table = plan.bound.get(`matrix false ${tensor}`) ?? plan.bound.get(`tensor false ${tensor}`);
+  if (!table) {
+    if (residentDtype(weights, tensor) === null) table = {data: await weights.tensor(tensor)};
+    else { const {dtype, bytes} = await weights.blocks(tensor); table = {data: bytes, dtype}; }
+  }
+  const nodes = [], add = node => nodes.push({id: nodes.length, ...node}) - 1, input = (shape, more) => add({op: 'input', shape, ...more});
+  const at = {table: input([vocab, width], table.dtype ? {dtype: table.dtype, data: table.data} : {data: table.data}),
+    token: input([1], {carry: 'next_token'}), recent: input([recent], {carry: 'recent_tokens'}), mark: input([recent]), settings: input([5])};
+  // The plan's nodes in their order, a few places on.
+  const shift = nodes.length;
+  for (const node of plan.program.nodes) {
+    if (node.id === gathered) { add({op: 'take_rows', a: at.table, b: at.token}); continue; }
+    const moved = {...node}; delete moved.id;
+    for (const ref of ['a', 'b', 'c']) if (Number.isInteger(moved[ref])) moved[ref] += shift;
+    add(moved);
+  }
+  check(plan.program.nodes[gathered].shape[0] === 1 && scores !== undefined, 'SHAPE', 'A decode step takes one row');
+  // The token this step was given takes its place among the recent ones: `mark` names the place, or none.
+  const kept = add({op: 'mul', a: at.recent, b: add({op: 'sub', a: add({op: 'full', shape: [], value: 1}), b: at.mark})});
+  const listed = add({op: 'add', a: kept, b: add({op: 'mul', a: at.mark, b: at.token})});
+  const next = add({op: 'next_token', a: logits.id + shift, b: listed, c: at.settings});
+  return {
+    program: {version: 5, nodes, outputs: [...plan.program.outputs.filter(o => o !== logits).map(o => ({name: o.name, id: o.id + shift})),
+      {name: 'next_token', id: next}, {name: 'recent_tokens', id: listed}]},
+    steps: plan.steps.filter(step => step !== rows[0]).map(step => ({...step, node: step.node + shift})),
+    context: plan.context, tokens: 1, blocks: plan.blocks, resident: [...plan.resident, 'recent_tokens'], recent, vocab, at,
+  };
+}
+
+/**
+ * The inputs of one step of a self-feeding plan at `position`. `settings`:
+ * temperature, top-k, top-p, repetition penalty and a draw. `start`: `{token,
+ * recent}` for the first step of a run, `recent` the last tokens up to and
+ * including `token`.
+ */
+export async function selfFeedingInputs(plan, weights, {position, settings, window = plan.recent, start}) {
+  const {inputs} = await stepInputs(plan, weights, {position}), {at, recent} = plan, mark = new Float32Array(recent);
+  check(window >= 1 && window <= recent, 'LIMIT', `This graph remembers ${recent} tokens, not ${window}`);
+  inputs[at.settings] = Float32Array.from(settings);
+  if (start) {
+    // A token stays where its position puts it, which is where the one `window` later replaces it.
+    const last = start.recent.slice(-window), list = new Float32Array(recent).fill(-1);
+    last.forEach((id, i) => { list[(position - (last.length - 1 - i) + window) % window] = id; });
+    inputs[at.token] = Float32Array.of(start.token); inputs[at.recent] = list;
+  } else mark[position % window] = 1;
+  inputs[at.mark] = mark;
+  return {inputs};
 }
 
 /** What a stage says it is, so a peer can refuse one it should not accept.
@@ -403,13 +506,18 @@ function checkSeam(plan, from) {
 
 /** The rotation of one position as a [dim, dim] matrix, written into `out`. */
 function rotationAt(out, offset, position, dim, base) {
-  const half = dim / 2;
-  for (let j = 0; j < dim; j++) {
-    const a = position / base ** ((2 * (j % half)) / dim);
-    out[offset + j * dim + j] = Math.cos(a);
-    const partner = j < half ? j + half : j - half;
-    out[offset + partner * dim + j] = j < half ? -Math.sin(a) : Math.sin(a);
+  const half = dim / 2, by = periods(dim, base);
+  for (let j = 0; j < half; j++) {
+    const a = position / by[j], c = Math.cos(a), s = Math.sin(a), k = j + half;
+    out[offset + j * dim + j] = c; out[offset + k * dim + k] = c;
+    out[offset + k * dim + j] = -s; out[offset + j * dim + k] = s;
   }
+}
+/** What a position is divided by, for each of a rotation's angles; kept, as every token of a model asks for the same. */
+let asked = null;
+function periods(dim, base) {
+  if (asked?.dim !== dim || asked.base !== base) asked = {dim, base, by: Float64Array.from({length: dim / 2}, (_, i) => base ** ((2 * i) / dim))};
+  return asked.by;
 }
 
 /**
@@ -443,7 +551,7 @@ async function chunkInputs(plan, weights, {position, tokens, hidden, from, count
       } else indices = Array.from({length: count}, (_, t) => position + t);
       for (const index of indices) integer(index, 0, info.shape[0] - 1, step.index === 'token' ? 'Token id' : 'Position');
       const out = new Float32Array(size * width);
-      const gathered = typeof weights.rows === 'function' ? await weights.rows(step.tensor, indices) : null;
+      const gathered = typeof weights.rows === 'function' ? await weights.rows(step.tensor, indices, plan.blocks?.get(step.tensor)) : null;
       if (gathered) out.set(gathered.subarray(0, count * width));
       else {
         const data = await weights.tensor(step.tensor);
@@ -479,9 +587,8 @@ async function chunkInputs(plan, weights, {position, tokens, hidden, from, count
       const out = new Float32Array(size * plan.context);
       for (let t = 0; t < size; t++) {
         const at = position + t;
-        for (let column = 0; column < plan.context; column++) {
-          if (column > at || (step.window !== undefined && column <= at - step.window)) out[t * plan.context + column] = MASKED;
-        }
+        out.fill(MASKED, Math.min(at + 1, plan.context) + t * plan.context, (t + 1) * plan.context);
+        if (step.window !== undefined && at >= step.window) out.fill(MASKED, t * plan.context, Math.min(at - step.window + 1, plan.context) + t * plan.context);
       }
       inputs[step.node] = out;
     } else if (step.slot === 'select') {
@@ -525,7 +632,7 @@ export async function stepInputs(plan, weights, {token, position, hidden, from, 
       // One row, read as one row. A quantized embedding table is 155 million
       // values and decoding all of it to reach one of them would cost more per
       // token than the rest of the model put together.
-      const gathered = typeof weights.rows === 'function' ? await weights.rows(step.tensor, [index]) : null;
+      const gathered = typeof weights.rows === 'function' ? await weights.rows(step.tensor, [index], plan.blocks?.get(step.tensor)) : null;
       if (gathered) inputs[step.node] = gathered;
       else {
         const data = await weights.tensor(step.tensor);

@@ -75,6 +75,13 @@ export function execution(plan, impl, {session = false} = {}) {
   const uses = Array(nodes.length).fill(0);
   for (const item of items) for (const r of item.refs) uses[root[r]]++;
   for (const o of plan.outputs) uses[root[o.id]]++;
+  // A node only an item's elided nodes read (a cache's 1 - write) is not needed either.
+  for (let i = items.length - 1; i >= 0; i--) {
+    const item = items[i];
+    if (item.kind !== 'node' || item.node.op === 'input' || uses[item.id] > 0) continue;
+    for (const r of item.refs) uses[root[r]]--;
+    items.splice(i, 1);
+  }
   exec = {items, uses};
   byImpl.set(key, exec);
   return exec;

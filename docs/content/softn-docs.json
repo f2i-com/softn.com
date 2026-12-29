@@ -81,14 +81,14 @@
       },
       {
         "url": "https://github.com/f2i-com/zipp.org",
-        "ref": "v0.0.57",
-        "commit": "e76d801f06cfbe6604c935da85fc0b0c2bde0c4f"
+        "ref": "v0.0.58",
+        "commit": "541912c5784e684b0fbafdb35698b3b4de7eecbc"
       }
     ],
     "limitations": [
       "The edition of 25 September 2026 was compared in full with the softn.com working tree at commit 9ac48624ef62db7cc38fbb314865e1b64eaaee7c, with uncommitted changes. Builder and Studio were still changing then; their labels describe that working tree.",
       "Pages revised since then, as their updatedAt dates show, were checked against the source of that date. On 27 October 2026 the statements a review against the code had found untrue or missing were corrected against the dev branch at the softn.com commit named above, with uncommitted changes. The guides were not compared in full again.",
-      "The ZIPP commit is the source revision recorded in the installed engine’s SOURCE.json for release v0.0.57. ZIPP’s own source was not inspected.",
+      "The ZIPP commit is the source revision recorded in the installed engine’s SOURCE.json for release v0.0.58. ZIPP’s own source was not inspected.",
       "Code samples follow the syntax the current parser and composer accept but were not each executed. Fieldnotes and examples/torch-trainer are the runnable references.",
       "ZIPP’s website pages (Python, WebAssembly, architecture) were last read on 15 September 2026 and were not re-read for this edition.",
       "The hosting guides cover the repository’s packaging scripts, deployment guides and local host behavior. Production deployments depend on the operator’s configuration.",
@@ -195,7 +195,7 @@
       "kind": "repository-source",
       "reviewedAt": "2026-11-19",
       "retrieval": "retrieved",
-      "notes": "Workspace layout, root scripts and the Node engine requirement (>=24.19.0). SoftN v0.0.67 uses ZIPP v0.0.57."
+      "notes": "Workspace layout, root scripts and the Node engine requirement (>=24.19.0). SoftN v0.0.68 uses ZIPP v0.0.58."
     },
     {
       "id": "zipp-wasm",
@@ -231,7 +231,7 @@
       "kind": "repository-documentation",
       "reviewedAt": "2026-11-19",
       "retrieval": "retrieved",
-      "notes": "The authoritative description of the engine SoftN ships (ZIPP v0.0.57, its javascript-python-base engine, with the torch package loaded on demand), the Python app contract, torch and the engine variants."
+      "notes": "The authoritative description of the engine SoftN ships (ZIPP v0.0.58, its javascript-python-base engine, with the torch package loaded on demand), the Python app contract, torch and the engine variants."
     },
     {
       "id": "softn-core-source",
@@ -664,7 +664,7 @@
             },
             {
               "type": "paragraph",
-              "text": "The browser engine, ZIPP v0.0.57, is not committed. The first `npm run build:packages` installs it from the ZIPP release and verifies its checksums, so a fresh clone needs network access once. `npm run fetch:zipp` installs it by hand; `npm run fetch:zipp -- --check` re-verifies an install offline."
+              "text": "The browser engine, ZIPP v0.0.58, is not committed. The first `npm run build:packages` installs it from the ZIPP release and verifies its checksums, so a fresh clone needs network access once. `npm run fetch:zipp` installs it by hand; `npm run fetch:zipp -- --check` re-verifies an install offline."
             },
             {
               "type": "paragraph",
@@ -1544,7 +1544,7 @@
           "blocks": [
             {
               "type": "paragraph",
-              "text": "When a `.softn` project bundles or declares a SQLite database (`.db`, `.sqlite`, `.sqlite3`, `manifest.databases`, or backend `.sql` migrations), Builder’s Data view opens a mini-phpMyAdmin SQLite 3 explorer powered directly by XDB SQLite 3 WebAssembly (`v0.1.8`). You can switch between SQLite databases and `.xdb` Collections at any time from the view switcher."
+              "text": "When a `.softn` project bundles or declares a SQLite database (`.db`, `.sqlite`, `.sqlite3`, `manifest.databases`, or backend `.sql` migrations), Builder’s Data view opens a mini-phpMyAdmin SQLite 3 explorer powered directly by XDB SQLite 3 WebAssembly (`v0.1.9`). You can switch between SQLite databases and `.xdb` Collections at any time from the view switcher."
             },
             {
               "type": "list",
@@ -2733,19 +2733,19 @@
               "rows": [
                 [
                   "`zipp-dotnet`",
-                  "`dotnet-v0.0.5`",
+                  "`dotnet-v0.0.6`",
                   "`dedicated-worker`",
                   "Managed .NET WinForms / CIL (`.exe`, `.dll`) plus lazy Classic VB6 submodule (`optionalModules: [\"vb6\"]`). Native non-CLR Windows executables are rejected."
                 ],
                 [
                   "`zipp-flash`",
-                  "`flash-v0.0.7`",
+                  "`flash-v0.0.8`",
                   "`worker-with-canvas-host`",
                   "Plays supported AVM1 and AVM2 SWFs, ZBC1 bytecode and ZBC2 movies. Flash Studio exports SWF and can include editable project source."
                 ],
                 [
                   "`zipp-android`",
-                  "`android-v0.0.6`",
+                  "`android-v0.0.7`",
                   "`worker-with-canvas-host`",
                   "Runs supported APKs in a worker with text input and per-app saved state when persistence is enabled. DEX and JAR support is limited to inspection."
                 ],
@@ -2757,13 +2757,13 @@
                 ],
                 [
                   "`zipp-office`",
-                  "`office-v0.0.1`",
+                  "`office-v0.0.2`",
                   "`dedicated-worker`",
                   "Clean-room VBA (`vba-source`, `vba-project`, `vba-project-bin`), lazy Access (`access-bundle`, `.mdb`, `.accdb` on XDB SQLite), and lazy Excel (`.xlsx`, `.xlsm`, `.xlsb`, `.xls`) runtimes. Password-encrypted Office files are refused."
                 ],
                 [
                   "`zipp-bi`",
-                  "`bi-v0.0.1`",
+                  "`bi-v0.0.2`",
                   "`dedicated-worker`",
                   "Clean-room analytics runtime for PBIP/PBIR/TMDL (`pbip-zip`) and FormLogic native dashboards (`bi-native`) with DAX, Power Query M, and XSS-safe SVG visuals (`.pbix`/`.pbit` inspect-only)."
                 ]
@@ -3855,7 +3855,7 @@
           "blocks": [
             {
               "type": "paragraph",
-              "text": "SoftN v0.0.67 ships ZIPP v0.0.57. Its full `javascript-python-base` engine contains JavaScript and Python in one WebAssembly module (7.36 MB, about 1.92 MB with Brotli) loaded on demand, while web starters run on ZIPP Lite (~835 KiB with Brotli). ZIPP’s verified torch package is installed beside it and loaded only for apps that declare torch. Neither is committed to the repository. `npm run fetch:zipp`, and the build and test scripts when it is missing, install the release named by the `zipp-vm` tag in `apps/softn-host-rust/Cargo.toml`, check it against that release’s SHA256SUMS and record its provenance in SOURCE.json."
+              "text": "SoftN v0.0.68 ships ZIPP v0.0.58. Its full `javascript-python-base` engine contains JavaScript and Python in one WebAssembly module (7.36 MB, about 1.92 MB with Brotli) loaded on demand, while web starters run on ZIPP Lite (~835 KiB with Brotli). ZIPP’s verified torch package is installed beside it and loaded only for apps that declare torch. Neither is committed to the repository. `npm run fetch:zipp`, and the build and test scripts when it is missing, install the release named by the `zipp-vm` tag in `apps/softn-host-rust/Cargo.toml`, check it against that release’s SHA256SUMS and record its provenance in SOURCE.json."
             },
             {
               "type": "paragraph",
@@ -7932,7 +7932,7 @@
       "groupId": "help",
       "seo": {
         "title": "Develop SoftN from source | SoftN Docs",
-        "description": "Develop SoftN from source: Node.js 24.19 or newer, npm workspaces, the root scripts, the ZIPP v0.0.57 engine installed by fetch:zipp, tests, and editing these guides."
+        "description": "Develop SoftN from source: Node.js 24.19 or newer, npm workspaces, the root scripts, the ZIPP v0.0.58 engine installed by fetch:zipp, tests, and editing these guides."
       },
       "updatedAt": "2026-12-22",
       "sourceIds": [
@@ -8023,7 +8023,7 @@
           "blocks": [
             {
               "type": "paragraph",
-              "text": "The engine is not committed. `packages/@softn/core/wasm-zipp` is installed from the ZIPP release that the `zipp-vm` tag in `apps/softn-host-rust/Cargo.toml` names, today v0.0.57, and verified against that release’s SHA256SUMS, so a browser build needs no Rust toolchain. The build, test, typecheck and licence scripts install it when it is missing, and `SOURCE.json` records its provenance and checksums. Offline, point `ZIPP_RELEASE_DIR` at a folder holding the release files."
+              "text": "The engine is not committed. `packages/@softn/core/wasm-zipp` is installed from the ZIPP release that the `zipp-vm` tag in `apps/softn-host-rust/Cargo.toml` names, today v0.0.58, and verified against that release’s SHA256SUMS, so a browser build needs no Rust toolchain. The build, test, typecheck and licence scripts install it when it is missing, and `SOURCE.json` records its provenance and checksums. Offline, point `ZIPP_RELEASE_DIR` at a folder holding the release files."
             },
             {
               "type": "paragraph",

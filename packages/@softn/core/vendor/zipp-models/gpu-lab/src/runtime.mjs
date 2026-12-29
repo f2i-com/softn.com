@@ -1,5 +1,5 @@
 import {validateProgram, check, checkFiniteOutput, ComputeError, DEFAULT_LIMITS} from './graph.mjs';
-import {Session} from './session.mjs';
+import {Session, newFamily} from './session.mjs';
 import {execution} from './fusion.mjs';
 import {CPUBackend} from './backends/cpu.mjs';
 import {WasmBackend} from './backends/wasm.mjs';
@@ -70,7 +70,7 @@ export class ComputeRuntime {
       for(const item of exec.items){
         const hs=item.refs.map(r=>handles.get(root[r]));
         if(item.kind==='node')handles.set(item.id,await this.impl.run(item.node,hs));
-        else(await this.impl.runGroup(item,hs,{stepped:n=>n})).forEach((h,i)=>handles.set(item.exposed[i],h));
+        else(await this.impl.runGroup(item,hs,{stepped:n=>n,fed:id=>plan.nodes[root[id]].data})).forEach((h,i)=>handles.set(item.exposed[i],h));
         for(const r of item.refs){uses[root[r]]--;if(uses[root[r]]===0)free(root[r]);}
         for(const id of item.exposed)if(uses[id]===0)free(id);
       }
@@ -104,31 +104,61 @@ export class ComputeRuntime {
     return value;
   }
   /** Device bytes every live session keeps between runs. */
-  residentBytes(){let bytes=0;for(const s of this.sessions)bytes+=s.residentBytes;return bytes;}
+  residentBytes(extra=[]){
+    const held=new Map();
+    for(const s of [...this.sessions,...extra])for(const [tensor,bytes] of s.tensors)held.set(tensor,bytes);
+    let sum=0;for(const bytes of held.values())sum+=bytes;return sum;
+  }
   /**
    * Validates `program` once and returns a Session whose inputs with data are
    * uploaded now. `resident` names outputs that stay on the device (fetched by
    * `session.download`); inputs marked `carry` are resident by construction.
    * Sessions are bounded in number (`maxSessions`) and their resident bytes,
    * with the plan's own allocation, count against `maxLogicalBytes`.
+   *
+   * `share`: a live session of this runtime to hold tensors in common with. An
+   * input given the very array one of its inputs was given (a weight) is not
+   * uploaded again, and an input carrying an output of the same name and shape
+   * is the same tensor: a run of either session advances it for both. That is
+   * how a prompt graph of many tokens a step and a decode graph of one work on
+   * one model and one set of caches. `owned`: the program's arrays are handed
+   * over, not copied; nothing may write to them afterwards.
    */
-  async prepare(program,{resident=[],typedOutputs=true}={}){
+  async prepare(program,{resident=[],typedOutputs=true,share,owned=false}={}){
     check(!this.disposed,'DISPOSED','Runtime has been disposed');
     check(!this.busy,'BUSY','Runtime supports one graph at a time; await the previous execution');
-    const plan=validateProgram(program,{...(this.impl.limitHints?.()??{}),...this.limits},{session:true}),limits=plan.limits;
+    check(share===undefined||(share instanceof Session&&this.sessions.has(share)),'STATE','share names a live session of this runtime');
+    check(!share?.poisoned,'STATE','The session to share with is undefined after a failed run; dispose it');
+    const family=share?.family??newFamily();
+    const plan=validateProgram(program,{...(this.impl.limitHints?.()??{}),...this.limits},{session:true,owned,copies:family.copies}),limits=plan.limits;
     refuseUnsupported(plan,this.impl);
     check(this.sessions.size<limits.maxSessions,'LIMIT',`At most ${limits.maxSessions} sessions per runtime; dispose one first`);
     check(Array.isArray(resident)&&resident.every(n=>typeof n==='string'),'PROTOCOL','resident must list output names');
     const names=new Set(plan.outputs.map(o=>o.name));
     for(const name of resident)check(names.has(name),'REFERENCE',`resident names no output: ${name}`);
-    const session=new Session(this,plan,{resident:new Set(resident),typedOutputs:typedOutputs!==false});
-    check(this.residentBytes()+session.residentBytes+plan.logicalBytes<=limits.maxLogicalBytes,'LIMIT','Resident tensors exceed the allocation budget');
+    const session=new Session(this,plan,{resident:new Set(resident),typedOutputs:typedOutputs!==false,family});
+    if(this.residentBytes([session])+plan.logicalBytes>limits.maxLogicalBytes){session.free();check(false,'LIMIT','Resident tensors exceed the allocation budget');}
     this.busy=true;
     try{await session.init();}
     catch(e){if(this.sessions.size===0)this.impl.unpin?.();throw e;}
     finally{this.busy=false;}
     this.sessions.add(session);
     return session;
+  }
+  /** Whether kernels are compiled here, so that `warm` has something to start. */
+  get compiles(){return typeof this.impl.warm==='function';}
+  /**
+   * Starts compiling the kernels a session of `program` will run, and returns
+   * without waiting for them; nothing is uploaded or run. For a program that is
+   * going to be prepared later, while there is something else to wait for. Its
+   * arrays are only looked at.
+   */
+  warm(program){
+    check(!this.disposed,'DISPOSED','Runtime has been disposed');
+    if(!this.compiles)return;
+    const plan=validateProgram(program,{...(this.impl.limitHints?.()??{}),...this.limits},{session:true,owned:true});
+    refuseUnsupported(plan,this.impl);
+    this.impl.warm(execution(plan,this.impl,{session:true}).items);
   }
   dispose(){
     check(!this.busy,'BUSY','Await execution before disposing');

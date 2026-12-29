@@ -224,22 +224,27 @@ export async function openGGUF(source, path, wasm, overrides = {}) {
           entry.elements, name);
       } catch (error) { decoded -= entry.elements * 4; throw error; }
     },
-    /** Gather whole rows without decoding the rest of the tensor. */
-    async readRows(name, indices) {
+    /** Gather whole rows without decoding the rest of the tensor: from the
+     * file, or from `blocks`, the tensor's own bytes where a caller still has
+     * them (`readBlocks`). */
+    async readRows(name, indices, blocks) {
       const entry = info(name);
       check(entry.shape.length === 2, 'SHAPE', `Row gathering needs a matrix: ${name}`);
       const width = entry.shape[1];
       // Bounded, not accumulated: a gather is a step's input, not a holding.
       check(indices.length * width * 4 <= limits.maxDecodedBytes, 'LIMIT',
         `Gathering ${indices.length} rows of ${name} would pass the decoded-weight budget of ${limits.maxDecodedBytes} bytes`);
+      check(blocks === undefined || (blocks instanceof Uint8Array && blocks.length === entry.bytes), 'SOURCE',
+        `Those are not the ${entry.bytes} bytes of ${name}`);
       const out = new Float32Array(indices.length * width);
-      for (let i = 0; i < indices.length; i++) {
-        integer(indices[i], 0, entry.shape[0] - 1, 'Row index');
-        const range = parseJSON(header.row_range(name, indices[i], 1), {maxChars: 512});
-        const row = checked(wasm.dequantize(range.dtype, await bytesOf(range.offset, range.bytes), range.elements),
-          width, name);
-        out.set(row, i * width);
-      }
+      // Together: a prompt chunk gathers a row a token, and a read of a File
+      // is mostly waiting.
+      await Promise.all(Array.from(indices, async (index, i) => {
+        integer(index, 0, entry.shape[0] - 1, 'Row index');
+        const range = parseJSON(header.row_range(name, index, 1), {maxChars: 512}), from = range.offset - entry.offset;
+        const bytes = blocks ? blocks.subarray(from, from + range.bytes) : await bytesOf(range.offset, range.bytes);
+        out.set(checked(wasm.dequantize(range.dtype, bytes, range.elements), width, name), i * width);
+      }));
       return out;
     },
   };

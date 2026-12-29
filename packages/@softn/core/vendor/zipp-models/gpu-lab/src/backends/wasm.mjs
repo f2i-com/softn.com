@@ -1,4 +1,6 @@
 import {check} from '../graph.mjs';
+import {takeRows} from './cpu.mjs';
+import {nextToken} from '../kernel-math.mjs';
 const BINARY={add:0,sub:1,mul:2,div:3,maximum:4,minimum:5,eq:6,ne:7,lt:8,le:9,gt:10,ge:11},MODE={same:0,aScalar:1,bScalar:2};
 const UNARY={relu:0,positive:1,neg:2,exp:3,log:4,sqrt:5,tanh:6,sigmoid:7,gelu:8,gelu_grad:9};
 // The kernel takes the format as a number; both pack 256 values to a block.
@@ -76,6 +78,9 @@ export class WasmBackend {
       case 'slice': e.gather4(a+4*n.offset,o.ptr,...n.boxDims,...n.boxStrides); break;
       case 'slice_scatter': e.slice_scatter(a,b,o.ptr,n.size,n.offset,...n.boxDims,...n.boxStrides); break;
       case 'index_select': e.index_select(a,b,o.ptr,n.outer,n.len,n.count,n.inner); break;
+      // A row of a table and one choice a step: the reference's own code, over this memory.
+      case 'take_rows': takeRows(n, n.aQuant ? this.bytesView(refs[0]) : this.view(refs[0]), this.view(refs[1]), this.view(o)); break;
+      case 'next_token': this.view(o)[0] = nextToken(this.view(refs[0]), this.view(refs[1]), this.view(refs[2])); break;
       case 'index_add': e.index_add(a,b,c,o.ptr,n.outer,n.len,n.count,n.inner); break;
       case 'gather': e.gather_axis(a,b,o.ptr,n.axisStride,n.len,...n.dims,...n.srcStrides); break;
       case 'scatter_add': e.scatter_add(a,b,c,o.ptr,n.size,n.axisStride,n.len,...n.indexDims,...n.dstStrides); break;

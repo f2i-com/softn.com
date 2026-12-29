@@ -16,8 +16,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const XDB_REPOSITORY = 'https://github.com/f2i-com/xdb.org';
-export const DEFAULT_XDB_RELEASE = 'v0.1.8';
-export const DEFAULT_XDB_SUMS_SHA256 = '25db8d5d18ff621239544289a03a329688616a9bb7d7d184d4f59e0ce309dbc2';
+export const DEFAULT_XDB_RELEASE = 'v0.1.9';
+export const DEFAULT_XDB_SUMS_SHA256 = '377c1b6b5956b5b369deb5908c1da0f165ac3515526c58d00e6fa4199e8f7597';
 
 const PKG_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 /** Beside dist/runtime/, not in it: what is in that folder is served. */

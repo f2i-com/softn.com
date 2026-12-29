@@ -4,7 +4,8 @@ import {parseJSON} from './json.mjs';
 import {readJSON, readAll} from './sources.mjs';
 import {openSafetensors, WeightStore} from './safetensors.mjs';
 import {bindGraph} from './bindings.mjs';
-import {prepareDecode, stepInputs} from './decode.mjs';
+import {CachedDecoder} from './decoder.mjs';
+import {sampleLogits, seededRandom} from './sampling.mjs';
 
 function validateModel(manifest, plugin, limits) {
   fields(manifest, ['format', 'version', 'architecture', 'checkpoint_format', 'config', 'tokenizer', 'weights', 'license'],
@@ -132,85 +133,6 @@ function parseReply(reply, limit) {
   check(typeof reply === 'string', 'PLUGIN', 'Plugin hook must return a JSON string');
   return parseJSON(reply, {maxChars: limit});
 }
-export function seededRandom(seed = 1) {
-  integer(seed, 0, 0xffffffff, 'Sampling seed'); let state = seed >>> 0;
-  return () => { state = (Math.imul(state, 1664525) + 1013904223) >>> 0; return state / 4294967296; };
-}
-/**
- * One token from a row of logits.
- *
- * Four controls, applied in the order llama.cpp applies them, because the order
- * changes the answer: a repetition penalty, then top-k, then top-p, then
- * temperature. Every default is inert -- no penalty, no truncation, greedy --
- * so a caller that asks for nothing gets the most likely token, which is what
- * an oracle comparison wants.
- *
- * `recent` is the token ids to penalise, usually the tail of what has been
- * produced so far. The penalty is the CTRL form: divide a positive logit,
- * multiply a negative one, so a token already used has to be *more* likely
- * than before to be chosen again. It applies to greedy decoding too, which is
- * the case that needs it most -- taking the most likely token every time is
- * exactly how a small model ends up saying "yes, again, again, again".
- */
-export function sampleLogits(logits, {temperature = 0, topK = 0, topP = 1,
-    repetitionPenalty = 1, recent = null, random = Math.random} = {}) {
-  check(logits.length > 0, 'SHAPE', 'Empty logits');
-  check(Number.isFinite(temperature) && temperature >= 0 && temperature <= 100, 'SAMPLING', 'Invalid temperature');
-  check(Number.isFinite(topP) && topP > 0 && topP <= 1, 'SAMPLING', 'top-p is above zero and at most one');
-  check(Number.isFinite(repetitionPenalty) && repetitionPenalty >= 1 && repetitionPenalty <= 4,
-    'SAMPLING', 'A repetition penalty is between one and four');
-  integer(topK, 0, logits.length, 'topK');
-  for (let i = 0; i < logits.length; i++) check(Number.isFinite(logits[i]), 'NUMBER', 'Non-finite logits');
-
-  // Penalise what has already been said. The caller's array is never touched.
-  let scores = logits;
-  if (repetitionPenalty !== 1 && recent && recent.length) {
-    scores = Float32Array.from(logits);
-    const seen = new Set();
-    for (const id of recent) {
-      integer(id, 0, logits.length - 1, 'Recent token id');
-      if (seen.has(id)) continue;
-      seen.add(id);
-      scores[id] = scores[id] > 0 ? scores[id] / repetitionPenalty : scores[id] * repetitionPenalty;
-    }
-  }
-
-  let best = 0;
-  for (let i = 1; i < scores.length; i++) if (scores[i] > scores[best]) best = i;
-  if (temperature === 0) return best;
-
-  let indices = Array.from({length: scores.length}, (_, i) => i);
-  if (topK > 0 && topK < scores.length) indices = indices.sort((a, b) => scores[b] - scores[a] || a - b).slice(0, topK);
-
-  if (topP < 1) {
-    // The smallest set of most likely tokens whose probability reaches topP.
-    // Sorted here even when top-k did not, because a prefix of an unsorted
-    // list is not a nucleus. Measured before temperature, which comes last:
-    // a nucleus taken from the tempered distribution would shrink as the
-    // temperature fell, and that is a different sampler.
-    const plain = indices.map(i => Math.exp(scores[i] - scores[best]));
-    const order = indices.map((id, at) => at).sort((a, b) => plain[b] - plain[a] || indices[a] - indices[b]);
-    const total = plain.reduce((a, b) => a + b, 0);
-    const kept = [];
-    let cumulative = 0;
-    for (const at of order) {
-      kept.push(indices[at]);
-      cumulative += plain[at] / total;
-      if (cumulative >= topP) break;
-    }
-    indices = kept;
-  }
-
-  // Subtract before dividing: even a tiny positive temperature cannot overflow
-  // the maximum logit to +Infinity. Negative differences may underflow to -Inf.
-  const probs = indices.map(i => Math.exp((scores[i] - scores[best]) / temperature));
-
-  const sum = probs.reduce((a, b) => a + b, 0), r = random();
-  check(Number.isFinite(r) && r >= 0 && r < 1, 'SAMPLING', 'Random source must return [0,1)');
-  let pick = r * sum;
-  for (let i = 0; i < indices.length; i++) { pick -= probs[i]; if (pick < 0) return indices[i]; }
-  return indices[indices.length - 1];
-}
 
 /** One approved Python plugin and one local model per engine/session.
  * Owns engine + model cache, borrows compute runtime. A Worker must own this
@@ -333,8 +255,10 @@ export class ModelSession {
     const described = ['task', 'checkpoint_format', 'tokenizer_formats', 'vocab_size', 'max_context'];
     // `decode` is optional: a plugin that also builds a cached decode graph says
     // so, and one that only recomputes the context simply does not.
-    fields(d, [...described, 'decode'], described);
+    fields(d, [...described, 'decode', 'chunks'], described);
     check(!Object.hasOwn(d, 'decode') || typeof d.decode === 'boolean', 'FORMAT', 'decode is a flag');
+    // `chunks` says that decode graph can also cover several positions at once.
+    check(!Object.hasOwn(d, 'chunks') || typeof d.chunks === 'boolean', 'FORMAT', 'chunks is a flag');
     check(d.task === 'causal-lm', 'TASK', 'This initial session driver supports causal language model plugins');
     // The manifest was trusted to refuse early; the source is what decides.
     // A plugin.json advertising a checkpoint family its Python does not
@@ -355,7 +279,9 @@ export class ModelSession {
       // Present only for a checkpoint folder opened without a pin, so a host
       // can keep showing what it approved rather than losing it after loading.
       ...(this.#native ? {unpinned: this.#native} : {}),
-      ...(this.#decodeUnavailable ? {decodeUnavailable: this.#decodeUnavailable} : {})};
+      ...(this.#decodeUnavailable ? {decodeUnavailable: this.#decodeUnavailable} : {}),
+      ...(this.#decode?.chunkUnavailable ? {chunkUnavailable: this.#decode.chunkUnavailable} : {}),
+      ...(this.#decode?.selfFeedingUnavailable ? {selfFeedingUnavailable: this.#decode.selfFeedingUnavailable} : {})};
   }
   #live() { check(!this.#closed && !this.#engine.disposed, 'DISPOSED', 'Model session is closed'); }
   #call(name, args) { this.#live(); this.#engine.renewInstructionBudget(); return this.#engine.pythonCall(name, args); }
@@ -392,58 +318,44 @@ export class ModelSession {
     // Falling back to recomputing the context is correct but much slower, so
     // why it happened is reported rather than left as a mystery.
     try {
-      const template = this.#jsonCall('zipp_model_decode_graph',
-        [JSON.stringify(this.#model.config), JSON.stringify(this.#description.max_context)]);
-      const plan = await prepareDecode(template, this.#weights, this.#limits);
-      this.#live();
-      const session = await this.#runtime.prepare(plan.program, {resident: plan.resident, typedOutputs: true});
-      this.#decode = {plan, session};
-      return this.#decode;
+      const args = [JSON.stringify(this.#model.config), JSON.stringify(this.#description.max_context)];
+      const decode = await CachedDecoder.open({runtime: this.#runtime, weights: this.#weights, limits: this.#limits,
+        graph: tokens => tokens === 1 ? this.#jsonCall('zipp_model_decode_graph', args)
+          : this.#description.chunks === true ? this.#jsonCall('zipp_model_decode_graph', [...args, JSON.stringify(tokens)]) : null});
+      if (this.#closed) { decode.dispose(); this.#live(); }
+      this.#decode = decode;
+      return decode;
     } catch (error) {
       this.#decodeUnavailable = `${error.code ?? 'ERROR'}: ${error.message ?? error}`;
       return null;
     }
   }
-  /** Feed one token and read the logits that follow it. */
-  async #step(decode, token, position, readback) {
-    const step = await stepInputs(decode.plan, this.#weights, {token, position});
-    const result = await decode.session.run([step], {readback});
-    if (readback.length === 0) return null;
-    const output = result.outputs.logits;
-    check(output && Array.isArray(output.shape) && output.shape.length === 2 &&
-      output.shape[0] === 1 && output.shape[1] === this.#description.vocab_size,
-      'SHAPE', 'A decode graph must return logits shaped [1, vocab_size]');
-    check(output.data instanceof Float32Array, 'SHAPE', 'Expected typed logits data');
-    return {logits: output.data, stats: result.stats, backend: result.backend};
+  #text(generated) {
+    const text = this.#call('zipp_model_decode', [JSON.stringify(generated), JSON.stringify(this.#model.tokenizer)]);
+    check(typeof text === 'string' && text.length <= this.#limits.maxPromptChars * 4, 'LIMIT', 'Decoded text exceeds output limit');
+    return text;
   }
   /** Generation over a carried cache: each token costs one position, not the
    * whole context, and the weights were uploaded once when the plan was
    * prepared. The caches need no clearing between generations -- every position
-   * is written before it is ever unmasked, so nothing stale is read. */
+   * is written before it is ever unmasked, so nothing stale is read -- and what
+   * they already hold of a prompt is not run again. */
   async #generateCached(decode, tokens, {maxNewTokens, temperature, topK, random, signal, onToken}) {
-    const context = decode.plan.context;
-    check(tokens.length <= context, 'CONTEXT', 'Prompt exceeds the decode context');
-    let out = null;
-    for (let i = 0; i < tokens.length; i++) {
+    const run = decode.generate(tokens, {maxNewTokens, temperature, topK, random, stop: [this.#model.tokenizer.eos_token_id], vocabulary: this.#description.vocab_size,
+      between: () => { abortCheck(signal); this.#live(); }});
+    const generated = []; let finishReason, out;
+    for (;;) {
+      const {value, done} = await run.next();
+      if (done) { finishReason = value === 'stop' ? 'eos' : value; break; }
+      out = value;
+      for (const token of value.tokens) {
+        generated.push(token);
+        // The whole text again for every token, in Python: only where it is shown.
+        if (onToken) await onToken({token, text: this.#text(generated), count: generated.length, backend: out.backend});
+      }
       abortCheck(signal); this.#live();
-      // Only the last prompt token's logits are read: a vocabulary-sized
-      // readback per prompt token would cost more than the prefill.
-      out = await this.#step(decode, tokens[i], i, i === tokens.length - 1 ? ['logits'] : []);
     }
-    const generated = []; let text = '', finishReason = 'length';
-    for (let i = 0; i < maxNewTokens; i++) {
-      const token = sampleLogits(out.logits, {temperature, topK, random});
-      if (token === this.#model.tokenizer.eos_token_id) { finishReason = 'eos'; break; }
-      generated.push(token);
-      text = this.#call('zipp_model_decode', [JSON.stringify(generated), JSON.stringify(this.#model.tokenizer)]);
-      check(typeof text === 'string' && text.length <= this.#limits.maxPromptChars * 4, 'LIMIT', 'Decoded text exceeds output limit');
-      if (onToken) await onToken({token, text, count: generated.length, backend: out.backend});
-      abortCheck(signal); this.#live();
-      const position = tokens.length + i;
-      if (position >= context) { finishReason = 'context'; break; }
-      out = await this.#step(decode, token, position, ['logits']);
-    }
-    return {text, tokens: generated, finishReason, backend: out?.backend ?? this.info.backend,
+    return {text: generated.length ? this.#text(generated) : '', tokens: generated, finishReason, backend: out?.backend ?? this.info.backend,
       stats: out?.stats ?? null, cached: true};
   }
   async generate(prompt, {maxNewTokens = 32, temperature = 0, topK = 0, seed = 1, signal, onToken} = {}) {
@@ -477,7 +389,7 @@ export class ModelSession {
     check(!this.#busy, 'BUSY', 'Await work before disposing; terminate the owning Worker to hard-cancel');
     if (this.#closed) return;
     this.#closed = true;
-    try { this.#decode?.session.dispose(); } catch {}
+    try { this.#decode?.dispose(); } catch {}
     this.#decode = null;
     this.#weights.dispose(); this.#engine.dispose();
   }

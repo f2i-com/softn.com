@@ -70,6 +70,17 @@ export const VERSION_THREE_OPS = Object.freeze([...COMPARE_OPS, 'maximum', 'mini
  */
 export const VERSION_FOUR_OPS = Object.freeze(['slice', 'slice_scatter', 'index_select', 'index_add', 'gather', 'scatter_add']);
 /**
+ * Operations version 5 added: a language model's way back to its own input, so
+ * that a session can run several steps before a host sees any of them.
+ * `take_rows` reads whole rows of a [N, K] table, float32 or still in a
+ * checkpoint's blocks, by an index that may be a carried `next_token`.
+ * `next_token` chooses one token from a row of logits, given the tokens to
+ * penalise and five settings (see `nextToken` in kernel-math.mjs).
+ */
+export const VERSION_FIVE_OPS = Object.freeze(['take_rows', 'next_token']);
+/** The most candidates `next_token` chooses among (its top-k). */
+export const MOST_CANDIDATES = 256;
+/**
  * The `uniform` bit generator: a keyed hash of (seed, step, element index),
  * integer arithmetic modulo 2^32 only, so every backend produces the same bits
  * and none depends on a transcendental function or a float rounding mode.
@@ -142,8 +153,21 @@ function finiteF32(v) {
     'NUMBER', 'Values must be finite float32 numbers');
   return Math.fround(v);
 }
+/**
+ * Whether every value of a Float32Array is finite, told from its bits: only a
+ * NaN's or an infinity's exponent is all ones, and leaves no negative number
+ * here. A step feeds a million values, and one test a value was most of it.
+ */
+export function allFinite(data) {
+  const bits = new Int32Array(data.buffer, data.byteOffset, data.length), E = 0x7f800000, whole = bits.length & ~3;
+  let every = -1, i = 0;
+  for (; i < whole; i += 4) every &= ((bits[i] & E) - E) & ((bits[i + 1] & E) - E) & ((bits[i + 2] & E) - E) & ((bits[i + 3] & E) - E);
+  for (; i < bits.length; i++) every &= (bits[i] & E) - E;
+  return every < 0;
+}
 /** An owned float32 copy of a flat number array, holes and non-finite values rejected. */
 export function float32Data(data) {
+  if (data instanceof Float32Array && allFinite(data)) return new Float32Array(data);
   const out = new Float32Array(data.length);
   for (let i = 0; i < data.length; i++) {
     const v = data[i];
@@ -159,12 +183,11 @@ export function float32Data(data) {
  * else, or a non-finite value, goes through float32Data (its copy, its error).
  */
 export function ownedFloat32(data) {
-  if (!(data instanceof Float32Array)) return float32Data(data);
-  for (let i = 0; i < data.length; i++) if (!Number.isFinite(data[i])) return float32Data(data);
-  return data;
+  return data instanceof Float32Array && allFinite(data) ? data : float32Data(data);
 }
 /** Readback's rule: every value of an output finite (a host may serve this natively). */
 export function checkFiniteOutput(values) {
+  if (values instanceof Float32Array && allFinite(values)) return;
   for (let i = 0; i < values.length; i++) if (!Number.isFinite(values[i])) throw new ComputeError('NUMBER', 'Output contains non-finite values; graph readback requires finite float32');
 }
 /** Cross-entropy targets are indices: every value an integer in [0, classes). */
@@ -229,21 +252,30 @@ const OPTIMIZER_FIELDS = {sgd_update: ['lr'], momentum_update: ['momentum', 'dam
  * `session` (a prepared plan): an `input` node may omit `data` (it is fed at
  * each `session.run`) and may name a program output as `carry`, whose value
  * becomes the input's for the next step. Plain `execute()` accepts neither.
+ *
+ * A plan owns its inputs' data: a copy, unless the caller hands its arrays
+ * over (`owned`). `copies` maps an array to the copy a plan already made of
+ * it, for plans that share their weights.
  */
-export function validateProgram(program, overrides = {}, {session = false} = {}) {
+export function validateProgram(program, overrides = {}, {session = false, owned = false, copies = new WeakMap()} = {}) {
   keys(overrides, Object.keys(DEFAULT_LIMITS));
   for (const v of Object.values(overrides)) check(Number.isSafeInteger(v) && v > 0,
     'LIMIT', 'Limits must be positive safe integers');
   const limits = {...DEFAULT_LIMITS, ...overrides};
   keys(program, ['version', 'nodes', 'outputs'], ['version', 'nodes', 'outputs']);
-  // Versions 1 to 4 share one validator: each names a larger operation set,
+  // Versions 1 to 5 share one validator: each names a larger operation set,
   // and every older graph means the same thing under the newer version.
-  check(program.version === 1 || program.version === 2 || program.version === 3 || program.version === 4, 'PROTOCOL',
-    'Only graph protocol versions 1, 2, 3 and 4 are supported');
+  check([1, 2, 3, 4, 5].includes(program.version), 'PROTOCOL',
+    'Only graph protocol versions 1, 2, 3, 4 and 5 are supported');
   check(Array.isArray(program.nodes) && program.nodes.length > 0 && program.nodes.length <= limits.maxNodes,
     'LIMIT', 'Invalid graph node count');
   check(Array.isArray(program.outputs) && program.outputs.length > 0 && program.outputs.length <= limits.maxOutputs,
     'LIMIT', 'Invalid output count');
+  const keep = (data, copy, hand) => {
+    let mine = copies.get(data);
+    if (mine === undefined) copies.set(data, mine = owned ? hand(data) : copy(data));
+    return mine;
+  };
   const nodes = [], root = []; let logicalBytes = 0, work = 0, inputElements = 0;
   for (let id = 0; id < program.nodes.length; id++) {
     check(Object.hasOwn(program.nodes, id), 'PROTOCOL', 'Expected a plain data object');
@@ -259,12 +291,13 @@ export function validateProgram(program, overrides = {}, {session = false} = {})
     // Everywhere else a quantized handle is a byte array standing where floats
     // are expected, so refusing it here is the difference between an error and
     // a tensor of plausible nonsense.
+    // (`take_rows` is the other: it decodes the rows it is asked for.)
     const ref = (key, blocks = false) => {
       const r = raw[key];
       check(Number.isSafeInteger(r) && r >= 0 && r < id, 'REFERENCE', 'References must point to earlier nodes');
       const target = nodes[root[r]];
       check(blocks || !target?.quant, 'PROTOCOL',
-        `Node ${r} is quantized; only the right-hand side of a matmul can read it`);
+        `Node ${r} is quantized; only the right-hand side of a matmul and take_rows can read it`);
       n[key] = r; n.refs.push(r); return nodes[r];
     };
     let units = 0;
@@ -331,8 +364,7 @@ export function validateProgram(program, overrides = {}, {session = false} = {})
           inputElements += Math.ceil(blocks * bytes / 4);
           check(inputElements <= limits.maxInputElements, 'LIMIT', 'Total input exceeds limit');
           n.quant = {dtype: raw.dtype, block, bytes, blocks};
-          // Owned, like every other input's data.
-          n.data = raw.data.slice();
+          n.data = keep(raw.data, blocks => blocks.slice(), blocks => blocks);
           n.size = size;
           root.push(id);
           // Charged as the bytes it is, not as the values it stands for: that
@@ -355,7 +387,7 @@ export function validateProgram(program, overrides = {}, {session = false} = {})
             'SHAPE', 'Flat input length does not match shape');
           inputElements += raw.data.length;
           check(inputElements <= limits.maxInputElements, 'LIMIT', 'Total input exceeds limit');
-          n.data = float32Data(raw.data);
+          n.data = keep(raw.data, float32Data, ownedFloat32);
         } else n.fed = true; // no initial value: every session run supplies one
         break;
       }
@@ -646,6 +678,32 @@ export function validateProgram(program, overrides = {}, {session = false} = {})
         n.shape = [...a.shape]; n.dims = pad4(n.shape);
         break;
       }
+      case 'take_rows': {
+        keys(raw, ['id', 'op', 'a', 'b'], ['a', 'b']);
+        const table = ref('a', true), index = ref('b'), quant = nodes[root[raw.a]].quant, target = nodes[root[raw.b]];
+        check(table.shape.length === 2 && index.shape.length === 1, 'SHAPE', 'take_rows reads rows of an [N, K] table by a 1-D index');
+        check(quant?.dtype !== 'i16', 'PROTOCOL', 'An i16 weight carries no values take_rows can read');
+        if (quant) n.aQuant = quant;
+        n.len = table.shape[0]; n.inner = table.shape[1]; n.count = index.shape[0]; n.outer = 1;
+        // A carried index comes from a `next_token`, which is checked once the outputs are known.
+        if (target.op === 'input' && target.carry !== undefined) {
+          if (target.data) checkIndices(target.data, n.len);
+          target.indexBound = Math.min(target.indexBound ?? n.len, n.len);
+        } else indexInput(raw.b, n.len, op);
+        n.shape = [n.count, n.inner]; shapeOf(n.shape, limits); units = n.count * n.inner * 4;
+        break;
+      }
+      case 'next_token': {
+        keys(raw, ['id', 'op', 'a', 'b', 'c'], ['a', 'b', 'c']);
+        const logits = ref('a'), recent = ref('b'), settings = ref('c');
+        check((logits.shape.length === 1 || (logits.shape.length === 2 && logits.shape[0] === 1)) && logits.size <= 2 ** 24, 'SHAPE',
+          'next_token chooses from one row of at most 2^24 logits');
+        check(recent.shape.length === 1 && recent.size <= 1024, 'SHAPE', 'next_token takes at most 1024 recent tokens, as a vector');
+        check(settings.shape.length === 1 && settings.size === 5, 'SHAPE',
+          'next_token takes five settings: temperature, top-k, top-p, repetition penalty and a draw from [0, 1)');
+        n.values = logits.size; n.recent = recent.size; n.shape = [1]; units = logits.size * 4;
+        break;
+      }
       default: throw new ComputeError('OP', `Unsupported operation: ${String(raw.op)}`);
     }
     n.size = sizeOf(n.shape);
@@ -677,6 +735,10 @@ export function validateProgram(program, overrides = {}, {session = false} = {})
     const o = byName.get(n.carry);
     check(o !== undefined, 'REFERENCE', `carry names no output: ${n.carry}`);
     check(sameShape(nodes[o.id].shape, n.shape), 'SHAPE', `carry ${n.carry} does not match the input shape`);
+    // An index is checked where it is fed. One the device computes has to be in range by construction.
+    const from = nodes[root[o.id]];
+    check(n.indexBound === undefined || (from.op === 'next_token' && from.values <= n.indexBound), 'NUMBER',
+      `carry ${n.carry} is read as an index, so it must be a next_token over at most ${n.indexBound} logits`);
   }
   for (const n of nodes) Object.freeze(n);
   // Uses are counted per storage root: an alias (reshape) keeps its source alive

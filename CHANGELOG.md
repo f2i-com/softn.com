@@ -6,6 +6,23 @@ notes, above the downloads table; it refuses to package a tag that has no
 section here. Write the section before tagging. Headings are the tag
 (`## v1.2.3`); anything after the tag on the heading line is ignored.
 
+## v0.0.68
+
+- **An app's data is called saved only when it is kept.** Five faults could lose what a web app with a SQLite database had just written: after a failed save, with the app open in two tabs, when saves ended in another order than they began, when an app opened its database by another name, and when it was told "saved" too soon. A database is now on the disk before the app is told so. Databases saved by earlier versions open as before.
+- **You hear when something is not saved.** A notice beside the app offers to save again, to download the data, or to go back to the last save. Where two copies of a database differ, both are kept and you choose.
+- **An update goes on with your data** for apps with a database too. The copy is made whole or not at all, and the version before the update stays in your library with its own data.
+- **Saving takes about half as long** in our tests: 32 ms in place of 61 after a change in a small app, and 125 ms in place of 411 with a database of 50 MB. With several apps open at once it takes a little longer than before, because a save now waits for the disk.
+- **Developer tools** in Runtime, Builder, Agent and Game Studio show what an app is doing: its requests, database statements, saves and console. The report they make leaves out what is secret. Agent can propose a fix for a request that failed, tries it on a copy first, and changes nothing until you say so.
+- **App tables and API** in Builder and Agent makes an app's own tables and the routes to them, with tests.
+- **Apps that use each other's data (experimental).** An app says what it offers and what it uses. You choose which app answers and what may be read, and can end it at any time from the app's menu. `examples/connected-apps` has four that work together.
+- **Web apps** follow the language and region of the person, or the ones a page asks for, in dates, money and sorting. A Copy button works right after a click or a key; an app still never reads the clipboard. `popover`, `<body onload>` and `unhandledrejection` work, and fields and sliders are named for screen readers.
+- **PHP apps** keep accented letters and emoji in a database as other programs read them. Databases written by an earlier SoftN are put right the first time they are opened.
+- **`catch (Exception)` in PHP catches a database error**, as it does in PHP. It let them through before, and one failed query could end a request. `getCode()` and `errorInfo` tell a duplicate from other errors.
+- **A query that asks for far too much** ends with an error of its own. It could stop every database of the app before.
+- **New versions of all the optional runtime packs but iOS**: [.NET 0.0.6](https://github.com/f2i-com/zipp-extensions/releases/tag/dotnet-v0.0.6), [Flash 0.0.8](https://github.com/f2i-com/zipp-extensions/releases/tag/flash-v0.0.8), [Android 0.0.7](https://github.com/f2i-com/zipp-extensions/releases/tag/android-v0.0.7), [Office 0.0.2](https://github.com/f2i-com/zipp-extensions/releases/tag/office-v0.0.2) and [BI 0.0.2](https://github.com/f2i-com/zipp-extensions/releases/tag/bi-v0.0.2). A .NET window no longer jumps between two sizes, Excel has dynamic arrays and tables, BI charts have a dark theme, Android apps turn, scale and clip what they draw, and Flash movies keep their variables and timers as Flash Player does.
+- **For a site of your own:** a release now says which checks it passed, and one with a new ZIPP or XDB has to show that apps' data is kept.
+- Uses **[ZIPP v0.0.58](https://github.com/f2i-com/zipp.org/releases/tag/v0.0.58)**, up from v0.0.57, and **[XDB v0.1.9](https://github.com/f2i-com/xdb.org/releases/tag/v0.1.9)**, up from v0.1.8.
+
 ## v0.0.67
 
 - **A calmer front page.** It opens with five apps to play and a line under each that says what it is. The box that asks what you want to make has a section of its own, with Builder and Game Studio beside it. The nine games stand in one even grid, and only the one you point at moves. The explanations are shorter, the small starter apps are with the rest for developers, and the second list of apps is gone.
