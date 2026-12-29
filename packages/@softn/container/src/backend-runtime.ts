@@ -15,12 +15,14 @@
 
 import { base64ToBytes, bytesToBase64, isBackendPrivatePath, mimeTypeFor } from './archive';
 import { parseCookieHeader, statusTextFor } from './backend-transport';
+import type { KeptDatabaseMeta } from './database-identity';
 import { evaluateHtaccessChain, parseHtaccess, type HtaccessVfsProbe, type ParsedHtaccess } from './htaccess';
 import {
   loadXdbWasm,
   XdbSqlManager,
   ZIPP_SQL_CAPABILITIES,
   type SqlExecuteOptions,
+  type SqlFlushFailure,
   type XdbBudgetHooks,
   type XdbPersistMeta,
 } from './xdb-sql-bridge';
@@ -51,7 +53,7 @@ export type HostToBackendMsg =
       textFiles: Record<string, string>;
       binaryFiles: Record<string, Uint8Array>;
       initialPersistedDbs?: Record<string, Uint8Array>;
-      initialPersistedMeta?: Record<string, { revision?: number; schemaVersion?: number; checksum?: string }>;
+      initialPersistedMeta?: Record<string, KeptDatabaseMeta>;
       initialPhpOverlay?: string;
       initialRustOverlay?: string;
       runtimeUrl: string;
@@ -109,14 +111,28 @@ export type HostToBackendMsg =
       op: SqliteOpName;
       args: unknown[];
     }
+  /** The last image of this database was not kept: the next save that is asked for hands it over again. */
+  | { type: 'sqlite-not-kept'; dbKey: string }
   | {
       type: 'flush-ack';
       reqId: number;
       dbKey?: string;
       handleId?: number;
+      /** Only asks how it is: who asks for a save next is still to hear of changes that were lost. */
+      look?: boolean;
     }
   | { type: 'flush' }
   | { type: 'dispose' };
+
+/** What the worker did for a save that was asked for (`flush-ack`). The images are on their way, not kept yet. */
+export interface FlushAckResult {
+  /** The database the target means; null for all of them. */
+  dbKey: string | null;
+  /** False for a temporary database, and one that is declared not to be kept. */
+  kept: boolean;
+  flushedKeys: string[];
+  failures: SqlFlushFailure[];
+}
 
 export type BackendToHostMsg =
   | { type: 'ready' }
@@ -142,6 +158,8 @@ export type BackendToHostMsg =
       error?: string;
     }
   | { type: 'sqlite-persist'; dbKey: string; bytes: Uint8Array; meta?: XdbPersistMeta }
+  /** A changed database of which no image could be made: it is not saved. */
+  | { type: 'sqlite-unsaved'; dbKey: string; error: string }
   | { type: 'sqlite-remove'; dbKey: string }
   | { type: 'php-overlay-persist'; overlayJson: string }
   | { type: 'rust-overlay-persist'; overlayJson: string }
@@ -181,6 +199,8 @@ const PROTECTED_PHP_OVERLAY_EXT_RE = /\.(?:php|phtml|php5|php7|php8|pht|phps|inc
 const PROTECTED_PHP_OVERLAY_BASE_RE = /^(?:\.htaccess|\.htpasswd|\.env(?:\..*)?|manifest\.json|permission\.json|seed\.json|database\.seed\.json)$/i;
 const OVERLAY_RESERVED_SEGS = new Set(['', '.', '..', '__proto__', 'constructor', 'prototype']);
 const MAX_OVERLAY_ENTRIES = 4096;
+/** How long a save that is asked for waits for another request's transaction to end. */
+const MAX_FLUSH_TRANSACTION_WAIT_MS = 1000;
 const MAX_OVERLAY_TOTAL_BYTES = 16 * 1024 * 1024;
 
 function normalizeSafeOverlayPath(rawPath: string): string | null {
@@ -680,6 +700,13 @@ export class BackendWorkerSession {
     this.sqlManager?.flushDirty();
   }
 
+  /** At the end, or what may be the end: with what was not kept before, as a save that is asked for does. */
+  private saveAll(): void {
+    if (this.sqlFlushTimer !== null) clearTimeout(this.sqlFlushTimer);
+    this.sqlFlushTimer = null;
+    this.sqlManager?.flush();
+  }
+
   /**
    * Whether an overlay is too large to keep. The one saved last stays then: it was taken for
    * an empty one, and every file the app had kept was gone at the next visit.
@@ -733,8 +760,12 @@ export class BackendWorkerSession {
       case 'flush-ack':
         this.handleFlushAck(msg);
         return;
+      case 'sqlite-not-kept':
+        this.sqlManager?.markUnsaved(msg.dbKey);
+        return;
       case 'flush':
-        this.flushSqlNow();
+        // The page is going out of sight, for good perhaps: what was not kept before is tried again too.
+        this.saveAll();
         this.persistRustOverlayIfChanged();
         return;
       case 'dispose':
@@ -870,6 +901,9 @@ export class BackendWorkerSession {
           if (!this.disposed) {
             this.postToHost({ type: 'sqlite-persist', dbKey, bytes, meta });
           }
+        },
+        onFlushFailure: ({ dbKey, error }) => {
+          if (!this.disposed) this.postToHost({ type: 'sqlite-unsaved', dbKey, error });
         },
         onRemove: (dbKey) => {
           if (!this.disposed) {
@@ -1021,13 +1055,14 @@ export class BackendWorkerSession {
       // then; a file removed is listed in `deleted`. Empty is nothing changed. It was read as
       // everything removed: the boot after a visit that wrote files kept an empty overlay, and
       // the visit after that had none of them (a generated secret, an upload).
-      if (!raw || raw === '{"writes":{},"deleted":[],"dirs":[]}' || this.overlayPastLimit(raw.length)) return;
+      // (After files that were too large to keep, it is what the page has to hear again.)
+      if (!raw || (raw === '{"writes":{},"deleted":[],"dirs":[]}' && !this.overlayTooLarge) || this.overlayPastLimit(raw.length)) return;
       const delta = JSON.parse(raw) as {
         writes?: Record<string, string>;
         deleted?: string[];
         dirs?: string[];
       };
-      let dirty = false;
+      let dirty = this.overlayTooLarge;
       const nextWrites: Record<string, string> = Object.assign(Object.create(null), this.rustOverlayWrites);
       const nextDeleted = new Set<string>(this.rustOverlayDeleted);
       const nextDirs = new Set<string>(this.rustOverlayDirs);
@@ -1079,11 +1114,12 @@ export class BackendWorkerSession {
         dirs: [...nextDirs].sort(),
       });
       if (!this.overlayPastLimit(merged.length)) {
+        const wasTooLarge = this.overlayTooLarge;
         this.overlayTooLarge = false;
         this.rustOverlayWrites = nextWrites;
         this.rustOverlayDeleted = nextDeleted;
         this.rustOverlayDirs = nextDirs;
-        if (merged !== this.lastRustOverlaySnapshot) {
+        if (merged !== this.lastRustOverlaySnapshot || wasTooLarge) {
           this.lastRustOverlaySnapshot = merged;
           this.postToHost({ type: 'rust-overlay-persist', overlayJson: merged });
         }
@@ -1542,12 +1578,13 @@ export class BackendWorkerSession {
       if (this.phpApp) {
         try {
           const rawOverlay = this.phpApp.exportOverlayJson();
-          if (rawOverlay !== this.lastRawPhpOverlay && !this.overlayPastLimit(rawOverlay.length)) {
+          if ((rawOverlay !== this.lastRawPhpOverlay || this.overlayTooLarge) && !this.overlayPastLimit(rawOverlay.length)) {
             this.lastRawPhpOverlay = rawOverlay;
+            const wasTooLarge = this.overlayTooLarge;
             this.overlayTooLarge = false;
             const snap = sanitizePhpOverlayJson(rawOverlay, this.backend?.entry, this.manifestPrivatePaths);
             const isEmptySnap = snap === '{"writes":{},"deleted":[],"dirs":[]}';
-            if (snap !== this.lastPhpOverlaySnapshot && (!isEmptySnap || this.lastPhpOverlaySnapshot !== '')) {
+            if (wasTooLarge || (snap !== this.lastPhpOverlaySnapshot && (!isEmptySnap || this.lastPhpOverlaySnapshot !== ''))) {
               this.lastPhpOverlaySnapshot = snap;
               this.postToHost({ type: 'php-overlay-persist', overlayJson: snap });
             }
@@ -1932,30 +1969,29 @@ export class BackendWorkerSession {
     }
   }
 
-  private handleFlushAck(msg: Extract<HostToBackendMsg, { type: 'flush-ack' }>): void {
-    if (!this.sqlManager) {
-      this.postToHost({ type: 'rpc-reply', reqId: msg.reqId, ok: true, result: { dbKey: msg.dbKey ?? null, flushedKeys: [] } });
-      return;
-    }
+  /**
+   * Save one database, or all of them, for somebody who waits for it. A transaction another
+   * request has open is given a moment to end; it is never ended for them.
+   */
+  private handleFlushAck(msg: Extract<HostToBackendMsg, { type: 'flush-ack' }>, flushedKeys = new Set<string>(), waitedMs = 0): void {
+    if (this.disposed) return;
+    const target = msg.handleId ?? msg.dbKey;
     try {
-      const targetKey =
-        typeof msg.handleId === 'number'
-          ? this.sqlManager.getKeyForHandle(msg.handleId) ?? undefined
-          : msg.dbKey;
-      if (!targetKey && this.sqlFlushTimer !== null) {
-        clearTimeout(this.sqlFlushTimer);
-        this.sqlFlushTimer = null;
+      if (!this.sqlManager && target !== undefined) throw new Error(`There is no SQLite database "${target}" to save`);
+      const outcome = this.sqlManager?.flush(target) ?? { dbKey: null, kept: true, flushed: [], failures: [] };
+      for (const { dbKey } of outcome.flushed) flushedKeys.add(dbKey);
+      if (waitedMs < MAX_FLUSH_TRANSACTION_WAIT_MS && outcome.failures.some((failure) => failure.stage === 'transaction')) {
+        setTimeout(() => this.handleFlushAck(msg, flushedKeys, waitedMs + 25), 25);
+        return;
       }
-      const flushed = this.sqlManager.flushDirty(targetKey);
-      this.postToHost({
-        type: 'rpc-reply',
-        reqId: msg.reqId,
-        ok: true,
-        result: {
-          dbKey: targetKey ?? null,
-          flushedKeys: flushed.map((f) => f.dbKey),
-        },
-      });
+      const result: FlushAckResult = {
+        dbKey: outcome.dbKey,
+        kept: outcome.kept,
+        flushedKeys: [...flushedKeys],
+        failures: outcome.failures,
+      };
+      if (!msg.look) this.sqlManager?.toldOfLost(outcome.failures);
+      this.postToHost({ type: 'rpc-reply', reqId: msg.reqId, ok: true, result });
     } catch (err) {
       this.postToHost({
         type: 'rpc-reply',
@@ -2351,7 +2387,8 @@ export class BackendWorkerSession {
       this.rustTimerHandle = null;
     }
     try { this.persistRustOverlayIfChanged(); } catch { /* ignore */ }
-    try { this.flushSqlNow(); } catch { /* ignore */ }
+    try { this.sqlManager?.rollBackOpen(); } catch { /* ignore */ }
+    try { this.saveAll(); } catch { /* ignore */ }
     this.disposed = true;
     try { this.postToHost({ type: 'disposed' }); } catch { /* ignore */ }
     try { this.rustEngine?.dispose(); this.rustEngine?.free?.(); } catch { /* ignore */ }

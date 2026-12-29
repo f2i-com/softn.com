@@ -17,6 +17,7 @@
  */
 
 import { sha256 } from '@softn/bundle-format/sha256';
+import { DatabaseNames, normalizeDbKey, type KeptDatabaseMeta } from './database-identity';
 import {
   bytesToHex,
   normalizeSqlParamsJson,
@@ -79,6 +80,22 @@ export interface XdbPersistMeta {
   schemaVersion: number;
 }
 
+export { normalizeDbKey };
+
+/** Why a changed database was not handed over to be kept. It is changed still, and is tried again. */
+export interface SqlFlushFailure {
+  dbKey: string;
+  /** `transaction`: one is open, and what it wrote is not committed. `lost`: committed, and gone before it was saved (`reviveIfSpent`). */
+  stage: 'transaction' | 'lost' | 'export' | 'settings' | 'hand-over';
+  error: string;
+}
+
+export interface SqlFlushOutcome {
+  /** Images handed over to be kept. Whether they are is for the one they were handed to to say. */
+  flushed: Array<{ dbKey: string; bytes: Uint8Array; meta: XdbPersistMeta }>;
+  failures: SqlFlushFailure[];
+}
+
 export interface XdbSqlManagerOptions {
   bindings: LoadedXdbBindings;
   /** No persisted or bundled images and no snapshots sent to the host.
@@ -93,7 +110,7 @@ export interface XdbSqlManagerOptions {
   /** Persisted database images previously saved to host IndexedDB, keyed by normalized `dbKey`. */
   initialPersistedDbs?: Readonly<Record<string, Uint8Array>>;
   /** Initial persisted metadata (revision, schemaVersion) restored from host IndexedDB. */
-  initialPersistedMeta?: Readonly<Record<string, { revision?: number; schemaVersion?: number; checksum?: string }>>;
+  initialPersistedMeta?: Readonly<Record<string, KeptDatabaseMeta>>;
   /** Sandbox resource ceilings per connection (`0` = unlimited). */
   maxStepsPerConnection?: bigint;
   maxMemoryBytes?: bigint;
@@ -106,6 +123,8 @@ export interface XdbSqlManagerOptions {
   maxImportBytes?: number;
   /** Called whenever a database is modified and ready to persist. */
   onPersist?: (dbKey: string, bytes: Uint8Array, meta: XdbPersistMeta) => void;
+  /** Called when the image of a modified database could not be made or handed over. */
+  onFlushFailure?: (failure: SqlFlushFailure) => void;
   /** Called whenever a sandboxed database is removed via `remove()`. */
   onRemove?: (dbKey: string) => void;
 }
@@ -455,42 +474,6 @@ export async function loadXdbWasm(options: {
   return loadPromise;
 }
 
-/** Normalize a SQLite URL/path (from SQLx, PDO, SQLite3, mysqli) to a sandbox-safe `dbKey`. */
-export function normalizeDbKey(rawUrl: string): { key: string; inMemory: boolean } {
-  let s = String(rawUrl ?? '').trim();
-  if (!s || s === ':memory:' || s === 'sqlite::memory:' || s === 'sqlite://:memory:') {
-    return { key: ':memory:', inMemory: true };
-  }
-  // Strip sqlite:// / sqlite: / file: prefixes and query params
-  if (/^sqlite:\/\//i.test(s)) s = s.slice('sqlite://'.length);
-  else if (/^sqlite:/i.test(s)) s = s.slice('sqlite:'.length);
-  else if (/^file:/i.test(s)) s = s.slice('file:'.length);
-
-  const qIdx = s.indexOf('?');
-  const query = qIdx >= 0 ? s.slice(qIdx + 1) : '';
-  if (qIdx >= 0) s = s.slice(0, qIdx);
-
-  if (s === ':memory:' || /(?:^|&)mode=memory(?:&|$)/i.test(query)) {
-    const shared = /(?:^|&)cache=shared(?:&|$)/i.test(query);
-    if (!shared || !s || s === ':memory:') {
-      return { key: ':memory:', inMemory: true };
-    }
-  }
-
-  // Normalize slashes and prevent traversal outside sandbox root
-  const parts: string[] = [];
-  for (const seg of s.replace(/\\/g, '/').split('/')) {
-    if (!seg || seg === '.') continue;
-    if (seg === '..') {
-      parts.pop();
-    } else {
-      parts.push(seg);
-    }
-  }
-  const clean = parts.join('/') || 'default.db';
-  return { key: clean, inMemory: false };
-}
-
 /** Whether `sql` holds another non-comment statement after a `;` outside quotes/comments. */
 function hasFollowingStatement(sql: string): boolean {
   let inSingle = false;
@@ -796,7 +779,12 @@ interface ManagedDb {
   conn: XdbWasmConnection;
   limits: ConnLimits;
   persistent: boolean;
+  /** Changed since an image of it was last handed over. */
   dirty: boolean;
+  /** The image handed over last was not kept: it is handed over again when a save is asked for. */
+  unsaved?: boolean;
+  /** Committed changes were lost, and nobody who asked for a save has been told. */
+  lost?: boolean;
   ephemeral: boolean;
   readOnly: boolean;
   workspaceId?: string;
@@ -832,11 +820,12 @@ const MAX_OPEN_HANDLES = 64;
 export class XdbSqlManager {
   private readonly bindings: LoadedXdbBindings;
   private readonly seedOnly: boolean;
-  private readonly databases: readonly DatabaseConfig[];
+  private readonly names: DatabaseNames;
   private readonly textFiles: Readonly<Record<string, string>>;
   private readonly binaryFiles: Readonly<Record<string, Uint8Array>>;
-  private readonly initialPersistedDbs: Readonly<Record<string, Uint8Array>>;
-  private readonly initialPersistedMeta: Readonly<Record<string, { revision?: number; schemaVersion?: number; checksum?: string }>>;
+  /** What the storage had at the start, but for what the app has removed since. */
+  private readonly initialPersistedDbs: Record<string, Uint8Array>;
+  private readonly initialPersistedMeta: Readonly<Record<string, KeptDatabaseMeta>>;
   private readonly maxSteps: bigint;
   private readonly maxMemory: bigint;
   private readonly maxPageReads: bigint;
@@ -844,6 +833,7 @@ export class XdbSqlManager {
   private readonly maxWorkspaceDbs: number;
   private readonly maxImportBytes: number;
   private readonly onPersist?: (dbKey: string, bytes: Uint8Array, meta: XdbPersistMeta) => void;
+  private readonly onFlushFailure?: (failure: SqlFlushFailure) => void;
   private readonly onRemove?: (dbKey: string) => void;
 
   /** Shared live persistent databases keyed by normalized `dbKey`. */
@@ -869,11 +859,15 @@ export class XdbSqlManager {
   constructor(options: XdbSqlManagerOptions) {
     this.bindings = options.bindings;
     this.seedOnly = options.seedOnly === true;
-    this.databases = options.databases ?? [];
     this.textFiles = options.textFiles ?? {};
     this.binaryFiles = options.binaryFiles ?? {};
-    this.initialPersistedDbs = this.seedOnly ? {} : options.initialPersistedDbs ?? {};
+    this.initialPersistedDbs = this.seedOnly ? {} : { ...options.initialPersistedDbs };
     this.initialPersistedMeta = this.seedOnly ? {} : options.initialPersistedMeta ?? {};
+    this.names = new DatabaseNames(options.databases ?? [], (file) => this.findArchiveBytes(file) !== null, {
+      dbs: this.initialPersistedDbs,
+      meta: this.initialPersistedMeta,
+      digest: sha256HexSync,
+    });
     this.maxSteps = options.maxStepsPerConnection ?? DEFAULT_MAX_STEPS_PER_CONN;
     this.maxMemory = options.maxMemoryBytes ?? BigInt(128 * 1024 * 1024);
     this.maxPageReads = options.maxPageReads ?? DEFAULT_MAX_PAGE_READS;
@@ -890,33 +884,8 @@ export class XdbSqlManager {
         ? Math.min(Math.floor(options.maxImportBytes), PLATFORM_MAX_IMPORT_BYTES)
         : DEFAULT_MAX_IMPORT_BYTES;
     this.onPersist = options.onPersist;
+    this.onFlushFailure = options.onFlushFailure;
     this.onRemove = this.seedOnly ? undefined : options.onRemove;
-  }
-
-  private findConfigForKey(dbKey: string): DatabaseConfig | undefined {
-    const lower = dbKey.toLowerCase();
-    const base = lower.slice(lower.lastIndexOf('/') + 1);
-    const dedup = base.endsWith('.db.db') ? base.slice(0, -3) : base;
-    for (const cfg of this.databases) {
-      const cfgKey = normalizeDbKey(cfg.file || cfg.name).key.toLowerCase();
-      if (
-        cfgKey === lower ||
-        cfg.name.toLowerCase() === lower ||
-        cfgKey === base ||
-        cfgKey === dedup ||
-        `${cfg.name.toLowerCase()}.db` === base ||
-        `${cfg.name.toLowerCase()}.db` === dedup
-      ) {
-        return cfg;
-      }
-    }
-    // If the container declares a single database and the requested DB isn't a separate
-    // bundled file in the archive, bind to that single database (so PHP apps using e.g.
-    // `DB_NAME = 'sngine'` connect seamlessly to the container's seeded SQLite DB).
-    if (this.databases.length === 1 && !this.findArchiveBytes(dbKey)) {
-      return this.databases[0];
-    }
-    return undefined;
   }
 
   private findArchiveBytes(path: string): Uint8Array | null {
@@ -1237,6 +1206,7 @@ export class XdbSqlManager {
         }
       }
       if (base.dirty) {
+        base.lost = true;
         console.warn(`[SoftN] A statement used up the limits of the SQLite database "${base.key}". Changes made since it was last saved are lost.`);
       }
       try { base.conn.close(); } catch { /* ignore */ }
@@ -1255,15 +1225,13 @@ export class XdbSqlManager {
     if (!ephemeral && !this.byKey.has(dbKey) && this.byKey.size >= this.maxOpenDbs) {
       throw new Error(`Too many distinct SQLite databases open (max ${this.maxOpenDbs})`);
     }
-    const cfg = ephemeral ? undefined : this.findConfigForKey(dbKey);
+    const cfg = ephemeral ? undefined : this.names.configFor(dbKey);
     const persisted = ephemeral
       ? undefined
-      : (Object.hasOwn(this.initialPersistedDbs, dbKey) ? this.initialPersistedDbs[dbKey] : undefined) ??
-        (cfg && Object.hasOwn(this.initialPersistedDbs, cfg.name) ? this.initialPersistedDbs[cfg.name] : undefined);
+      : Object.hasOwn(this.initialPersistedDbs, dbKey) ? this.initialPersistedDbs[dbKey] : undefined;
     const persistedMeta = ephemeral
       ? undefined
-      : (Object.hasOwn(this.initialPersistedMeta, dbKey) ? this.initialPersistedMeta[dbKey] : undefined) ??
-        (cfg && Object.hasOwn(this.initialPersistedMeta, cfg.name) ? this.initialPersistedMeta[cfg.name] : undefined);
+      : Object.hasOwn(this.initialPersistedMeta, dbKey) ? this.initialPersistedMeta[dbKey] : undefined;
 
     let initialBytes: Uint8Array | null = null;
     let walBytes: Uint8Array | null = null;
@@ -1386,24 +1354,33 @@ export class XdbSqlManager {
   /** Pre-open and seed all configured databases (so JSON/SQL seeds are ready immediately on boot). */
   preseedConfiguredDatabases(): void {
     if (this.disposed) return;
-    for (const cfg of this.databases) {
-      const target = cfg.file || `${cfg.name}.db`;
-      const { key, inMemory } = normalizeDbKey(target);
-      if (!inMemory && !this.byKey.has(key)) {
-        this.createConnection(key, false);
-      }
+    for (const { key, inMemory } of this.names.declared) {
+      if (!inMemory && !this.byKey.has(key)) this.createConnection(key, false);
     }
   }
 
+  /** The key of the database a name opens. Throws for one that could be several of them. */
   private resolveCanonicalKey(rawKey: string): string {
     const { key } = normalizeDbKey(rawKey);
-    if (this.byKey.has(key)) return key;
-    const cfg = this.findConfigForKey(key);
-    if (cfg) {
-      const cfgKey = normalizeDbKey(cfg.file || cfg.name).key;
-      if (cfgKey !== ':memory:') return cfgKey;
+    return this.byKey.has(key) ? key : this.names.resolve(key);
+  }
+
+  /**
+   * The database a save is asked for, by a handle or a name; null when it is known and not open,
+   * so that nothing in it has changed. Throws for a handle or a name that is none.
+   */
+  private flushTarget(target: number | string): { key: string; managed: ManagedDb | null } {
+    if (typeof target === 'number') {
+      const managed = this.handles.get(target);
+      if (!managed) throw new Error(`SQLite connection handle ${target} is closed or was never open`);
+      return { key: managed.key, managed: this.byKey.get(managed.key) ?? managed };
     }
-    return key;
+    const key = normalizeDbKey(target).inMemory ? '' : this.resolveCanonicalKey(target);
+    const managed = this.byKey.get(key) ?? null;
+    if (!managed && !this.names.configFor(key) && !Object.hasOwn(this.initialPersistedDbs, key)) {
+      throw new Error(`There is no SQLite database "${target}" to save`);
+    }
+    return { key, managed };
   }
 
   /** Open a SQLite connection handle (returning `{ id }` or `{ error, code, unique }`). */
@@ -2319,18 +2296,95 @@ export class XdbSqlManager {
     }
   }
 
-  /** Flush all dirty persistent databases that are not mid-transaction, returning snapshots. */
-  flushDirty(onlyDbKey?: string): Array<{ dbKey: string; bytes: Uint8Array; meta: XdbPersistMeta }> {
-    const flushed: Array<{ dbKey: string; bytes: Uint8Array; meta: XdbPersistMeta }> = [];
-    if (this.seedOnly) return flushed;
+  /**
+   * Hand over an image of each changed database that is not mid-transaction, as is done after a
+   * request and at the end. One that cannot be made is told to `onFlushFailure`, and stays changed.
+   */
+  flushDirty(onlyDbKey?: string): SqlFlushOutcome['flushed'] {
+    if (this.seedOnly) return [];
+    const flushed: SqlFlushOutcome['flushed'] = [];
     for (const managed of this.byKey.values()) {
       if (onlyDbKey && managed.key !== onlyDbKey) continue;
-      if (managed.dirty && managed.persistent && !managed.conn.in_transaction()) {
-        const snap = this.flushOne(managed);
-        if (snap) flushed.push({ dbKey: managed.key, bytes: snap.bytes, meta: snap.meta });
-      }
+      if (!managed.dirty || !managed.persistent || this.inTransaction(managed)) continue;
+      const image = this.flushOne(managed);
+      if ('error' in image) this.onFlushFailure?.(image);
+      else flushed.push(image);
     }
     return flushed;
+  }
+
+  /** One that cannot even say so goes on to be exported, which says what is wrong with it, and the others are saved. */
+  private inTransaction({ conn }: ManagedDb): boolean {
+    try {
+      return conn.in_transaction();
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * A save somebody asked for, of one database or of all: what `flushDirty` does, and again for
+   * those whose last image was not kept. Changes that were lost since the last one are a failure
+   * until somebody was told (`toldOfLost`): the save after that is of what there is. An open transaction is a failure: what it wrote is not
+   * committed, and is not for a save to commit. Throws for a target that is no database.
+   */
+  flush(target?: number | string): SqlFlushOutcome & { dbKey: string | null; kept: boolean } {
+    const one = target === undefined ? null : this.flushTarget(target);
+    const kept = !this.seedOnly && (one?.managed?.persistent ?? true);
+    const outcome: SqlFlushOutcome = { flushed: [], failures: [] };
+    const asked = one ? (one.managed ? [one.managed] : []) : [...this.byKey.values()];
+    for (const managed of kept ? asked : []) {
+      if (managed.lost) {
+        outcome.failures.push({
+          dbKey: managed.key,
+          stage: 'lost',
+          error: `A statement used up the limits of "${managed.key}", and what was changed in it since it was last saved is lost`,
+        });
+      }
+      if (!managed.persistent || !(managed.dirty || managed.unsaved)) continue;
+      if (this.inTransaction(managed)) {
+        outcome.failures.push({
+          dbKey: managed.key,
+          stage: 'transaction',
+          error: `"${managed.key}" has a transaction open: it is saved once that is committed or rolled back`,
+        });
+        continue;
+      }
+      const image = this.flushOne(managed);
+      if ('error' in image) {
+        outcome.failures.push(image);
+        this.onFlushFailure?.(image);
+      } else {
+        outcome.flushed.push(image);
+      }
+    }
+    return { ...outcome, dbKey: one?.key ?? null, kept };
+  }
+
+  /** Who asked for a save of these knows now that changes were lost. */
+  toldOfLost(failures: SqlFlushOutcome['failures']): void {
+    for (const { dbKey, stage } of failures) {
+      const managed = stage === 'lost' ? this.byKey.get(dbKey) : undefined;
+      if (managed) managed.lost = false;
+    }
+  }
+
+  /** Ends the transactions nobody can finish any more, so that what was committed before them can be saved. */
+  rollBackOpen(): void {
+    for (const managed of this.byKey.values()) {
+      if (!managed.persistent) continue;
+      try {
+        if (managed.conn.in_transaction()) managed.conn.execute_json('ROLLBACK', null);
+      } catch {
+        // It is told of when it is saved.
+      }
+    }
+  }
+
+  /** The image handed over last was not kept. It is what is still to save, with whatever changed since. */
+  markUnsaved(dbKey: string): void {
+    const managed = this.byKey.get(dbKey);
+    if (managed?.persistent) managed.unsaved = true;
   }
 
   /** Export a single named database's live SQLite `.db` bytes. */
@@ -2339,6 +2393,14 @@ export class XdbSqlManager {
     const managed = this.byKey.get(canonical);
     if (!managed) return null;
     return managed.conn.export_bytes();
+  }
+
+  /** Whether a path is a declared database's, by its file, its name or the name of its file: never copied over or removed. */
+  private isDeclaredName(path: string): boolean {
+    const nameOf = (file: string) => file.slice(file.lastIndexOf('/') + 1).toLowerCase();
+    return this.names.declared.some(({ key, file, apart, older, names }) =>
+      [file, key].some((own) => nameOf(own) === nameOf(path)) || apart === path || older.includes(path) ||
+      names.some((name) => name.toLowerCase() === path.toLowerCase()));
   }
 
   /**
@@ -2364,13 +2426,7 @@ export class XdbSqlManager {
       if (dstKey === srcKey) {
         return { bytes: bytes.byteLength };
       }
-      const dstLower = dstKey.toLowerCase();
-      const baseOf = (k: string) => k.slice(k.lastIndexOf('/') + 1);
-      const isProtectedTarget = this.databases.some((cfg) => {
-        const cfgKey = normalizeDbKey(cfg.file || cfg.name).key.toLowerCase();
-        return cfgKey === dstLower || baseOf(cfgKey) === baseOf(dstLower);
-      });
-      if (isProtectedTarget) {
+      if (this.isDeclaredName(dstKey)) {
         return { error: 'cannot overwrite configured primary database', code: 1, unique: false };
       }
       if (!this.byKey.has(dstKey) && this.byKey.size >= this.maxOpenDbs) {
@@ -2398,15 +2454,12 @@ export class XdbSqlManager {
         this.maxMemory,
         this.maxPageReads
       );
-      const isDeclaredTarget = this.databases.some(
-        (cfg) => normalizeDbKey(cfg.file || cfg.name).key.toLowerCase() === dstKey.toLowerCase()
-      );
       this.byKey.set(dstKey, {
         key: dstKey,
         conn: clonedConn,
         limits: { steps: this.maxSteps, memory: this.maxMemory, pageReads: this.maxPageReads },
-        persistent: isDeclaredTarget,
-        dirty: isDeclaredTarget,
+        persistent: false,
+        dirty: false,
         ephemeral: false,
         readOnly: false,
         revision: 0,
@@ -2430,48 +2483,49 @@ export class XdbSqlManager {
     if (/(?:-wal|-shm|-journal)$/i.test(key)) {
       return { ok: true, removed: true };
     }
-    const lower = key.toLowerCase();
-    const baseOf = (k: string) => k.slice(k.lastIndexOf('/') + 1);
-    const configured = this.databases.some((cfg) => {
-      const cfgKey = normalizeDbKey(cfg.file || cfg.name).key.toLowerCase();
-      return cfgKey === lower || baseOf(cfgKey) === baseOf(lower);
-    });
-    if (configured) {
+    if (this.isDeclaredName(key)) {
       return { error: 'cannot remove configured primary database', code: 1, unique: false };
     }
     const existing = this.byKey.get(key);
-    if (!existing) return { ok: true, removed: false };
-    for (const [hid, m] of this.handles) {
-      if (m.conn === existing.conn) this.handles.delete(hid);
+    // Kept from an earlier visit, and not opened in this one: it is there to be removed too.
+    const kept = Object.hasOwn(this.initialPersistedDbs, key);
+    if (!existing && !kept) return { ok: true, removed: false };
+    delete this.initialPersistedDbs[key];
+    if (existing) {
+      for (const [hid, m] of this.handles) {
+        if (m.conn === existing.conn) this.handles.delete(hid);
+      }
+      this.byKey.delete(key);
+      this.sharedHandleByKey.delete(key);
+      this.savedImages.delete(key);
+      try { existing.conn.close(); } catch { /* ignore */ }
+      try { existing.conn.free(); } catch { /* ignore */ }
     }
-    this.byKey.delete(key);
-    this.sharedHandleByKey.delete(key);
-    this.savedImages.delete(key);
-    try { existing.conn.close(); } catch { /* ignore */ }
-    try { existing.conn.free(); } catch { /* ignore */ }
     this.onRemove?.(key);
     return { ok: true, removed: true };
   }
 
-  private flushOne(managed: ManagedDb): { bytes: Uint8Array; meta: XdbPersistMeta } | null {
+  private flushOne(managed: ManagedDb): SqlFlushOutcome['flushed'][number] | SqlFlushFailure {
+    let stage: SqlFlushFailure['stage'] = 'export';
+    const { revision, lastChecksum, dirty, unsaved } = managed;
     try {
       const bytes = managed.conn.export_bytes();
       const checksum = sha256HexSync(bytes);
-      managed.revision += 1;
-      managed.lastChecksum = checksum;
-      managed.dirty = false;
-      const meta: XdbPersistMeta = {
-        revision: managed.revision,
-        checksum,
-        schemaVersion: managed.schemaVersion,
-      };
-      // A copy: the bytes themselves are the host's now (the Worker transfers them).
-      const kept = bytes.byteLength <= MAX_KEPT_IMAGE_BYTES;
-      this.savedImages.set(managed.key, { bytes: kept ? bytes.slice() : null, settings: kept ? this.readSettings(managed.conn) : [] });
+      stage = 'settings';
+      const small = bytes.byteLength <= MAX_KEPT_IMAGE_BYTES;
+      // A copy: the bytes themselves are the host's once they are handed over (the Worker transfers them).
+      const image = { bytes: small ? bytes.slice() : null, settings: small ? this.readSettings(managed.conn) : [] };
+      stage = 'hand-over';
+      const meta: XdbPersistMeta = { revision: revision + 1, checksum, schemaVersion: managed.schemaVersion };
+      // Before it is handed over: the host may answer that it was not kept while it is.
+      Object.assign(managed, { revision: meta.revision, lastChecksum: checksum, dirty: false, unsaved: false });
       this.onPersist?.(managed.key, bytes, meta);
-      return { bytes, meta };
-    } catch {
-      return null;
+      this.savedImages.set(managed.key, image);
+      return { dbKey: managed.key, bytes, meta };
+    } catch (err) {
+      Object.assign(managed, { revision, lastChecksum, dirty, unsaved });
+      const why = err instanceof Error ? err.message : String(err);
+      return { dbKey: managed.key, stage, error: `"${managed.key}" could not be saved (${stage}): ${why}` };
     }
   }
 
@@ -2520,7 +2574,8 @@ export class XdbSqlManager {
 
   dispose(): void {
     if (this.disposed) return;
-    this.flushDirty();
+    this.rollBackOpen();
+    this.flush();
     this.disposed = true;
     const freed = new Set<XdbWasmConnection>();
     for (const m of this.byKey.values()) {

@@ -81,6 +81,7 @@ import {
   type SaveRequest,
   type SoftNContainerOptions,
   type SqliteOpName,
+  type DatabaseVersions,
   type SqlitePersistenceStatus,
   type ThreeSceneOp,
   type VirtualDirEntry,
@@ -156,10 +157,16 @@ export interface SoftNContainerHandle {
   seedDatabase(dbName: string, seedJson: string | Record<string, unknown>): Promise<Record<string, unknown>>;
   /** Export a named XDB SQLite database as standalone `.db` binary bytes. */
   exportDatabase(dbName: string): Promise<Uint8Array | null>;
-  /** Flush dirty SQLite databases and await persistent storage acknowledgement. */
+  /**
+   * Save a database, by its name or its file, or all of them, and wait until the browser's
+   * storage has it. Rejects when one of them is not kept, and for a name that is no database.
+   * An app that keeps nothing answers `temporary: true`.
+   */
   flushDatabase(dbName?: string): Promise<SqlitePersistenceStatus | null>;
   /** Read current SQLite persistence state (`saved` / `saving` / `unsaved-changes` / `storage-limit-reached`). */
   getDatabaseStatus(dbName?: string): SqlitePersistenceStatus | Record<string, SqlitePersistenceStatus> | null;
+  /** The saved copies of the app's databases, for one that was saved under two names. Only with a local SQLite engine. */
+  databaseVersions?: DatabaseVersions;
   /** Grant or revoke capabilities dynamically. */
   setGrantedCapabilities(caps: Capability[]): void;
   /** Update the container's active light/dark theme dynamically (applied to `softn:ui.css` viewports and future navigations). */
@@ -1023,7 +1030,7 @@ async function mountContainer(
     // that is not kept. (It was a line in the console, and a day's work was gone at the next visit.)
     if (status.code === 'revision-conflict' && !databaseConflictTold && !disposed) {
       databaseConflictTold = true;
-      options.onError?.(new Error('This app is open somewhere else too, and its data was saved there since it was opened here. What is changed here is not kept: reload the page to go on from what was saved.'));
+      options.onError?.(new Error('This app’s data was changed somewhere else since it was opened here. What is changed here is not kept: reload the page to go on from what was saved.'));
     }
     options.onPersistenceChange?.(status);
   };
@@ -4624,7 +4631,10 @@ async function mountContainer(
                         temporary: true,
                       };
                     }
-                    return transport.flushAndAck(Number.isInteger(firstHandle) ? { handleId: firstHandle } : undefined);
+                    const [target] = opArgs;
+                    return transport.flushAndAck(
+                      target === undefined || target === null ? undefined : typeof target === 'number' ? { handleId: target } : { dbKey: String(target) }
+                    );
                   }
                   if (op === 'persistence_status') {
                     if (targetsWorkspaceHandle || useIsolatedWorkspace) {
@@ -5973,11 +5983,14 @@ async function mountContainer(
     },
     async flushDatabase(dbName?: string): Promise<SqlitePersistenceStatus | null> {
       if (agent || !localBackendTransport) return null;
-      return localBackendTransport.flushAndAck(dbName ? { dbKey: dbName } : undefined);
+      return localBackendTransport.flushAndAck(dbName === undefined || dbName === null ? undefined : { dbKey: dbName });
     },
     getDatabaseStatus(dbName?: string): SqlitePersistenceStatus | Record<string, SqlitePersistenceStatus> | null {
       if (agent || !localBackendTransport) return {};
       return localBackendTransport.getPersistenceStatus(dbName);
+    },
+    get databaseVersions() {
+      return agent || !localBackendTransport ? undefined : localBackendTransport.databaseVersions;
     },
     setGrantedCapabilities: setGranted,
     setTheme(nextTheme: 'light' | 'dark' | 'auto') {

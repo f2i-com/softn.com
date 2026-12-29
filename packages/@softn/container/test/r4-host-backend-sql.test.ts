@@ -259,6 +259,7 @@ echo 'n99=' . $pdo->query('SELECT COUNT(*) FROM hits WHERE n = 99')->fetchColumn
 
   it('rolls back what a JS request began and never committed, and saves what it did commit', async () => {
     const saved: string[] = [];
+    const kept = new Map<string, string>();
     const t = new LocalBackendTransport({
       appId: 'r4-sql-js',
       storagePrefix: 'r4-sql-js:',
@@ -266,10 +267,10 @@ echo 'n99=' . $pdo->query('SELECT COUNT(*) FROM hits WHERE n = 99')->fetchColumn
       storage: {
         length: 0,
         clear() {},
-        getItem: () => null,
+        getItem: (k: string) => kept.get(k) ?? null,
         key: () => null,
-        removeItem() {},
-        setItem: (k: string) => { saved.push(k); },
+        removeItem: (k: string) => { kept.delete(k); },
+        setItem: (k: string, v: string) => { saved.push(k); kept.set(k, v); },
       } as Storage,
       backend: { runtime: 'javascript', entry: 'backend/index.js', mode: 'api', routes: ['/api/'] },
       databases: [{ name: 'app', file: 'app.db', seedSql: 'CREATE TABLE IF NOT EXISTS hits (id INTEGER PRIMARY KEY, n INTEGER);' }],

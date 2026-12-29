@@ -178,8 +178,24 @@ export type SqlitePersistenceState =
   | 'unsaved-changes'
   | 'storage-limit-reached';
 
-/** Why a database was not saved; `revision-conflict`: another tab has saved it since this one read it. */
-export type SqlitePersistenceErrorCode = 'quota-exceeded' | 'revision-conflict' | 'io-error' | 'aborted';
+/**
+ * Why a database was not saved. `revision-conflict`: it was saved by another tab, replaced by a
+ * backup or removed since this one read it. `snapshot-failed`: no image of it could be made. `transaction-open`: what a transaction wrote
+ * is not committed yet. `removed`: the app removed it, so there is nothing to save any more.
+ * `changes-lost`: a statement used up the limits of the database, which went on from its last save
+ * without what was committed since; it is said once. `unreadable`: what the storage has could not
+ * be read when the app was opened, so nothing is saved over it before it is opened again.
+ */
+export type SqlitePersistenceErrorCode =
+  | 'quota-exceeded'
+  | 'revision-conflict'
+  | 'io-error'
+  | 'aborted'
+  | 'snapshot-failed'
+  | 'transaction-open'
+  | 'changes-lost'
+  | 'unreadable'
+  | 'removed';
 
 /** Acknowledged persistence metadata for one SQLite database. */
 export interface SqlitePersistenceStatus {
@@ -192,6 +208,47 @@ export interface SqlitePersistenceStatus {
   updatedAt?: number;
   error?: string;
   code?: SqlitePersistenceErrorCode;
+  /** Nothing is kept of this database after the app is closed: a temporary one, or an app whose storage is off. */
+  temporary?: boolean;
+}
+
+/** One of the copies the browser's storage has of a database (`listDatabaseVersions`). */
+export interface DatabaseVersion {
+  /** The database's name in the manifest. */
+  name: string;
+  /** What this copy is kept under. */
+  dbKey: string;
+  /** Whether the app opens this one by the database's name. */
+  current: boolean;
+  /** It is the same as the current one, or was when the person chose that. */
+  setAside: boolean;
+  revision: number;
+  byteLength: number;
+  updatedAt?: number;
+}
+
+/**
+ * The copies the browser's storage has of the app's databases. There is more than one of a
+ * database that an older SoftN saved under two names, or that the app has called something else
+ * before. The app goes on with the one it had; which of them is the person's work is theirs to say.
+ */
+export interface DatabaseVersions {
+  list(): Promise<DatabaseVersion[]>;
+  /** The bytes of one of them, as it was saved. */
+  export(name: string, dbKey: string): Promise<Uint8Array>;
+  /**
+   * Go on from one of them: every name of the database means it the next time the app is opened.
+   * No copy is removed, and another can be chosen later. Until then, what the app still changes
+   * in that database is not saved. It rejects when the app has changes in it that cannot be
+   * saved, which the next opening would lose, unless `leaveUnsaved`.
+   */
+  recover(name: string, dbKey: string, options?: { leaveUnsaved?: boolean }): Promise<void>;
+  /**
+   * Save nothing more in these, also not when the app is closed: the person goes back to what is
+   * saved. Resolves once nothing of them is on its way to the storage. To false when one was saved
+   * after all meanwhile: that is what there is to go back to then, and they go on being saved.
+   */
+  letGo(dbKeys: readonly string[]): Promise<boolean>;
 }
 
 /** Consistent snapshot export returned by `db.exportSnapshot()`. */
