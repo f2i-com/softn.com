@@ -7,23 +7,13 @@ import { hasAssets, type OwnAsset } from './gameAssets';
 import { GameCards } from './GameCards';
 import type { Spot, Stage } from './Viewport';
 import { Timeline, type TimelineProps } from './Timeline';
-import { Box, Cat, ChevronDown, ChevronRight, Circle, CircleDollarSign, Cone, Cylinder, Eye, EyeOff, Globe2,
-  Check, ChevronUp, Filter, Image as ImageIcon, LayoutGrid, Paintbrush, Folder, FolderOpen, Lamp, Landmark, Layers, Leaf, Mountain, Plus, Search, Settings2, Shapes, Upload, Waypoints } from 'lucide-react';
+import { NodeIcon } from './NodeIcon';
+import { Box, ChevronDown, ChevronRight, Eye, EyeOff, Globe2, Check, ChevronUp, Filter, Paintbrush, Folder, FolderOpen, Layers, Plus, Search, Settings2, Shapes, Upload } from 'lucide-react';
 
-const icons = {
-  maple: Leaf, gate: Landmark, fox: Cat, lantern: Lamp, coin: CircleDollarSign, island: Mountain,
-  box: Box, sphere: Circle, cone: Cone, cylinder: Cylinder, mesh: Waypoints, terrain: Mountain, gltf: Box,
-  sprite: ImageIcon, tiles: LayoutGrid,
-} satisfies Record<NodeKind, unknown>;
 const names = {
   maple: 'Maple', gate: 'Torii gate', fox: 'Fox', lantern: 'Lantern', coin: 'Coin', island: 'Island',
   box: 'Cube', sphere: 'Sphere', cone: 'Cone', cylinder: 'Cylinder', mesh: 'Mesh', terrain: 'Terrain', gltf: 'Butterfly',
 };
-
-export function NodeIcon({ kind }: { kind: NodeKind }) {
-  const Icon = icons[kind];
-  return <Icon className={'icon-' + kind} size={16} />;
-}
 
 export type FlatAsset = `2d-${FlatPiece}`;
 /** What comes with the editor, for any game. */

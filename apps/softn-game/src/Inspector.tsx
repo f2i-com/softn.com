@@ -32,7 +32,7 @@ import { Axis3d, ChevronDown, Copy, Download, Gamepad2, Globe2, LocateFixed, Pai
   Scan, Image as ImageIcon, LayoutGrid, Link, SlidersHorizontal, Sparkles, Sun, Trash2, Waypoints, X, Film, Bone } from 'lucide-react';
 import { attachedTo, exportOBJ, extrudeFace, insetFace, moveFace, moveVertex, modifierPatch, primitiveMesh, primitives, roles,
   type GameNode, type GameProject, type PolygonMesh, type Primitive, type Role, type TerrainBrush, type Vec3 } from '@softn/game';
-import { NodeIcon } from './library';
+import { NodeIcon } from './NodeIcon';
 import { download } from './projectState';
 
 interface InspectorProps extends LightingProps {

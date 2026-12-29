@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type MutableRefObject, type PointerEvent, type ReactNode } from 'react';
 import { Box, FileAudio, FileImage, Files } from 'lucide-react';
-import { NodeIcon } from './library';
-import type { GameNode, GameProject } from '@softn/game';
+import { NodeIcon } from './NodeIcon';
+import { disposeModel, type GameNode, type GameProject } from '@softn/game';
 import { fileBlob, gameFiles, gameObjects, lookOf, sameLook, type OwnAsset, type OwnObject } from './gameAssets';
 import { framePicture, tilePicture } from './flatEdit';
 import { inTurn } from './portraits';
@@ -69,7 +69,6 @@ function flatPicture({ sprite, tiles }: GameNode, sheets: GameProject['sprites']
 
 async function modelPortrait(content: Uint8Array, stage: Stage) {
   const { readModel, modelParts, lieOnTopOfEachOther, sideBySide, densestOfFar } = await import('./ModelView');
-  const { disposeModel } = await import('@softn/game');
   const { scene } = await readModel(content);
   try {
     let parts = modelParts(scene);

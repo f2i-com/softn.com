@@ -7,6 +7,7 @@ import { scriptPolicyPlugin } from '../../scripts/build/script-policy.mjs';
 import { pageStylesPlugin } from '../../scripts/build/page-styles.mjs';
 import { firstScreenPlugin, preloadPrimaryFontsPlugin } from '../../scripts/build/first-screen.mjs';
 import { sameModuleRuntimePlugin, sharedRenderBuiltUrl, woff2OnlyFontsPlugin } from '../../scripts/build/shared-assets.mjs';
+import { noImportCirclesPlugin } from '../../scripts/build/import-circles.mjs';
 import { sharedChunkGroups } from '../../scripts/build/on-demand-chunks.mjs';
 import { buildSourcemaps } from '../../scripts/build/sourcemaps.mjs';
 
@@ -22,7 +23,7 @@ export default defineConfig({
   resolve: { alias: { '@softn/game': gameSdk } },
   plugins: [
     react(), firstScreenPlugin('game'), preloadPrimaryFontsPlugin(), pageStylesPlugin(), gameRuntimePlugin(), woff2OnlyFontsPlugin(), sameModuleRuntimePlugin(), coreWorkerAssetPlugin(),
-    containerRuntimeAssetPlugin(), scriptPolicyPlugin(),
+    containerRuntimeAssetPlugin(), scriptPolicyPlugin(), noImportCirclesPlugin(),
   ],
   experimental: { renderBuiltUrl: sharedRenderBuiltUrl },
   build: {
