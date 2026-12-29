@@ -53,9 +53,20 @@ ZIPP keeps 4,096 object layouts (the same properties added in the same order), n
 
 ## Errors nobody caught
 
-`__softnReportError` tells the app first, through `window` `error` listeners, `window.onerror`, `unhandledrejection` and `reportError`, and then the host, whatever the app did with it. A listener that throws does not stop the others and is not reported to itself. The engine has no hook for a promise rejected with nobody waiting, so a bare `Promise.reject()` is heard by neither.
+`__softnReportError` tells the app first, through `window` `error` listeners, `window.onerror`, `unhandledrejection` and `reportError`, and then the host, whatever the app did with it. A listener that throws does not stop the others and is not reported to itself.
+
+The engine's web build has no hook for a promise rejected with nobody waiting. So `heldCalls` in `esm-linker.ts` marks the calls whose answers a script drops (`load();` becomes `__softnHeld=load();`), and what is set to that name is heard of if it is a promise that fails. Marked are any call at the top of a script, and in a function the calls that surely answer with a promise: of an `async` function the app declares, `fetch`, `import()`, `Promise.…`, or one that ends in `.then()`. Not heard of are a promise kept in a variable and never awaited, one from a library's function called inside another, and code made by `new Function`.
 
 In a Worker of the app's, an error in a timer, a listener or the script goes to the Worker's own `error` listeners and `onerror`, then to its `Worker` object, and then to the window. One of them that takes it ends that. A failed promise is told only to the Worker's own listeners. `guest-worker-scope.ts` does this. Messages begin with `Uncaught`, as a browser's do.
+
+## The window's handlers, languages and the clipboard
+
+- **`window.on…`** and `<body on…>` are one handler for each event (`windowHandler` in `guest-browser-globals.ts`), heard in the place among the listeners where the first was given.
+- **Languages.** The engine writes American English alone. For any other language or country, `guest-intl.ts` asks the browser through the Worker (`app-intl.ts`), at once. `navigator.language` and what is written for no language in particular are the person's, as the page is told them. An agent's run is always `en-US`.
+- **The clipboard** (`guest-clipboard.ts`) is written by `writeText`, `write` and `execCommand('copy')`, as text, for a few seconds after the person's click or key, through the same gate as `softn.device.clipboardWrite`. It is never read.
+- **Popovers** (`guest-popover.ts`) are drawn as marked elements over the page (`data-softn-popover`). They are not in the browser's top layer, which would let an app draw over the site: an ancestor that cuts off what overflows it cuts off a popover too.
+- **`crypto.subtle`** is the Worker's own, or the page's where the Worker has none: Chromium gives none to a Worker of a frame with an origin of its own. Keys stay on that side.
+- **Sizes.** What the page was drawn with is measured before the app's first script, for an app whose code reads sizes. What the app makes later is measured before its next frame, up to 400 elements for each, and from the first time it asks on, whenever the size changes. In the turn it is made in, an element's size is 0.
 
 ## The 2D canvas
 

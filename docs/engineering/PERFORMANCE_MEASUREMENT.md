@@ -1,4 +1,4 @@
-# Measuring what it costs to open an app
+# Measuring what apps cost
 
 `npm run bench` opens a set of fixed bundles in a production build of a host, in headless Edge or Chrome, and records what the visit fetched and when the app came up. It exists so that a change to loading — code splitting, demand-loaded features, a different archive reader — can be argued from two runs of the same script on the same machine rather than from a bundle analyser and a hunch. The audit brief this answers is explicit that a performance claim without the build, workload, device, cache state and method behind it is not a claim; the summary files carry all five.
 
@@ -179,3 +179,88 @@ npm run bench -- --host single --label <after> --no-runs
 npm run bench -- --host web --label <after> --no-runs
 node scripts/bench/compare.mjs <before> <after> --out scripts/bench/results/<after>/compare.md
 ```
+
+## Whole apps
+
+`npm run bench` stops when an app is up. `npm run bench:apps` goes on from there: a ledger of 10,000 customers and 100,000 invoices, once in React with a PHP backend and once in Vue with a TypeScript one, both on a SQLite database (XDB), and two games. It runs in Playwright's Chromium on the built site.
+
+```
+SOFTN_WITH_DEMOS=1 npm run build:site
+npm run bench:apps -- --label before
+# change something, build again
+npm run bench:apps -- --label after --against scripts/bench/results/before/apps.json
+```
+
+Results go to `scripts/bench/results/<label>/`, which git ignores: `apps.json` has every sample, with the machine, the browser and the commit, and `apps.md` the summary. `--scenario react-php,offline` runs some of them, `--runs`, `--updates` and `--calls` make it shorter. A full run takes about a quarter of an hour. Do nothing else on the computer meanwhile: a test suite beside it doubled some figures.
+
+| scenario      | what happens                                                                                                             |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `react-php`   | Opened empty, filled, 1,000 requests, 1,000 updates one by one, the same 1,000 in one request, typing, and opened again. |
+| `vue-ts`      | The same with the other framework and backend.                                                                           |
+| `reopen-50mb` | The React app with a database of about 50 MB: one update, and opened again.                                              |
+| `three-apps`  | Three tabs, each with an app of its own, opened and updated at the same time.                                             |
+| `offline`     | Installed, closed, and opened without a connection.                                                                      |
+| `upgrade`     | A new version with a migration, from "Continue with my data" to all of it on the screen.                                 |
+| `skybound`, `deep-shift` | Two games at their title screens. They are not in the repository: a scenario without its game is left out and says so. |
+
+Each run is a new browser profile on the disk, since a private window keeps nothing there. The data is made from fixed rules, and what the app shows in the end is checked against totals worked out by the script. A run that comes to something else stops the measurement instead of giving a figure.
+
+### What the figures are
+
+- **Cold open** is from the start of the page load until the app says it is ready, in a profile that has seen nothing. A ledger is ready when its first rows are on the page, a game when it has a picture to draw in. **Warm open** is the same page again, with the data. The first cold open of a series also starts the browser's own caches and is often two or three times the others.
+- **Request** is from the app's `fetch` to its answer.
+- **Update, until it is saved** is from the app's `fetch` to an answer the backend gives only once the browser has the database (`X-SoftN-Flush: sqlite`). It is what "saved" costs.
+- **Worker time** is how long the app's Workers were busy during one request that makes every update, from the browser's own trace. Waiting for the storage is not in it.
+- **Bytes given to the storage** are counted where SoftN hands the image over. They are not what reaches the disk. The browser may write more (its own log) or less (compression), and says neither.
+- **A key, until its letter is drawn** is how the page responds while the backend works. **Longest task** is the browser's count of tasks over 50 ms, so 0 means that there was none that long.
+- **Memory** is Chromium's figure for the page and its Workers. Other browsers have none, and it is then reported as not measured.
+- **Time between frames** is the page's, with nobody playing.
+
+p90 and p95 are by nearest rank. A figure of fewer than 20 samples is marked "few": there p90 and p95 are simply one of the slowest.
+
+## What keeping a database costs
+
+`npm run bench:persistence` takes one save apart, with the XDB the container ships and databases of about 1, 5 and 50 MB. Medians in milliseconds, 30 samples each, on the maintainer's desktop (Ryzen 9 9950X3D, NVMe disk, Chromium 153, 2026-12-29):
+
+| step                                       | 0.9 MB | 4.6 MB | 45.8 MB |
+| ------------------------------------------ | -----: | -----: | ------: |
+| the change itself                          |    0.2 |    0.2 |     0.2 |
+| export of the image                        |    0.3 |    1.3 |    12.9 |
+| digest in JavaScript (before)              |    4.9 |   24.8 |     236 |
+| digest by the browser (now)                |    0.5 |    3.0 |    29.4 |
+| recovery copy                              |    0.2 |    0.7 |     6.8 |
+| Worker to page                             |    0.1 |    0.2 |     0.7 |
+| IndexedDB, `relaxed`                       |    7.3 |   10.9 |    45.7 |
+| IndexedDB, `strict`                        |   11.7 |   15.4 |    49.9 |
+| the same, the old image read first         |   13.3 |   17.6 |    53.8 |
+| OPFS, whole image                          |    3.2 |    5.2 |    37.7 |
+| OPFS, changed pages only                   |    2.7 |    2.7 |     2.5 |
+
+What follows from it:
+
+- **The digest was the largest part, and redundant work.** The page now has the browser compute it. In the app benchmark an update of the TypeScript ledger went from 61 to 32 ms and one in a 50 MB database from 411 to 125 ms. One of the PHP ledger went from 70 to 48 and 56 ms, in two runs.
+- **Saves that wait are joined.** While one image is on its way, any number of further changes become one more image, not one each. An answer that promises a save still waits for the revision that has its own change.
+- **`strict` stays.** With `relaxed` the browser says a transaction is complete when the operating system has the data, and a power cut can still take it. "Saved" would then be a promise SoftN cannot keep. It costs about 4 ms alone and more when several tabs save at once: with three apps at a time an update went from 32 to 46 ms.
+- **Reading the old image first stays.** It is how a save notices that another tab saved in between, and it costs 2 to 4 ms.
+
+### Saving only what changed
+
+Even now a change of one row in a 46 MB database writes 46 MB. SQLite changes pages of 4 KB, so writing eight of them would do, and the last row shows what that is worth: 2.5 ms against 50. SoftN cannot do it, because XDB v0.1.8 offers `export_bytes()` and nothing that says which pages changed. The smallest interface that would do:
+
+```
+take_changed_pages() -> { page_size, page_count, pages: [{ number, bytes }] }
+```
+
+It gives the pages committed since the last call and forgets them. It is refused inside a transaction, as `export_bytes` is. `page_count` is needed because a database can also shrink. The host would keep the last full image and a list of page sets after it, and write a full image again after so many. With it, recovery has to be proven anew, above all for a page set that was half written. Until XDB has it, full images stay.
+
+### OPFS
+
+The browser's private file system writes a whole image a little faster than IndexedDB, and pages into a file far faster. SoftN does not use it, for three reasons. Its fast handle exists in Workers only and is exclusive, so a second tab with the same app would have to go through the first. IndexedDB replaces an image whole or not at all, and a file written in place does not, so it needs a journal of its own. And without changed pages the gain is small. If it comes, it is to be chosen by what the browser has (`navigator.storage.getDirectory` and `createSyncAccessHandle` in a Worker, tried with a real write), with IndexedDB for all others, and as a new place beside the old one that is only read from once the copy has been checked.
+
+## The page with the figures
+
+```
+node scripts/bench/page.mjs --results scripts/bench/results/before,scripts/bench/results/after
+```
+
+This writes `/benchmarks/` into `dist/`: the method, the figures side by side and the raw results to download. No build makes it, nothing links to it, and it asks search engines to leave it out. Publishing it is the maintainer's decision.

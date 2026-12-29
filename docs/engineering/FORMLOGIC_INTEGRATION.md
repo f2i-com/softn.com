@@ -93,6 +93,22 @@ Every copy of the torch package, recognised by its exports, must carry the
 digest `packages.torch` records: `zipp-torch/` and the `assets/core-runtime/`
 copy beside each built runtime and editor.
 
+From v0.0.68 `softn-release.json` also says which XDB is in the archive, under
+`xdb`: the repository, the release and its number, the digest of the release's own
+`SHA256SUMS`, and for the module and its bindings the name in the archive, the name
+in the release and the SHA-256 of the bytes that are there (`glue.bundleSha256` is
+the bindings as published, `glue.sha256` as they are staged). `connection` lists
+the calls its connection has, read from the module. `build` is `release`; a trial
+from a changed tree with a local XDB says `local` and names no release. XDB
+publishes checksums and no commit, so there is none. The packager
+(`scripts/lib/xdb-engine-copy.mjs`) finds every XDB in the archive by its exports and
+refuses one that is not the recorded one. `capabilities` beside it holds what was to be
+read from two places before: `engines` and `features` of the hosted runtime, and
+`backendLanguages`, the languages a container app's backend may be in. Both keys are
+additions: `formatVersion` stays 2, a reader that does not know them passes over them, and
+one that does takes an older archive, which has neither, as it always did
+(`recordedXdb` in the same file does both).
+
 From v0.0.35 the built runtime and editors carry no engine at all: FormLogic's
 page downloads `zipp/`'s engine once, checks it against `SOURCE.json`, and gives
 it to each of them. The hosted runtime has always run the bytes the page posts

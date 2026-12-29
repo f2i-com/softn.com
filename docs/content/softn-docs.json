@@ -2508,6 +2508,16 @@
             {
               "type": "paragraph",
               "text": "Sound works the same way: `new Audio()`, `<audio>` and `<video>` elements, and Web Audio with `AudioContext`, its nodes and `decodeAudioData()`. As on any web page, an app is heard from the person’s first click or key on. `AudioWorklet` is not available, and recording needs the microphone permission of `softn.mic`."
+            },
+            {
+              "type": "paragraph",
+              "text": "Dates, money and sorting follow the language you ask for, such as `toLocaleDateString(\"en-AU\")`, and the visitor’s own when you name none. A Copy button can use `navigator.clipboard.writeText()` just after a click or a key; an app never reads the clipboard. If a function your page calls as it starts fails, the error is in the console and your `unhandledrejection` listener hears it. `confirm()` and `prompt()` cannot wait for an answer here: use a `<dialog>`."
+            },
+            {
+              "type": "callout",
+              "tone": "note",
+              "title": "The size of an element you have just added",
+              "text": "The elements in your HTML have their sizes from the first line of your script. One your script adds measures 0 until the next frame, so read its size in `requestAnimationFrame` or with a `ResizeObserver`."
             }
           ]
         },
