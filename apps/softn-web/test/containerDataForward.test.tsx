@@ -124,16 +124,20 @@ describe('bringing it forward on Home', () => {
     });
     return { id: version, name: manifest.name, version, bundleData, origin: await computeAppOrigin(bundleData), cachedAt: 1, lastOpened };
   }
-  const settle = async () => {
-    for (let i = 0; i < 40; i++) await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+  const turn = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+  /** Home fetches what brings data forward when it is asked to, which takes as long as the machine needs. */
+  const until = async (there: () => boolean) => {
+    for (const end = Date.now() + 15_000; !there() && Date.now() < end;) await turn();
+    for (let i = 0; i < 40; i++) await turn();
   };
   const offer = () => container.querySelector<HTMLButtonElement>('.softn-launcher-adopt');
+  const alert = () => container.querySelector('[role="alert"]');
   const bringForward = async () => {
     act(() => root.render(<App />));
-    await settle();
+    await until(() => offer() !== null);
     expect(offer()?.textContent).toBe('Bring my data forward from v1.0.0');
     act(() => offer()!.click());
-    await settle();
+    await until(() => opened() || alert() !== null);
   };
   const opened = () => container.querySelector('[aria-label="Stop Till"]') !== null;
 
@@ -162,7 +166,7 @@ describe('bringing it forward on Home', () => {
 
   it('is offered for an update that was only opened, and opens it with the data', async () => {
     await bringForward();
-    expect(container.querySelector('[role="alert"]')).toBeNull();
+    expect(alert()).toBeNull();
     expect(opened()).toBe(true);
     expect(blobsOf(current.origin!)).toHaveLength(2);
     expect(partsOf(current.origin!)).toHaveLength(1);
@@ -175,13 +179,13 @@ describe('bringing it forward on Home', () => {
   ])('says so when %s, and leaves both builds as they were', async (_when, breakIt) => {
     localStorage.setItem(`softn:${older.origin}:theme`, 'dark');
     act(() => root.render(<App />));
-    await settle();
+    await until(() => offer() !== null);
     expect(offer()).not.toBeNull();
     breakIt();
     act(() => offer()!.click());
-    await settle();
-    expect(container.querySelector('[role="alert"]')?.textContent).toContain('Your data could not be brought forward from v1.0.0 to v2.0.0');
-    expect(container.querySelector('[role="alert"]')?.textContent).toContain('Nothing was changed');
+    await until(() => opened() || alert() !== null);
+    expect(alert()?.textContent).toContain('Your data could not be brought forward from v1.0.0 to v2.0.0');
+    expect(alert()?.textContent).toContain('Nothing was changed');
     expect(opened()).toBe(false);
     expect(blobsOf(current.origin!)).toEqual([]);
     expect(partsOf(current.origin!)).toEqual([]);

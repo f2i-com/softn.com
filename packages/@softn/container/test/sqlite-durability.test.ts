@@ -104,7 +104,7 @@ beforeEach(() => {
 
 afterEach(async () => {
   vi.useRealTimers();
-  idb.beforeCommit = null;
+  idb.release();
   for (const t of transports.splice(0)) t.dispose();
   await new Promise((resolve) => setTimeout(resolve, 20));
   vi.unstubAllGlobals();
@@ -580,14 +580,14 @@ describe('DB-02: what a save that is asked for answers', () => {
   it('waits for the storage, and rejects when that gives up', async () => {
     const { t, db } = await settled();
     await db.run("INSERT INTO notes(t) VALUES ('kept')");
-    let commit = () => {};
-    idb.beforeCommit = () => new Promise<void>((resolve) => { commit = resolve; });
+    const held = idb.hold();
     let answer = 'waiting';
     const save = t.flushAndAck({ dbKey: 'app' }).then(() => { answer = 'saved'; });
     vi.useRealTimers();
+    await held.reached;
     await until(30);
     expect([answer, onDisk('db/app.db')!.revision]).toEqual(['waiting', 1]);
-    commit();
+    held.commit();
     await save;
     expect([answer, onDisk('db/app.db')!.revision]).toEqual(['saved', 2]);
 
@@ -864,8 +864,7 @@ describe('DB-05: the newest save is the one that counts', () => {
     const events: string[] = [];
     const t = transport([], { maxSingleSqliteBytes: 8192, onPersistenceChange: (s) => void events.push(s.state) });
     await t.ready;
-    let commit = () => {};
-    idb.beforeCommit = () => new Promise<void>((resolve) => { commit = resolve; });
+    const held = idb.hold();
     const persist = (size: number, revision: number) =>
       (t as unknown as { handleBackendMessage(msg: BackendToHostMsg): void }).handleBackendMessage({
         type: 'sqlite-persist',
@@ -874,10 +873,10 @@ describe('DB-05: the newest save is the one that counts', () => {
         meta: { revision, checksum: `image-${size}`, schemaVersion: 1 },
       });
     persist(4096, 1);
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    await held.reached;
     persist(12288, 2);
     expect(events).toEqual(['saving', 'storage-limit-reached']);
-    commit();
+    held.commit();
     await new Promise((resolve) => setTimeout(resolve, 10));
     expect((t.getPersistenceStatus('app.db') as SqlitePersistenceStatus).state).toBe('storage-limit-reached');
     await expect(t.flushAndAck({ dbKey: 'app.db' })).rejects.toThrow();
@@ -1163,16 +1162,15 @@ describe('a tab that is behind', () => {
     await db.run('DELETE FROM notes');
     await expect(t.flushAndAck()).rejects.toBeInstanceOf(SqlitePersistenceError);
     // One is with the storage already, and cannot be called back. Another waits for it.
-    let commit = () => {};
-    idb.beforeCommit = () => new Promise<void>((resolve) => (commit = resolve));
+    const held = idb.hold();
     await db.run(note('with the storage'));
     t.flush();
-    await until();
+    await held.reached;
     await db.run(note('waits'));
     t.flush();
     await until();
     const back = t.databaseVersions.letGo(['app.db']);
-    commit();
+    held.commit();
     // What waits is not written: it was let go of. The one before it is the last save now.
     idb.beforeCommit = null;
     expect(await back).toBe(false);
@@ -1194,18 +1192,17 @@ describe('a tab that is behind', () => {
 
   it('breaks off a write that has begun and waits for another tab, without waiting for that', async () => {
     const { t, db } = await five();
-    let commit = () => {};
-    idb.beforeCommit = () => new Promise<void>((resolve) => (commit = resolve));
+    const held = idb.hold();
     const open = idb.factory.open('softn-container-sqlite');
     await new Promise<void>((resolve) => (open.onsuccess = () => resolve()));
     open.result.transaction('blobs', 'readwrite').objectStore('blobs').put(onDisk('app.db'), 'durability:sqlite:app.db');
-    await until();
+    await held.reached;
     await db.run('DELETE FROM notes');
     t.flush();
     await until();
     expect(await Promise.race([t.databaseVersions.letGo(['app.db']), until(500).then(() => 'still waits')])).toBe(true);
     idb.beforeCommit = null;
-    commit();
+    held.commit();
     await closed(t);
     expect(await notesNow()).toHaveLength(5);
   });
@@ -1412,13 +1409,12 @@ describe('a database the app made itself, and removed', () => {
     const t = transport([]);
     const db = await sql(t, 'scratch.db');
     await db.run(NOTES);
-    let commit = () => {};
-    idb.beforeCommit = () => new Promise<void>((resolve) => (commit = resolve));
+    const held = idb.hold();
     const first = t.flushAndAck({ dbKey: 'scratch.db' }).catch(() => undefined);
-    await until();
+    await held.reached;
     remove(t, 'scratch.db');
     idb.beforeCommit = () => { throw new Error('a hiccup'); };
-    commit();
+    held.commit();
     await first;
     await until();
     expect(onDisk('scratch.db')).toBeDefined();
@@ -1452,18 +1448,17 @@ describe('a database the app made itself, and removed', () => {
     idb.beforeCommit = fails;
     remove(t, 'scratch.db');
     await until();
-    let commit = () => {};
-    idb.beforeCommit = () => new Promise<void>((resolve) => (commit = resolve));
+    const held = idb.hold();
     db = await sql(t, 'scratch.db');
     await db.run(NOTES);
     await db.run("INSERT INTO notes(t) VALUES ('new')");
     // (To save everything would try the removal again first.)
     const first = t.flushAndAck({ dbKey: 'scratch.db' }).catch(() => undefined);
-    await until();
+    await held.reached;
     if (again) {
       remove(t, 'scratch.db');
       idb.beforeCommit = fails;
-      commit();
+      held.commit();
       await until();
       expect(onDisk('scratch.db')).toBeDefined();
       db = await sql(t, 'scratch.db');
@@ -1473,7 +1468,7 @@ describe('a database the app made itself, and removed', () => {
     const saved = again ? null : t.flushAndAck({ dbKey: 'scratch.db' });
     await until();
     idb.beforeCommit = null;
-    commit();
+    held.commit();
     await first;
     expect(await (saved ?? t.flushAndAck())).toMatchObject({ state: 'saved' });
     await closed(t);

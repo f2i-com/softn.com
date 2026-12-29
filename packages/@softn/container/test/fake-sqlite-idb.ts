@@ -8,6 +8,10 @@ export interface FakeSqliteIdb {
   disk: Map<string, unknown>;
   /** Asked of every transaction that writes, before it commits: wait here, or throw to abort it. */
   beforeCommit: ((keys: string[]) => void | Promise<void>) | null;
+  /** Writes wait with the storage from now on, until `commit`. `reached` is when the first of them is there. */
+  hold(): { reached: Promise<void>; commit(): void };
+  /** Commit all that is held. A write that never ends holds up every later save of its app, in the next test too. */
+  release(): void;
   /** A write is refused with this at once, before its transaction is: the request says why, and the transaction only once it is broken off. */
   refusePut: Error | null;
   /** What the last write under a key asked for (`IDBTransactionOptions`). */
@@ -148,9 +152,23 @@ export function fakeSqliteIdb(): FakeSqliteIdb {
     onclose: null as Listener,
   };
   let shut = false;
+  const holds = new Set<() => void>();
   const fake: FakeSqliteIdb = {
     disk,
     beforeCommit: null,
+    hold() {
+      let there = () => {};
+      let commit = () => {};
+      const reached = new Promise<void>((resolve) => (there = resolve));
+      const over = new Promise<void>((resolve) => (commit = resolve));
+      holds.add(commit);
+      fake.beforeCommit = () => (there(), over);
+      return { reached, commit };
+    },
+    release() {
+      fake.beforeCommit = null;
+      for (const commit of holds) commit();
+    },
     refusePut: null,
     durability: (key) => durabilities.get(key),
     shut(now) {
