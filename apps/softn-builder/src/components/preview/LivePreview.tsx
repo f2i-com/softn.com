@@ -16,6 +16,7 @@ import type { CollectionDef } from '../../types/builder';
 import { previewSourceFor, undeclaredPythonPackage } from '../../utils/previewSource';
 import { type AppUpdateResult, inspectDeclaration, type PermissionConfig } from '@softn/core/authoring';
 import { createUiBackendBridge, hasEmbeddedBackend } from '@softn/runtime-shell/uiBackendBridge';
+import { useDeveloperTools } from '@softn/runtime-shell/useDeveloperTools';
 import { envelopeFor } from '../../utils/xdbFormat';
 import type { PreviewRuntimeProps } from './PreviewRuntime';
 import type { ContainerPreviewRuntimeProps } from './ContainerPreviewRuntime';
@@ -330,6 +331,7 @@ const SETTLE_MS = 200;
 export function LivePreview({ beside = false, active = true }: LivePreviewProps) {
   const { elements, rootId } = useCanvasStore();
   const { name: projectName, version: projectVersion, projectFormat, projectId, logicSource, collections: projectCollections, themeMode, permissions, pythonPackages, setPythonPackages, source: retainedSource, assets: projectAssets } = useProjectStore();
+  const { log, setApp, open: toolsOpen, toggle: toggleTools, panel: toolsPanel } = useDeveloperTools(projectName, projectId);
   // The preview runs under the project's own declaration, as the runtime
   // will: a call the app has not declared fails here too, not first in the
   // runtime after export. And what it declares is withheld until it is
@@ -457,8 +459,10 @@ export function LivePreview({ beside = false, active = true }: LivePreviewProps)
       textFiles,
       binaryFiles,
       persistStorage: false,
+      onConsole: (level, text) => log.add(level, { text }),
+      onDatabases: (started) => setApp(started?.diagnostics ?? null),
     });
-  }, [uiHasEmbeddedBackend, retainedSource.manifest, retainedSource.extraEntries, logicFiles, previewAssets, projectId, run]);
+  }, [uiHasEmbeddedBackend, retainedSource.manifest, retainedSource.extraEntries, logicFiles, previewAssets, projectId, run, log, setApp]);
 
   useEffect(() => {
     uiBackendBridge?.activate();
@@ -783,6 +787,8 @@ export function LivePreview({ beside = false, active = true }: LivePreviewProps)
               themeMode={themeMode}
               declaredPermissions={declaration.declared}
               grantedCapabilities={previewAllowed ? declaration.requested : []}
+              onConsole={(level, text) => log.add(level, { text })}
+              onApp={(app) => setApp(app?.diagnostics ?? null)}
               onError={(err) => {
                 setError(err.message);
               }}
@@ -933,6 +939,11 @@ export function LivePreview({ beside = false, active = true }: LivePreviewProps)
               </button>
             ))}
           </div>
+          {!waits && (
+            <button type="button" className="bl-btn bl-btn-sm" aria-pressed={toolsOpen} title="The running app’s requests, databases and console" onClick={toggleTools}>
+              Developer tools
+            </button>
+          )}
         </div>
       </div>
       <PreviewProblems key={projectId} run={run} onRestart={() => setRun((n) => n + 1)} onStopped={setStopped} />
@@ -976,6 +987,7 @@ export function LivePreview({ beside = false, active = true }: LivePreviewProps)
           <div style={styles.previewContent}>{renderContent()}</div>
         </div>
       </div>
+      {toolsPanel}
     </div>
   );
 }

@@ -4,7 +4,8 @@ import { PermissionBar, type ConsentRequest } from '@softn/runtime-shell/Permiss
 import { requestedCapabilities } from '@softn/runtime-shell/consent';
 import { DatabaseNotice, useDatabaseSaves, type DatabaseAccess } from '@softn/runtime-shell/DatabaseNotice';
 import { WebContainerView } from '@softn/runtime-shell/WebContainerView';
-import type { SoftNContainerHandle } from '@softn/container';
+import type { ContainerDiagnostics, SoftNContainerHandle } from '@softn/container';
+import { AppLog } from '@softn/runtime-shell/appLog';
 import { createUiBackendBridge, hasEmbeddedBackend } from '@softn/runtime-shell/uiBackendBridge';
 import { LoadProgress } from '@softn/runtime-shell/LoadProgress';
 import { graphicsProblem } from '@softn/runtime-shell/failure';
@@ -16,6 +17,7 @@ import { SlowOpen } from './SlowOpen';
 import './AppRunner.css';
 
 const AgentPlayer = React.lazy(() => import('./AgentPlayer'));
+const DeveloperPanel = React.lazy(() => import('@softn/runtime-shell/DeveloperPanel'));
 
 interface AppRunnerProps {
   agentOffer?: import('../lib/openBundle').OpenTab['agentOffer'];
@@ -99,6 +101,8 @@ interface AppRunnerProps {
   /** The version whose data this one went on with, and going back to it: offered where this one fails. */
   earlier?: string;
   onGoBack?: () => void;
+  /** Closes the developer panel. Given while it is open. */
+  onCloseTools?: () => void;
 }
 
 interface ErrorBoundaryState {
@@ -192,7 +196,7 @@ class RunnerErrorBoundary extends Component<
   }
 }
 
-export function AppRunner({ tabId, source, appName, appId, active, initialPage, permissions, importResolver, assetResolver, logicBasePath, preIncludedLogicPaths, python, textFiles, parseProblem, executionPreference, themeMode, permissionConfig, consent, onPageChange, onReady, onCancelOpen, serverUrl, serverToken, serverCollections, storageEndpoint, live, onUpdate, editMarks, onShownPage, webContainer, bundleData, edited, backendUrl, agentOffer, bundleVersion, earlier, onGoBack }: AppRunnerProps): React.ReactElement {
+export function AppRunner({ tabId, source, appName, appId, active, initialPage, permissions, importResolver, assetResolver, logicBasePath, preIncludedLogicPaths, python, textFiles, parseProblem, executionPreference, themeMode, permissionConfig, consent, onPageChange, onReady, onCancelOpen, serverUrl, serverToken, serverCollections, storageEndpoint, live, onUpdate, editMarks, onShownPage, webContainer, bundleData, edited, backendUrl, agentOffer, bundleVersion, earlier, onGoBack, onCloseTools }: AppRunnerProps): React.ReactElement {
   const [barHeight, setBarHeight] = useState(0);
   // What the app is waiting on the permission bar for, and whether allowing
   // will start it again, as its renderer says: the bar says both before it
@@ -383,12 +387,17 @@ export function AppRunner({ tabId, source, appName, appId, active, initialPage, 
   const [backendRun, setBackendRun] = useState(0);
   const [backendFailure, setBackendFailure] = useState('');
   const container = useRef<SoftNContainerHandle | null>(null);
+  // For the developer panel: what the app printed, and what can be seen of it.
+  const [log] = useState(() => new AppLog());
   const onConsole = useCallback((level: 'log' | 'info' | 'warn' | 'error', text: string) => {
+    log.add(level, { text });
     // eslint-disable-next-line no-console -- the app's own printing, at the level it printed at
     console[level]('[SoftN app]', text);
-  }, []);
+  }, [log]);
+  const [containerLook, setContainerLook] = useState<ContainerDiagnostics | null>(null);
   const onContainer = useCallback((handle: SoftNContainerHandle | null) => {
     container.current = handle;
+    setContainerLook(handle?.diagnostics ?? null);
   }, []);
   const uiBackendBridge = useMemo(() => {
     if (webContainer || !hasEmbeddedBackend(uiManifest)) return null;
@@ -763,6 +772,11 @@ export function AppRunner({ tabId, source, appName, appId, active, initialPage, 
           over the top of the app, under the permission bar. Drawn after the
           app's box, whose own stacking keeps everything the app draws below. */}
       <LoadProgress variant="bar" top={barsHeight > 0 ? `${barsHeight}px` : undefined} />
+      {onCloseTools && (
+        <React.Suspense fallback={null}>
+          <DeveloperPanel name={appName} app={webContainer ? containerLook : databases?.diagnostics ?? null} log={log} onClose={onCloseTools} />
+        </React.Suspense>
+      )}
     </div>
   );
 }

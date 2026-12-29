@@ -102,3 +102,25 @@
   .st-db-dialog .st-db-remove { justify-self: end; }
   .st-db-dialog button, .st-db-dialog label :is(input:not([type='checkbox']), select) { min-height: 42px; }
 }
+
+/* A proposed fix: what is sent, and the change as it would be. */
+.st-fix { width: min(100%, 820px); }
+.st-fix .st-fix-part { margin-top: 14px; font-size: 13px; }
+.st-fix .st-fix-part label { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.st-fix .st-fix-part input { width: 16px; height: 16px; margin: 0; flex: none; }
+.st-fix .st-fix-part summary { cursor: pointer; font-weight: 600; }
+.st-fix .st-fix-part pre {
+  max-height: 160px;
+  margin: 6px 0 0;
+  padding: 8px 10px;
+  overflow: auto;
+  background: var(--sn-input);
+  border: 1px solid var(--sn-edge);
+  border-radius: 6px;
+  font: 12px/1.5 var(--studio-mono, ui-monospace, monospace);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.st-fix .st-run-diff { margin-top: 12px; }
+.st-fix p.st-fix-doubt { color: var(--studio-warning-text, var(--sn-text)); font-weight: 600; }
+.st-fix footer p[role='status'] { flex-basis: 100%; margin: 0; }

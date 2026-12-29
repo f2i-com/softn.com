@@ -102,6 +102,7 @@ interface RunnerHost {
   cancelOpen: (tabId: string) => void;
   /** Close this version and open the one it went on from, on its own data. */
   goBack: (tabId: string) => void;
+  closeTools: () => void;
 }
 
 /**
@@ -111,7 +112,7 @@ interface RunnerHost {
  * away, a line on Home, a toast or a change made to another tab drew every
  * open app again.
  */
-const TabRunner = React.memo(function TabRunner({ tab, active, host }: { tab: OpenTab; active: boolean; host: RunnerHost }): React.ReactElement {
+const TabRunner = React.memo(function TabRunner({ tab, active, tools, host }: { tab: OpenTab; active: boolean; tools: boolean; host: RunnerHost }): React.ReactElement {
   const id = tab.id;
   const onUpdate = useCallback((result: AppUpdateResult) => host.update(id, result), [host, id]);
   const onShownPage = useCallback((path: string | null) => host.shownPage(tab, path), [host, tab]);
@@ -169,6 +170,7 @@ const TabRunner = React.memo(function TabRunner({ tab, active, host }: { tab: Op
       backendUrl={tab.backendUrl}
       earlier={tab.earlier}
       onGoBack={onGoBack}
+      onCloseTools={tools ? host.closeTools : undefined}
     />
   );
 });
@@ -1383,6 +1385,8 @@ function App(): React.ReactElement {
 
   /** The tab the editor is open on. It is drawn while that tab is the one on screen. */
   const [editingTabId, setEditingTabId] = useState<string | null>(null);
+  /** The app the developer panel is open on: one at a time. */
+  const [toolsTabId, setToolsTabId] = useState<string | null>(null);
   /**
    * The editor, fetched when it is first drawn. Made anew after a fetch that
    * failed: a lazy component remembers its failure for good, and asking for
@@ -1849,6 +1853,7 @@ function App(): React.ReactElement {
       ready: announceReady,
       cancelOpen: closeAndLeave,
       goBack: (tabId) => void goBack(tabId),
+      closeTools: () => setToolsTabId(null),
     }),
     [editHost, handlePageChange, announceReady, closeAndLeave, goBack]
   );
@@ -1939,6 +1944,8 @@ function App(): React.ReactElement {
             // by nothing else: no app, address or message opens it.
             onEdit={!activeTab.source || activeTab.webContainer || !wholeHere(activeTab) ? undefined : toggleEditor}
             editing={editingTabId === activeTab.id}
+            onTools={activeTab.source ? (id) => setToolsTabId((now) => (now === id ? null : id)) : undefined}
+            toolsOpen={toolsTabId === activeTab.id}
             permissionSlotRef={setPermissionSlot}
           />
         )}
@@ -2066,7 +2073,7 @@ function App(): React.ReactElement {
           {/* All open app tabs — stay mounted, toggled via display */}
           <PermissionSlot.Provider value={permissionSlot}>
             {openTabs.map((tab) => (
-              <TabRunner key={tab.id} tab={tab} active={activeTabId === tab.id && !error} host={runnerHost} />
+              <TabRunner key={tab.id} tab={tab} active={activeTabId === tab.id && !error} tools={toolsTabId === tab.id} host={runnerHost} />
             ))}
           </PermissionSlot.Provider>
         </div>

@@ -11,16 +11,16 @@
 .play-tabs .count.bad { background: var(--bad-ground); color: var(--bad) }
 #play-pane { height: clamp(96px, 24vh, 230px); border-top: 1px solid var(--border); display: flex; flex-direction: column }
 #play-pane > p { padding: 12px 16px }
-#play-pane ol { flex: 1; min-height: 0; margin: 0; padding: 0; overflow: auto; list-style: none; font: 12px/1.55 var(--mono) }
-#play-pane li { display: flex; gap: 9px; align-items: flex-start; padding: 4px 14px; border-bottom: 1px solid var(--hover); color: var(--soft) }
-#play-pane li > span { flex: 1; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere }
-#play-pane li > svg, #play-pane li > i { width: 14px; height: 14px; margin-top: 2px; flex-shrink: 0 }
-#play-pane li.error { color: var(--bad); background: color-mix(in srgb, var(--bad-line) 6%, transparent) }
-#play-pane li.warn { color: var(--caution); background: color-mix(in srgb, var(--caution) 5%, transparent) }
-#play-pane li b { font-weight: 500; background: var(--field); border-radius: 9px; padding: 0 7px }
-#play-pane li button { height: 19px; padding: 0 6px; font: 12px var(--mono); color: var(--accent); text-decoration: underline }
+#play-pane > ol { flex: 1; min-height: 0; margin: 0; padding: 0; overflow: auto; list-style: none; font: 12px/1.55 var(--mono) }
+#play-pane > ol > li { display: flex; gap: 9px; align-items: flex-start; padding: 4px 14px; border-bottom: 1px solid var(--hover); color: var(--soft) }
+#play-pane > ol > li > span { flex: 1; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere }
+#play-pane > ol > li > svg, #play-pane > ol > li > i { width: 14px; height: 14px; margin-top: 2px; flex-shrink: 0 }
+#play-pane > ol > li.error { color: var(--bad); background: color-mix(in srgb, var(--bad-line) 6%, transparent) }
+#play-pane > ol > li.warn { color: var(--caution); background: color-mix(in srgb, var(--caution) 5%, transparent) }
+#play-pane > ol > li b { font-weight: 500; background: var(--field); border-radius: 9px; padding: 0 7px }
+#play-pane > ol > li button { height: 19px; padding: 0 6px; font: 12px var(--mono); color: var(--accent); text-decoration: underline }
 #play-pane .frame-times { flex: 1; min-height: 0; margin: 0; padding: 10px 16px; overflow: auto; font: 12px/1.6 var(--mono); color: var(--soft); white-space: pre-wrap }
-#play-pane ol:focus-visible, #play-pane pre:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px }
+#play-pane > ol:focus-visible, #play-pane pre:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px }
 .play-failure { display: grid; gap: 12px }
 .play-failure button { justify-self: start; background: var(--field); color: var(--text) }
 .editor .source-field > .marked-line { bottom: auto; height: 23.4px; background: color-mix(in srgb, var(--bad-line) 17%, transparent); box-shadow: inset 2px 0 var(--bad-line); pointer-events: none }
@@ -29,7 +29,7 @@
 @media (pointer: coarse) {
   .play-tabs { height: 44px }
   .play-tabs button { height: 40px; min-width: 40px }
-  #play-pane li button { height: 40px }
+  #play-pane > ol > li button { height: 40px }
 }
 @media (max-height: 490px) {
   #play-pane { height: 96px }

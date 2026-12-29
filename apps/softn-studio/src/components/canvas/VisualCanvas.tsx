@@ -7,6 +7,8 @@ import { declarePythonPackage, getBundleEntryPath, MAIN_PAGE_PATH, resolveActive
 import { createEphemeralXDBScope, type AppUpdateResult, type SoftNRendererProps, type XDBService } from '@softn/core/authoring';
 import { hostedContainerOptions } from '@softn/runtime-shell/containerHost';
 import { createUiBackendBridge, hasEmbeddedBackend } from '@softn/runtime-shell/uiBackendBridge';
+import { useDeveloperTools } from '@softn/runtime-shell/useDeveloperTools';
+import type { RequestTrace } from '@softn/container';
 import { webPreviewEntries } from '@softn/editor-shared/prepareWebSource';
 import { Running } from '@softn/editor-shared/Workbench';
 import { containerSource } from '../../lib/containerSource';
@@ -86,7 +88,9 @@ const StudioWebContainerPreview: React.FC<{
   extensionRuntime?: import('@softn/container').ExtensionHostOptions;
   onConsole: (level: 'log' | 'info' | 'warn' | 'error', text: string) => void;
   onError: (err: Error) => void;
-}> = ({ files, activePage, theme, declaredPermissions, grantedCapabilities, extensionRuntime, onConsole, onError }) => {
+  /** Told of the app that runs, for the developer panel. */
+  onApp: (app: import('@softn/container/mount').SoftNContainerHandle | null) => void;
+}> = ({ files, activePage, theme, declaredPermissions, grantedCapabilities, extensionRuntime, onConsole, onError, onApp }) => {
   const hostRef = useRef<HTMLDivElement>(null);
   const handleRef = useRef<import('@softn/container/mount').SoftNContainerHandle | null>(null);
   const [bootStatus, setBootStatus] = useState<string | null>(null);
@@ -103,6 +107,8 @@ const StudioWebContainerPreview: React.FC<{
   onConsoleRef.current = onConsole;
   const onErrorRef = useRef(onError);
   onErrorRef.current = onError;
+  const onAppRef = useRef(onApp);
+  onAppRef.current = onApp;
   const grantedRef = useRef(grantedCapabilities);
   grantedRef.current = grantedCapabilities;
   const activePageRef = useRef(activePage);
@@ -154,6 +160,7 @@ const StudioWebContainerPreview: React.FC<{
           return;
         }
         handleRef.current = mounted;
+        onAppRef.current(mounted);
         if (gameEditorOpen.getState()) mounted.setActive(false);
         setBootStatus(null);
         mounted.setGrantedCapabilities(grantedRef.current as import('@softn/bundle-format/capabilities').Capability[]);
@@ -173,6 +180,7 @@ const StudioWebContainerPreview: React.FC<{
     return () => {
       cancelled = true;
       abortController.abort();
+      onAppRef.current(null);
       handleRef.current?.dispose();
       handleRef.current = null;
     };
@@ -242,6 +250,8 @@ export const DEVICE_WIDTHS: Record<DevicePreset, number> = {
 };
 
 const DEVICE_LABELS: Record<DevicePreset, string> = { desktop: 'Desktop', tablet: 'Tablet', mobile: 'Phone' };
+const FixDialog = React.lazy(() => import('../ai/FixDialog'));
+
 const DEVICE_GLYPHS: Record<DevicePreset, GlyphName> = { desktop: 'desktop', tablet: 'tablet', mobile: 'phone' };
 
 /**
@@ -485,6 +495,9 @@ export const VisualCanvas: React.FC<VisualCanvasProps> = ({ onStartBrief, onShow
   useEffect(() => onPreviewRestart(() => setRefreshKey((k) => k + 1)), []);
   const [isExpandedPreview, setIsExpandedPreview] = useState(false);
   const artifactsOnly = Boolean(onShowFiles);
+  const [toFix, setToFix] = useState<RequestTrace | null>(null);
+  const tools = useDeveloperTools(projectName || 'App', projectId, aiConnected && !artifactsOnly ? setToFix : undefined);
+  const { log: toolsLog, setApp: setToolsApp } = tools;
   const viewMode = useCanvasView((s) => s.mode);
   const previewOver = useCanvasView((s) => s.over);
   const [PreviewComponent, setPreviewComponent] =
@@ -754,9 +767,11 @@ export const VisualCanvas: React.FC<VisualCanvasProps> = ({ onStartBrief, onShow
       textFiles,
       binaryFiles,
       persistStorage: false,
-      onConsole: (_level, text) => {
+      onConsole: (level, text) => {
+        toolsLog.add(level, { text });
         queueMicrotask(() => useWorkspaceStore.getState().addConsoleOutput('[Backend] ' + text));
       },
+      onDatabases: (started) => setToolsApp(started?.diagnostics ?? null),
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [previewStoreHasEmbeddedBackend, previewAppId, backendFilesKey, refreshKey, previewDataResets]);
@@ -1054,9 +1069,11 @@ export const VisualCanvas: React.FC<VisualCanvasProps> = ({ onStartBrief, onShow
               theme={containerTheme}
               declaredPermissions={declaration.declared}
               grantedCapabilities={previewAllowed ? declaration.requested : NOTHING_GRANTED}
-              onConsole={(_level, text) => {
+              onConsole={(level, text) => {
+                toolsLog.add(level, { text });
                 logAppLine(text);
               }}
+              onApp={(app) => setToolsApp(app?.diagnostics ?? null)}
               onError={(err) => {
                 useWorkspaceStore.getState().addConsoleOutput(`[App] ${err.message}`);
                 notePreviewFault(projectId, { text: err.message, stopped: true });
@@ -1357,6 +1374,11 @@ export const VisualCanvas: React.FC<VisualCanvasProps> = ({ onStartBrief, onShow
                       <Glyph name={tool.glyph} />
                     </button>
                   ))}
+                  {showPreview && (
+                    <button type="button" className="wb-icon" aria-pressed={tools.open} title="Developer tools: the app’s requests, databases and console" aria-label="Developer tools" onClick={tools.toggle}>
+                      <Glyph name="logic" />
+                    </button>
+                  )}
                 </div>
                 </div>
               </div>
@@ -1405,7 +1427,12 @@ export const VisualCanvas: React.FC<VisualCanvasProps> = ({ onStartBrief, onShow
           </div>
         )}
       </div>
-
+      {showPreview && tools.panel}
+      {toFix && (
+        <React.Suspense fallback={null}>
+          <FixDialog request={toFix} log={toolsLog} versions={tools.app?.versions} onClose={() => setToFix(null)} />
+        </React.Suspense>
+      )}
     </div>
   );
 };

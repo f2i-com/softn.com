@@ -31,6 +31,9 @@ export interface ContainerPreviewRuntimeProps {
   declaredPermissions: PermissionConfig | null;
   grantedCapabilities: string[];
   onError?: (error: Error) => void;
+  /** For the developer panel: what it prints, and the app itself while it runs. */
+  onConsole?: (level: 'log' | 'info' | 'warn' | 'error', text: string) => void;
+  onApp?: (app: SoftNContainerHandle | null) => void;
 }
 
 export function ContainerPreviewRuntime({
@@ -41,6 +44,8 @@ export function ContainerPreviewRuntime({
   declaredPermissions,
   grantedCapabilities,
   onError,
+  onConsole,
+  onApp,
 }: ContainerPreviewRuntimeProps): React.ReactElement {
   const hostRef = useRef<HTMLDivElement>(null);
   const handleRef = useRef<SoftNContainerHandle | null>(null);
@@ -59,6 +64,8 @@ export function ContainerPreviewRuntime({
   themeRef.current = themeMode;
   const onErrorRef = useRef(onError);
   onErrorRef.current = onError;
+  const listenersRef = useRef({ onConsole, onApp });
+  listenersRef.current = { onConsole, onApp };
 
   const filesKey = JSON.stringify(
     Object.keys(files)
@@ -108,12 +115,18 @@ export function ContainerPreviewRuntime({
         onError: (err: Error) => {
           if (!cancelled && !ac.signal.aborted) onErrorRef.current?.(err);
         },
+        onConsole: (level, text) => {
+          // eslint-disable-next-line no-console -- the app's own printing, at the level it printed at
+          console[level]('[SoftN app]', text);
+          if (!cancelled) listenersRef.current.onConsole?.(level, text);
+        },
       });
       if (cancelled || ac.signal.aborted) {
         await Promise.resolve(handle.dispose()).catch(() => undefined);
         return;
       }
       handleRef.current = handle;
+      listenersRef.current.onApp?.(handle);
       disposeMounted = () => Promise.resolve(handle.dispose()).then(() => undefined, () => undefined);
       if (!activeRef.current) handle.setActive(false);
       handle.setGrantedCapabilities(grantedRef.current as Capability[]);
@@ -131,6 +144,7 @@ export function ContainerPreviewRuntime({
       cancelled = true;
       ac.abort();
       handleRef.current = null;
+      listenersRef.current.onApp?.(null);
       const teardown = disposeMounted ? disposeMounted() : mountRun.catch(() => undefined);
       prevDisposeRef.current = teardown.then(() => undefined, () => undefined);
     };

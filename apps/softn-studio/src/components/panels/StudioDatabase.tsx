@@ -8,23 +8,32 @@ import { useVFSStore } from '../../stores/vfsStore';
 import { databaseFiles, designDatabase, fieldKinds, typeName, type DatabaseTarget } from '../../lib/designDatabase';
 import { busyReason } from '../../lib/fileOps';
 import BackendEditor from '@softn/editor-shared/BackendEditor';
+import ApiEditor from '@softn/editor-shared/ApiEditor';
 import '../../styles/database.css';
 
 export function readStudioBackendFiles() { return databaseFiles(useVFSStore.getState().files); }
 
-export function applyStudioFiles(changes: Record<string, string>, label: string) {
+function readStudioBinaryFiles(): Record<string, Uint8Array> {
+  const files: Record<string, Uint8Array> = {};
+  for (const [path, { content }] of useVFSStore.getState().files) if (typeof content !== 'string') files[path] = content;
+  return files;
+}
+
+export function applyStudioFiles(changes: Record<string, string>, label: string, removed: string[] = []) {
   const busy = busyReason();
   if (busy) throw new Error(busy);
   const state = useVFSStore.getState();
-  state.applyTransaction(Object.entries(changes).map(([path, content]) => ({
-    op: state.files.has(path) ? 'update' : 'create', path, content,
-  })), 'user', undefined, label);
+  state.applyTransaction([
+    ...Object.entries(changes).map(([path, content]) => ({ op: state.files.has(path) ? 'update' as const : 'create' as const, path, content })),
+    ...removed.map((path) => ({ op: 'delete' as const, path })),
+  ], 'user', undefined, label);
 }
 
 /** `target` says where the table goes when the person has said so already; without it the dialog asks. */
-export default function StudioProjectTools({ tool, target, onClose, onCreated }: { tool: 'backend' | 'database'; target?: DatabaseTarget; onClose(): void; onCreated(path: string): void }) {
+export default function StudioProjectTools({ tool, target, onClose, onCreated }: { tool: 'backend' | 'database' | 'api'; target?: DatabaseTarget; onClose(): void; onCreated(path: string): void }) {
   const dialog = tool === 'backend'
     ? <BackendEditor readFiles={readStudioBackendFiles} applyFiles={changes => applyStudioFiles(changes, 'Updated FormLogic backend')} onClose={onClose} />
+    : tool === 'api' ? <ApiEditor readFiles={readStudioBackendFiles} readBinaryFiles={readStudioBinaryFiles} applyFiles={(changes, removed) => applyStudioFiles(changes, 'Changed the app’s tables and API', removed)} onClose={onClose} />
     : <StudioDatabase chosen={target} onClose={onClose} onCreated={onCreated} />;
   return createPortal(dialog, document.getElementById('root') ?? document.body);
 }

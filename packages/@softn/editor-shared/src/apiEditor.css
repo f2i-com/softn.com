@@ -1,0 +1,22 @@
+/* Tables and API: a row for each field, and what would change. */
+.sn-api-design { width: min(100%, 780px); }
+.sn-api-design .sn-api-table { min-width: 0; margin: 0 0 16px; padding: 12px 14px 14px; border: 1px solid var(--sn-edge); border-radius: 10px; }
+.sn-api-design .sn-api-table legend { padding: 0 6px; font-weight: 600; }
+.sn-api-design .sn-back-row { align-items: end; flex-wrap: wrap; }
+.sn-api-design .sn-back-row > label { display: grid; gap: 4px; font-size: 12px; font-weight: 600; }
+.sn-api-design .sn-back-row :is(input, select) { font-size: 14px; font-weight: 400; }
+.sn-api-design .sn-api-field { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) auto auto auto; align-items: center; gap: 8px 12px; margin: 10px 0; }
+.sn-api-design label > input[type='checkbox'] { width: 16px; height: 16px; min-height: 0; margin: 0; padding: 0; flex: none; }
+.sn-api-design .sn-api-field > label, .sn-api-design .sn-api-again { display: flex; align-items: center; gap: 6px; font-size: 13px; white-space: nowrap; }
+.sn-api-design .sn-api-again { margin-top: 12px; white-space: normal; }
+.sn-api-design .sn-api-body > p { margin-bottom: 14px; }
+.sn-api-design h3 { margin: 16px 0 6px; }
+.sn-api-design h3:first-child { margin-top: 0; }
+.sn-api-design .sn-api-results { max-height: none; margin: 0; padding: 0; overflow: visible; }
+.sn-api-design .sn-api-results code { overflow-wrap: anywhere; }
+.sn-api-design .sn-api-bad { margin: 0; color: var(--studio-error, var(--danger, #b42318)); font-weight: 600; }
+.sn-api-design pre { max-height: 220px; margin: 6px 0 0; padding: 10px 12px; overflow: auto; background: var(--sn-input); border: 1px solid var(--sn-edge); border-radius: 6px; font: 12px/1.55 var(--studio-mono, var(--mono, ui-monospace, monospace)); }
+@media (max-width: 620px) {
+  .sn-api-design .sn-api-field { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); padding-bottom: 10px; border-bottom: 1px solid var(--sn-edge); }
+  .sn-api-design .sn-api-field > button { justify-self: end; grid-column: 2; }
+}

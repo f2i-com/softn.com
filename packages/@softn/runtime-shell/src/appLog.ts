@@ -1,6 +1,11 @@
-import type { ScriptFault } from './scriptErrors';
+/** Something said, and where in the app when that is known. */
+export interface LogText {
+  text: string;
+  line?: number;
+  file?: string;
+}
 
-export interface LogEntry extends ScriptFault {
+export interface LogEntry extends LogText {
   id: number;
   level: 'log' | 'warn' | 'error';
   /** How often it was printed in a row. */
@@ -8,16 +13,16 @@ export interface LogEntry extends ScriptFault {
 }
 const maxEntries = 200, maxText = 4000;
 
-/** What a game printed in Play. A script can print in every frame, so keep the last
+/** What an app printed. A script can print in every frame, so keep the last
  * lines only and tell the page once per frame. */
-export class PlayLog {
+export class AppLog {
   private last: LogEntry[] = [];
   private shown: readonly LogEntry[] = [];
   private listeners = new Set<() => void>();
   private frame?: number;
   private next = 1;
 
-  add(level: string, { text, line, file }: ScriptFault) {
+  add(level: string, { text, line, file }: LogText) {
     const kind = level === 'error' || level === 'warn' ? level : 'log';
     if (text.length > maxText) text = text.slice(0, maxText) + '…';
     const previous = this.last[this.last.length - 1];

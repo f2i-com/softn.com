@@ -67,7 +67,7 @@ describe('"+ Add"', () => {
     mount();
     act(() => host.querySelector<HTMLButtonElement>('button[aria-label="Add to the project"]')!.click());
     const items = [...host.querySelectorAll('[role="menuitem"]')];
-    expect(items.map((item) => item.textContent)).toEqual(['Page', 'Code file', 'Picture or other file', 'Folder', 'Backend file', 'FormLogic tables and API']);
+    expect(items.map((item) => item.textContent)).toEqual(['Page', 'Code file', 'Picture or other file', 'Folder', 'Backend file', 'App tables and API', 'FormLogic tables and API']);
     for (const item of items) expect(item.querySelector('svg'), item.textContent!).not.toBeNull();
   });
 });

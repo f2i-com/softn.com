@@ -20,11 +20,12 @@ import { COMPONENTS_FOLDER, createComponentFile, pageFolderBeside } from '../../
 import { ASSETS_FOLDER, addAssetFiles, replaceAsset, replacedWords, replacementAccept } from '../../utils/addAssets';
 import { flushHeldPage, renameInProject, type RenameOutcome } from '../../utils/renameInProject';
 import { toast } from '../../stores/notificationStore';
-import { readBuilderBackendFiles, applyBuilderBackendFiles } from '../../utils/backendFiles';
+import { applyBuilderApiFiles, applyBuilderBackendFiles, readBuilderApiFiles, readBuilderBackendFiles, readBuilderBinaryFiles } from '../../utils/backendFiles';
 import { settingsFilesOf } from '../../utils/settingsFiles';
 import '../../styles/files.css';
 
 const BackendEditor = React.lazy(() => import('@softn/editor-shared/BackendEditor'));
+const ApiEditor = React.lazy(() => import('@softn/editor-shared/ApiEditor'));
 
 const styles: Record<string, React.CSSProperties> = {
   container: {
@@ -545,6 +546,7 @@ function FileGroup({ name, paths, open, onOpenChange, activePath, onSelect }: {
 
 export function FileNavigator({ onToggleDock, onFileOpened }: FileNavigatorProps) {
   const [backendFor, setBackendFor] = useState<string | null>(null);
+  const [apiFor, setApiFor] = useState<string | null>(null);
   const backendProject = useProjectStore(s => s.projectId);
   const {
     nodes,
@@ -1079,6 +1081,7 @@ export function FileNavigator({ onToggleDock, onFileOpened }: FileNavigatorProps
     { id: 'add-assets', label: 'Picture or other file', icon: <Glyph name="picture" />, onSelect: () => pickAssets(ASSETS_FOLDER) },
     { id: 'add-folder', label: 'Folder', icon: <Glyph name="folder" />, onSelect: () => handleQuickCreateStart('folder') },
     { id: 'add-backend-file', label: 'Backend file', icon: <Glyph name="server" />, group: true, onSelect: () => handleQuickCreateStart('backend') },
+    { id: 'edit-api', label: 'App tables and API', icon: <Glyph name="data" />, onSelect: () => setApiFor(backendProject) },
     { id: 'edit-backend', label: 'FormLogic tables and API', icon: <Glyph name="data" />, onSelect: () => setBackendFor(backendProject) },
   ];
   const extras: ExtraRowsProps = {
@@ -1093,6 +1096,9 @@ export function FileNavigator({ onToggleDock, onFileOpened }: FileNavigatorProps
 
   return (
     <div style={styles.container}>
+      {apiFor === backendProject && createPortal(<React.Suspense fallback={null}><ApiEditor
+        readFiles={readBuilderApiFiles} readBinaryFiles={readBuilderBinaryFiles} applyFiles={applyBuilderApiFiles} onClose={() => setApiFor(null)}
+      /></React.Suspense>, document.getElementById('root') ?? document.body)}
       {backendFor === backendProject && createPortal(<React.Suspense fallback={null}><BackendEditor
         readFiles={readBuilderBackendFiles} applyFiles={applyBuilderBackendFiles} onClose={() => setBackendFor(null)}
       /></React.Suspense>, document.getElementById('root') ?? document.body)}

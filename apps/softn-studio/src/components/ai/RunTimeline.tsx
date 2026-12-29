@@ -76,7 +76,7 @@ function formatTokens(n: number): string {
   return n >= 10_000 ? `${Math.round(n / 1000)}k` : n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n);
 }
 
-function DiffView({ diff }: { diff: LineDiff }) {
+export function DiffView({ diff }: { diff: LineDiff }) {
   return (
     <div className="st-run-diff">
       <div className="st-run-diff-head">

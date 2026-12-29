@@ -154,7 +154,7 @@ async function copyText(text: string): Promise<boolean> {
 
 /** `onHide` puts the panel away, where it stands beside the page. */
 export const FilesPanel: React.FC<{ onOpenFile?: () => void; onHide?: () => void }> = ({ onOpenFile, onHide }) => {
-  const [projectTool, setProjectTool] = useState<'backend' | 'database' | null>(null);
+  const [projectTool, setProjectTool] = useState<'backend' | 'database' | 'api' | null>(null);
   const files = useVFSStore((s) => s.files);
   const activeFilePath = useWorkspaceStore((s) => s.activeFilePath);
   const setActiveFilePath = useWorkspaceStore((s) => s.setActiveFilePath);
@@ -970,6 +970,7 @@ export const FilesPanel: React.FC<{ onOpenFile?: () => void; onHide?: () => void
     { id: 'backend', label: 'Backend file', icon: <Glyph name="server" />, group: true, disabled: off, onSelect: startBackendFile },
     ...(!onOpenFile && files.has('manifest.json') ? [
       { id: 'table', label: 'Table', icon: <Glyph name="data" />, disabled: off, onSelect: () => setProjectTool('database') },
+      { id: 'api', label: 'App tables and API', icon: <Glyph name="data" />, disabled: off, onSelect: () => setProjectTool('api') },
       { id: 'formlogic', label: 'FormLogic tables and API', icon: <Glyph name="data" />, disabled: off, onSelect: () => setProjectTool('backend') },
     ] : []),
   ];

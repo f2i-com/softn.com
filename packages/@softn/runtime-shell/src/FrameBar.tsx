@@ -37,6 +37,9 @@ interface FrameBarProps {
   onEdit?: (id: string) => void;
   /** The host's editor is open on this app: the menu offers to stop. */
   editing?: boolean;
+  /** Opens, or puts away, what a person who builds apps looks at one with (DeveloperPanel). */
+  onTools?: (id: string) => void;
+  toolsOpen?: boolean;
   /**
    * What Home is called and does. The runtime's bar goes back to the runtime
    * with the app still running; the site's play page has no runtime behind
@@ -245,6 +248,8 @@ export function FrameBar({
   goBack,
   onEdit,
   editing = false,
+  onTools,
+  toolsOpen = false,
   homeLabel = 'Runtime',
   homeTitle = 'Back to Runtime. The app keeps running.',
   closeTitle = 'Stop the app and go back to Runtime',
@@ -356,6 +361,12 @@ export function FrameBar({
                 <button type="button" role="menuitem" className="softn-frame-menu-item softn-frame-phone-only" onClick={() => { close(true); onHide(); }}>
                   Hide bar
                 </button>
+                {onTools && (
+                  <button type="button" role="menuitem" className="softn-frame-menu-item" onClick={() => { close(true); onTools(tab.id); }}>
+                    {toolsOpen ? 'Close developer tools' : 'Developer tools'}
+                    {!toolsOpen && <small>Its requests, databases and console, for people who build apps</small>}
+                  </button>
+                )}
                 {!slug && onPublish && (
                   <div className="softn-frame-menu-note">
                     <button type="button" role="menuitem" onClick={() => { close(); onPublish(tab.id); }}>Publish it</button> to share it with a link.

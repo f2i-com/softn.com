@@ -6,7 +6,8 @@ import { gameBuilder } from './gameBuilder';
 import { playProblems } from './projectChecks';
 import { previewGraphics } from './previewGraphics';
 import { PlayConsole, type ConsoleTab } from './PlayConsole';
-import { PlayLog } from './playLog';
+import type { ContainerDiagnostics } from '@softn/container';
+import { AppLog } from '@softn/runtime-shell/appLog';
 import { starterCode } from './projectFile';
 import { PreviewId, previewStorage } from './projectState';
 import { ScreenError, screensLine, screensScript } from '@softn/editor-shared/gameScreens';
@@ -57,9 +58,10 @@ export function Player({ project, debug, onRenderer, temporary, paused = false, 
   const target = useRef<HTMLDivElement>(null);
   const previewId = useContext(PreviewId);
   const [failure, setFailure] = useState<ScriptFault>();
-  const [log] = useState(() => new PlayLog());
+  const [log] = useState(() => new AppLog());
   const [pane, setPane] = useState<ConsoleTab>();
   const [frames, setFrames] = useState('');
+  const [app, setApp] = useState<ContainerDiagnostics | null>(null);
   const measure = useRef<(on: boolean) => void>();
   const [loading, setLoading] = useState(true);
   const [phase,setPhase]=useState('Starting ZIPP…');
@@ -165,6 +167,7 @@ export function Player({ project, debug, onRenderer, temporary, paused = false, 
       if (signal.aborted) handle.dispose();
       else {
         root = handle.shadowRoot;
+        setApp(handle.diagnostics ?? null);
         let timer: number | undefined;
         const updateRenderer = () => {
           const api=handle.shadowRoot.getElementById('view')?.getAttribute('data-game-renderer');
@@ -254,7 +257,7 @@ export function Player({ project, debug, onRenderer, temporary, paused = false, 
     }
     // The container has already reported what stopped the script.
     start().catch(error => { if (!told) fail(error); });
-    return () => { controller.abort(); setActive.current = undefined; dispose?.(); };
+    return () => { controller.abort(); setApp(null); setActive.current = undefined; dispose?.(); };
   }, [project, debug, onRenderer, previewId, temporary, log, escape]);
 
   function choose(tab?: ConsoleTab) {
@@ -273,6 +276,6 @@ export function Player({ project, debug, onRenderer, temporary, paused = false, 
         <button className="play" onClick={resume}><Play fill="currentColor"/>Resume</button>
       </div>}
     </div>
-    {!debug && <PlayConsole log={log} tab={pane} choose={choose} frames={frames} file={'game.' + language} openLine={openScript}/>}
+    {!debug && <PlayConsole log={log} tab={pane} choose={choose} frames={frames} file={'game.' + language} openLine={openScript} name={project.name} app={app}/>}
   </div>;
 }

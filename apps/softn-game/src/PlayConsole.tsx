@@ -1,19 +1,25 @@
-import { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from 'react';
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useSyncExternalStore } from 'react';
 import { ChevronDown, ChevronUp, CircleAlert, Trash2, TriangleAlert } from 'lucide-react';
-import type { PlayLog } from './playLog';
+import type { ContainerDiagnostics } from '@softn/container';
+import type { AppLog } from '@softn/runtime-shell/appLog';
 import './playConsole.css';
 
-export type ConsoleTab = 'console' | 'frames';
+const DeveloperPanel = lazy(() => import('@softn/runtime-shell/DeveloperPanel'));
+
+export type ConsoleTab = 'console' | 'frames' | 'developer';
 
 /** What the game prints, and how fast it runs, under the running game. */
-export function PlayConsole({ log, tab, choose, frames, file, openLine }: {
-  log: PlayLog;
+export function PlayConsole({ log, tab, choose, frames, file, openLine, name = 'Game', app = null }: {
+  log: AppLog;
   /** Undefined while folded. */
   tab?: ConsoleTab;
   choose: (tab?: ConsoleTab) => void;
   frames: string;
   file: string;
   openLine?: (line: number, text: string, file?: string) => void;
+  /** For the developer tools: the game's name, and the game while it runs. */
+  name?: string;
+  app?: ContainerDiagnostics | null;
 }) {
   const entries = useSyncExternalStore(log.subscribe, log.entries);
   const list = useRef<HTMLOListElement>(null);
@@ -32,6 +38,7 @@ export function PlayConsole({ log, tab, choose, frames, file, openLine }: {
     <div className="play-tabs">
       {heading('console', 'Console')}
       {heading('frames', 'Frame times')}
+      {heading('developer', 'Developer tools')}
       <span/>
       {tab === 'console' && entries.length > 0 &&
         <button className="icon" title="Clear console" onClick={() => log.clear()}><Trash2/></button>}
@@ -39,7 +46,7 @@ export function PlayConsole({ log, tab, choose, frames, file, openLine }: {
         {tab ? <ChevronDown/> : <ChevronUp/>}</button>
     </div>
     {tab && <div id="play-pane">
-      {tab === 'frames' ? <pre className="frame-times" tabIndex={0}>{frames || 'Measuring frames…'}</pre> :
+      {tab === 'developer' ? <Suspense fallback={null}><DeveloperPanel name={name} app={app} inside/></Suspense> : tab === 'frames' ? <pre className="frame-times" tabIndex={0}>{frames || 'Measuring frames…'}</pre> :
         entries.length ? <ol ref={list} tabIndex={0} aria-label="Messages" onScroll={e => {
           const { scrollTop, scrollHeight, clientHeight } = e.currentTarget;
           following.current = scrollHeight - scrollTop - clientHeight < 24;

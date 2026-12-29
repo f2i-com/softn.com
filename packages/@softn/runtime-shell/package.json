@@ -29,6 +29,11 @@
     "./singleContainerHost": "./src/singleContainerHost.ts",
     "./WebContainerView": "./src/WebContainerView.tsx",
     "./DatabaseNotice": "./src/DatabaseNotice.tsx",
+    "./DeveloperPanel": "./src/DeveloperPanel.tsx",
+    "./useDeveloperTools": "./src/useDeveloperTools.tsx",
+    "./appLog": "./src/appLog.ts",
+    "./developerReport": "./src/developerReport.ts",
+    "./requestTests": "./src/requestTests.ts",
     "./ClassicPreviewRenderer": "./src/ClassicPreviewRenderer.tsx",
     "./uiBackendBridge": "./src/uiBackendBridge.ts",
     "./package.json": "./package.json"

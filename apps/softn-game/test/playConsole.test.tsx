@@ -3,7 +3,7 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PlayConsole } from '../src/PlayConsole';
-import { PlayLog } from '../src/playLog';
+import { AppLog } from '@softn/runtime-shell/appLog';
 import { locateError } from '../src/scriptErrors';
 
 afterEach(() => vi.unstubAllGlobals());
@@ -47,7 +47,7 @@ describe('the console', () => {
     return () => { for (const run of waiting.splice(0)) run(); };
   }
   it('keeps the last 200 lines of a script that prints all the time, and tells the page once', () => {
-    const next = frames(), log = new PlayLog(), told = vi.fn();
+    const next = frames(), log = new AppLog(), told = vi.fn();
     log.subscribe(told);
     for (let i = 0; i < 10000; i++) log.add('log', { text: 'line ' + i });
     expect(told).not.toHaveBeenCalled();
@@ -63,7 +63,7 @@ describe('the console', () => {
   });
   it('shows text as text and leads to the line', async () => {
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
-    const next = frames(), log = new PlayLog(), host = document.createElement('div'), root = createRoot(host), open = vi.fn();
+    const next = frames(), log = new AppLog(), host = document.createElement('div'), root = createRoot(host), open = vi.fn();
     const show = (tab?: 'console') => act(async () => root.render(<PlayConsole log={log} tab={tab} choose={() => {}} frames="" file="game.js" openLine={open}/>));
     await show('console');
     expect(host.textContent).toContain('Nothing yet');
