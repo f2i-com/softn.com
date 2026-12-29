@@ -69,20 +69,16 @@ async function game(name, [second, x, y, width]) {
 for (const [name, how] of Object.entries(games)) if (wanted(name)) await game(name, how);
 
 if (wanted('studio')) {
-  // The scene Game Studio opens with, and an example from its menu.
-  for (const [example, file] of [[null, 'game-studio'], ['Skyport', 'game-studio-skyport']]) {
-    const page = await open({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1.5, colorScheme: 'dark' });
-    await page.goto(`${origin}/game/`);
-    await page.locator('button.node').first().waitFor({ timeout: 60_000 });
-    if (example) {
-      await page.getByRole('button', { name: 'Project menu', exact: true }).click();
-      await page.getByRole('button', { name: `Load ${example}`, exact: true }).click();
-    }
-    await page.waitForTimeout(8000);
-    await page.screenshot({ path: `${output}/${file}.jpg`, type: 'jpeg', quality: 86, animations: 'disabled' });
-    await page.context().close();
-    console.log('Captured', file);
-  }
+  const page = await open({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1.5, colorScheme: 'dark' });
+  await page.goto(`${origin}/game/`);
+  await page.locator('button.node').first().waitFor({ timeout: 60_000 });
+  await page.getByRole('button', { name: 'Project menu', exact: true }).click();
+  await page.getByRole('button', { name: 'Load Skyport', exact: true }).click();
+  // The pictures on the shelf are drawn one after another.
+  await page.waitForTimeout(12_000);
+  await page.screenshot({ path: `${output}/game-studio-skyport.jpg`, type: 'jpeg', quality: 86, animations: 'disabled' });
+  await page.context().close();
+  console.log('Captured game-studio-skyport');
 }
 
 await browser.close();

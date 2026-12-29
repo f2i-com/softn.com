@@ -12,8 +12,7 @@ the part that moves.
 | Asset | Pixels | View |
 | :---- | :----- | :--- |
 | `game-offshore.jpg`, `game-snowcap-sprint.jpg`, `game-dune-rally.jpg`, `game-skyport.jpg`, `game-tilt-garden.jpg`, `game-motor-works.jpg`, `game-cargo-drop.jpg` | 1120 × 630 | A frame of the game, packed as it is for the website. |
-| `game-studio.jpg` | 2160 × 1350 | Game Studio with Maple Shrine, the scene it opens with. |
-| `game-studio-skyport.jpg` | 2160 × 1350 | Game Studio with Skyport from its examples. |
+| `game-studio-skyport.jpg` | 2160 × 1350 | Game Studio with Skyport from its examples, and what the game is made of on the shelf below. |
 
 Reproduce with a build that has the examples in it. The games are drawn on the graphics
 card, and the script takes the frames at fixed seconds, so no two runs give quite the same:
