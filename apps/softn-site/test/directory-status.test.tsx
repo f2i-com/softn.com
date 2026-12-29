@@ -1,12 +1,11 @@
 /**
  * The front page when one directory request fails and the others do not.
  *
- * Categories, the featured shelf and the list are three requests. The page
- * used to treat a failed categories request as "the directory is down" and
- * skip the list, so an optional taxonomy endpoint could make a working
- * directory look empty. Pinned here: the apps and their Play links are shown
- * whatever the categories did; a failed list has its own retry; a
- * recovered endpoint does not need a reload.
+ * Categories and the featured shelf are two requests. The page used to treat a
+ * failed categories request as "the directory is down" and skip the apps, so an
+ * optional taxonomy endpoint could make a working directory look empty. Pinned
+ * here: the apps and their Play links are shown whatever the categories did,
+ * and a shelf that could not be had is the last one this browser saw.
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -93,7 +92,7 @@ afterEach(() => {
 
 describe('the front page with the categories request failed', () => {
   it('still asks for and shows the apps, with their Play links', async () => {
-    listApps.mockImplementation(async (params: { sort?: string }) => page(params.sort === 'runs' ? [] : [card('notes'), card('snake')]));
+    listApps.mockImplementation(async (params: { sort?: string }) => page(params.sort === 'runs' ? [card('notes'), card('snake'), card('pocket')] : []));
     mount({ categoriesError: 'The directory answered 500.' });
     await settle();
 
@@ -101,33 +100,10 @@ describe('the front page with the categories request failed', () => {
     expect(container.textContent).toContain('Notes');
     expect(container.textContent).toContain('Snake');
     const plays = [...container.querySelectorAll('#directory a[aria-label^="Play "]')];
-    expect(plays.length).toBe(2);
+    expect(plays.length).toBe(3);
     // Without the categories the cards only go without their labels: there is nothing here to press for them.
     expect(container.textContent).not.toContain('Categories could not be loaded');
     expect(container.textContent).not.toContain('The directory is not answering');
-  });
-});
-
-describe('the front page with only the list failed', () => {
-  it('shows the list failure with its own retry, and recovers without a reload', async () => {
-    let listFails = true;
-    listApps.mockImplementation(async (params: { sort?: string }) => {
-      if (params.sort === 'runs') return page([]);
-      if (listFails) throw new Error('The directory answered 503.');
-      return page([card('notes')]);
-    });
-    mount({ categoriesError: null });
-    await settle();
-    expect(container.textContent).toContain('This list could not be loaded');
-    expect(container.textContent).not.toContain('Categories could not be loaded');
-
-    listFails = false;
-    const retry = [...container.querySelectorAll('button')].find((b) => b.textContent === 'Retry');
-    expect(retry).toBeDefined();
-    act(() => retry!.click());
-    await settle();
-    expect(container.textContent).toContain('Notes');
-    expect(container.textContent).not.toContain('could not be loaded');
   });
 });
 
@@ -142,14 +118,14 @@ describe('the featured shelf during an outage', () => {
     await settle();
     const shelf = container.querySelector('.hero-shelf');
     expect(shelf?.textContent).toContain('Pocket');
-    expect(shelf?.textContent).toContain('This shelf is as it was on');
+    expect(shelf?.textContent).toMatch(/not answering right now\. These apps are as they were on .*2026/);
   });
 
   it('remembers a live shelf and shows it unmarked', async () => {
     listApps.mockImplementation(async (params: { sort?: string }) => page(params.sort === 'runs' ? [card('pocket'), card('notes'), card('snake'), card('doom')] : []));
     mount({ categoriesError: null });
     await settle();
-    expect(container.querySelector('.hero-shelf')?.textContent).not.toContain('as it was on');
+    expect(container.querySelector('.hero-shelf')?.textContent).not.toContain('as they were on');
     expect(recallFeatured()?.items.map((a) => a.slug)).toContain('pocket');
   });
 

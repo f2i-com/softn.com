@@ -48,7 +48,7 @@ test('each starter runs, and opens to be changed, from the same shipped app', as
 });
 
 test.describe('landing workspace and the Fieldnotes teaching app', () => {
-  test('the hero is the box to make an app and the apps to play, and the steps start with opening one', async ({ page }, testInfo) => {
+  test('the hero is the apps to play, the box to make one is under it, and the steps start with opening one', async ({ page }, testInfo) => {
     const log = watchConsole(page, testInfo);
     try {
       await page.goto('/');
@@ -56,10 +56,12 @@ test.describe('landing workspace and the Fieldnotes teaching app', () => {
       const hero = page.locator('#top');
       await expect(hero.getByRole('link', { name: 'Browse apps', exact: true })).toHaveAttribute('href', '/apps');
       await expect(hero.getByRole('button', { name: 'Open a file', exact: true })).toBeVisible();
-      const make = hero.getByRole('link', { name: 'Build it', exact: true });
+      await hero.getByRole('link', { name: 'Make your own', exact: true }).click();
+      const create = page.locator('#create');
+      const make = create.getByRole('link', { name: 'Build it', exact: true });
       await expect(make).toBeInViewport({ ratio: 1 });
       // What is typed goes along to Agent.
-      await hero.getByRole('textbox', { name: 'What do you want to make?' }).fill('A tide table');
+      await create.getByRole('textbox', { name: 'What do you want to make?' }).fill('A tide table');
       await expect(make).toHaveAttribute('href', /^\/studio\/#/);
       // The directory's featured shelf is the hero's picture: the deployment seeds it from the shipped examples.
       const cards = hero.locator('.featured-link');
@@ -76,7 +78,7 @@ test.describe('landing workspace and the Fieldnotes teaching app', () => {
       const steps = how.locator('.how-steps li');
       await expect(steps.getByRole('heading')).toHaveText(['Open an app', 'Change it', 'Share it as one file']);
       await expect(steps.first().getByRole('link', { name: 'Apps', exact: true })).toHaveAttribute('href', '/apps');
-      await expect(page.locator('#why li')).toHaveCount(3);
+      await expect(page.locator('#why')).toContainText('Every app runs in a sandbox.');
       // Old addresses of parts that have moved or been folded together still land on something.
       for (const id of ['create', 'idea', 'try-it', 'offline-examples', 'games', 'directory', 'why', 'flash-showcase', 'office-bi-showcase', 'native-apps-showcase']) {
         await page.goto('/#' + id);

@@ -10,7 +10,9 @@ vi.mock('../src/lib/api', async () => ({
   listApps: (...args: unknown[]) => listApps(...args),
 }));
 import { Featured } from '../src/components/directory/AppCard';
-import { shelfAhead, useFeaturedShelf } from '../src/components/directory/featured';
+import { listApps as ask } from '../src/lib/api';
+import { SHELF, shelfAhead, useFeaturedShelf } from '../src/components/directory/featured';
+import { SHELF_URL } from '../src/prerender';
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -57,6 +59,14 @@ it('the shelf asked for ahead is the one the page draws, and its first picture i
   // Only the first: a page come back to asks for the shelf as it is now.
   await act(async () => root.render(<Shelf key="again" />));
   expect(listApps).toHaveBeenCalledTimes(2);
+});
+
+it('asks at the address the page is sent with', async () => {
+  const { listApps: real } = await vi.importActual<{ listApps: typeof ask }>('../src/lib/api');
+  const fetched = vi.fn(async (_url: string) => new Response(JSON.stringify({ ok: true, apps: [], page: 1, perPage: 12, total: 0, pages: 1, sort: 'runs' })));
+  vi.stubGlobal('fetch', fetched);
+  await real(SHELF);
+  expect(fetched.mock.calls.map(([url]) => url)).toEqual([SHELF_URL]);
 });
 
 it('fetches no picture for a shelf that is not drawn, and a directory that is down is not an error of its own', async () => {

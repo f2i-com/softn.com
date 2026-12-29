@@ -11,7 +11,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ideaFromHash } from '@softn/bundle-format/links';
 import { fillHome } from '../../../scripts/build/prerender-home.mjs';
 import App from '../src/App';
-import { renderHome } from '../src/prerender';
+import { renderHome, SHELF_URL } from '../src/prerender';
 
 const PAGE = '<!DOCTYPE html>\n<html lang="en">\n<head></head><body>\n<div id="root"><!--softn:ssr-->\n  <main id="boot">words</main>\n<!--/softn:ssr--></div></body></html>';
 
@@ -20,7 +20,7 @@ const errors: unknown[] = [];
 
 /** The page as the browser has it before the script runs. */
 function arrive(): HTMLElement {
-  const sent = new DOMParser().parseFromString(fillHome(PAGE, renderHome()), 'text/html');
+  const sent = new DOMParser().parseFromString(fillHome(PAGE, renderHome(), SHELF_URL), 'text/html');
   document.body.replaceChildren(...sent.body.childNodes);
   return document.getElementById('root')!;
 }
@@ -52,7 +52,7 @@ afterEach(() => {
 it('has the whole page in what is sent, first screen first', () => {
   arrive();
   expect(document.querySelector('h1')?.textContent?.replace(/\s+/g, ' ')).toBe('Open an app. Change it. Share it as one file.');
-  expect([...document.querySelectorAll('#main > .band')].map((band) => band.id)).toEqual(['offline-examples', 'games', 'directory', 'how', 'formats', 'developers', 'faq']);
+  expect([...document.querySelectorAll('#main > .band')].map((band) => band.id)).toEqual(['create', 'games', 'how', 'formats', 'developers', 'faq']);
   // Room for the shelf, which waits for the directory.
   expect(document.querySelectorAll('.hero-shelf .featured-skeleton')).toHaveLength(5);
   expect(document.getElementById('boot')).not.toBeNull();

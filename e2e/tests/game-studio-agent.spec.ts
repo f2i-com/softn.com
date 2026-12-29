@@ -69,7 +69,7 @@ test('the home page’s game brief lets Agent playtest a game and run it in the 
   ]);
   const click = (name: string) => page.getByRole('button', { name, exact: true }).first().click();
   await page.goto('/#games');
-  await page.getByRole('link', { name: 'Make a game with AI' }).click();
+  await page.getByRole('link', { name: 'Start a new game', exact: true }).click();
   await page.locator('#brief-description').fill('Move forward to collect four coins. Save the best score.');
   await openBriefFold(page);
   await page.locator('#brief-app-name').fill('Fox Trail');

@@ -134,7 +134,7 @@ describe('the remembered shelf', () => {
     }
     const shelf = container.querySelector('.hero-shelf');
     expect(shelf?.textContent).toContain('Pocket');
-    expect(shelf?.textContent).toContain('This shelf is as it was on');
+    expect(shelf?.textContent).toContain('These apps are as they were on');
     const pages = [...shelf!.querySelectorAll('a.featured-link')].map((a) => a.getAttribute('href'));
     expect(pages.length).toBeGreaterThanOrEqual(3);
     expect(pages.every((href) => /^\/app\/(pocket|notes|snake)$/.test(href ?? ''))).toBe(true);

@@ -3,9 +3,13 @@ import { CHANGE_WAYS, type ChangeWay } from '@softn/runtime-shell/changeWays';
 
 /**
  * "Change it" on a card of the front page: the ways Runtime offers for an open app, as links, so
- * they work in the page as the build draws it, before any script has run.
+ * they work in the page as the build draws it, before any script has run. Under them the files to keep.
  */
-export function ChangeMenu({ name, links }: { name: string; links: ReadonlyArray<readonly [ChangeWay, string]> }) {
+export function ChangeMenu({ name, links, files = [] }: {
+  name: string;
+  links: ReadonlyArray<readonly [ChangeWay, string]>;
+  files?: ReadonlyArray<{ label: string; note: string; href: string }>;
+}) {
   const menu = useRef<HTMLDetailsElement>(null);
   useEffect(() => {
     const outside = (event: Event) => {
@@ -30,6 +34,9 @@ export function ChangeMenu({ name, links }: { name: string; links: ReadonlyArray
       <ul onClick={() => { if (menu.current) menu.current.open = false; }}>
         {links.map(([way, href]) => (
           <li key={way}><a href={href}>{CHANGE_WAYS[way].label}<small>{CHANGE_WAYS[way].note}</small></a></li>
+        ))}
+        {files.map(({ label, note, href }) => (
+          <li key={href}><a href={href} download={href.slice(href.lastIndexOf('/') + 1)}>{label}<small>{note}</small></a></li>
         ))}
       </ul>
     </details>

@@ -285,7 +285,7 @@ test('the front page the build draws leaves nothing of itself in the other pages
   servers.push(s);
   const source = fs.readFileSync(new URL('../../softn-site/index.html', import.meta.url), 'utf8');
   const front = '<a class="skip-link" href="#main">Skip to content</a><main id="main"><h1>FRONT PAGE</h1></main>'.concat('<p>FRONT PAGE</p>'.repeat(2000));
-  fs.writeFileSync(path.join(s.root, 'index.html'), fillHome(source, front));
+  fs.writeFileSync(path.join(s.root, 'index.html'), fillHome(source, front, '/api/apps?sort=runs'));
   for (const [address, title] of [['/runtimes', 'Open Flash, Excel, Access, .NET and Android files — SoftN'], ['/publish', 'Publish an app'], ['/apps', '']]) {
     const res = await fetch(s.base + address);
     assert.equal(res.status, 200, address);

@@ -34,8 +34,8 @@ const KINDS: ReadonlyArray<{ id: MakeKind; label: string }> = [
 export interface MakeBoxProps {
   /** The field's id, for the label and for links to the box. */
   id: string;
-  /** The question is the page's own heading. */
-  heading?: boolean;
+  /** The question is the page's own heading, or with 2 that of a section of it. */
+  heading?: boolean | 2;
   /**
    * What the box holds, where the page keeps it. Left out, the field and the choice belong to the
    * browser: a page that is sent as HTML must still have, after its script arrives, what somebody
@@ -143,10 +143,11 @@ export function MakeBox({ id, heading = false, idea, onIdea, href, onBuild, onMo
   // With a button, Enter on the choice builds as well. A link needs no form, and one would send the
   // page to itself if it were used before the script is there.
   const Box = href === undefined ? 'form' : 'div';
+  const Heading = heading === 2 ? 'h2' : 'h1';
 
   return (
     <Box className="softn-make" onSubmit={href === undefined ? press : undefined}>
-      {heading ? <h1 className="softn-make-heading">{question}</h1> : <p className="softn-make-label">{question}</p>}
+      {heading ? <Heading className="softn-make-heading">{question}</Heading> : <p className="softn-make-label">{question}</p>}
       <div className="softn-make-field">
         <Bracket side="left" />
         <textarea

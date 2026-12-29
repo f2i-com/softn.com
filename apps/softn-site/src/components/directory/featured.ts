@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
-import { listApps, type AppCard as AppCardData } from '../../lib/api';
-import { chooseShelf, fetchLeadPicture } from './AppCard';
+import { listApps, type AppCard as AppCardData, type ListParams } from '../../lib/api';
+import { CHOSEN, chooseShelf, fetchLeadPicture } from './AppCard';
 
 /**
  * The featured shelf, as it was the last time the directory answered.
@@ -73,7 +73,10 @@ export function recallFeatured(): RememberedFeatured | null {
   }
 }
 
-const askForShelf = (signal?: AbortSignal): Promise<AppCardData[]> => listApps({ sort: 'runs', perPage: 48 }, signal).then((r) => chooseShelf(r.items));
+/** The apps chosen by hand, and the most played after them for a directory that does not have those. The build asks for them with the page (scripts/build/prerender-home.mjs). */
+export const SHELF: ListParams = { sort: 'runs', perPage: 12, first: CHOSEN.map(({ slug }) => slug) };
+
+const askForShelf = (signal?: AbortSignal): Promise<AppCardData[]> => listApps(SHELF, signal).then((r) => chooseShelf(r.items));
 
 let ahead: Promise<AppCardData[]> | undefined;
 
@@ -91,20 +94,24 @@ export function shelfAhead(): (longest: number) => Promise<void> {
 }
 
 /**
- * The featured shelf, put together by `chooseShelf` from the most played apps: as many as the directory gives at
- * once, so that the ones chosen by hand are among them.
+ * The featured shelf, put together by `chooseShelf`.
  * `featured` is null until the directory has answered. With `remember`, a
  * shelf that loads is kept in this browser and, when the directory cannot
  * answer, the last one kept stands in, with `seenAt` saying when it was
- * fetched; without it a failure is an empty shelf. Nothing is asked for
- * while `enabled` is false, and the shelf already shown stays as it is.
+ * fetched; without it, or with nothing kept, a failure is an empty shelf and
+ * `failed` says so. `retry` asks again. Nothing is asked for while `enabled`
+ * is false, and the shelf already shown stays as it is.
  */
 export function useFeaturedShelf({ enabled = true, remember = false }: { enabled?: boolean; remember?: boolean } = {}): {
   featured: AppCardData[] | null;
   seenAt: number | null;
+  failed: boolean;
+  retry: () => void;
 } {
   const [featured, setFeatured] = useState<AppCardData[] | null>(null);
   const [seenAt, setSeenAt] = useState<number | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     if (!enabled) return undefined;
     const ac = new AbortController();
@@ -115,6 +122,7 @@ export function useFeaturedShelf({ enabled = true, remember = false }: { enabled
         if (ac.signal.aborted) return;
         setFeatured(picked);
         setSeenAt(null);
+        setFailed(false);
         if (remember && picked.length > 0) rememberFeatured(picked);
       })
       .catch(() => {
@@ -122,8 +130,9 @@ export function useFeaturedShelf({ enabled = true, remember = false }: { enabled
         const remembered = remember ? recallFeatured() : null;
         setFeatured(remembered ? remembered.items : []);
         setSeenAt(remembered ? remembered.at : null);
+        setFailed(true);
       });
     return () => ac.abort();
-  }, [enabled, remember]);
-  return { featured, seenAt };
+  }, [enabled, remember, attempt]);
+  return { featured, seenAt, failed, retry: () => setAttempt((n) => n + 1) };
 }

@@ -38,8 +38,8 @@ async function renderHome() {
       ssr: { noExternal: true },
       build: { ssr: 'src/prerender.tsx', outDir: out, emptyOutDir: true, copyPublicDir: false, target: 'node20', minify: false },
     });
-    const { renderHome: render } = await import(pathToFileURL(path.join(out, fs.readdirSync(out).find((name) => /^prerender\.m?js$/.test(name)))).href);
-    return render();
+    const { renderHome: render, SHELF_URL } = await import(pathToFileURL(path.join(out, fs.readdirSync(out).find((name) => /^prerender\.m?js$/.test(name)))).href);
+    return { markup: render(), shelf: SHELF_URL };
   } finally {
     fs.rmSync(out, { recursive: true, force: true });
   }
@@ -49,10 +49,13 @@ async function renderHome() {
  * The first thing the page asks the directory for: the shelf on the first screen. Asked for with the page itself, it
  * is there when the script is, and the shelf's first picture can start. The API leaves it out of its other pages.
  */
-const SHELF = '<link rel="preload" data-softn-home as="fetch" crossorigin href="/api/apps?sort=runs&amp;perPage=48" />';
+const preload = (shelf) => `<link rel="preload" data-softn-home as="fetch" crossorigin href="${shelf.replaceAll('&', '&amp;')}" />`;
 
-/** Puts `markup` into the page. Throws where the page, or the markup, is not what React and the API will look for. */
-export function fillHome(html, markup) {
+/**
+ * Puts `markup` into the page, and the address `shelf` to be asked for with it. Throws where the page, or the markup,
+ * is not what React and the API will look for.
+ */
+export function fillHome(html, markup, shelf) {
   if (!SLOT.test(html)) throw new Error('index.html has no <!--softn:ssr--> for the front page to stand in');
   if (/<!--\/?softn:ssr-->/.test(markup)) throw new Error('The front page contains the comment that ends it');
   // `boot` says that no script has drawn the page yet, for the notice that takes its place if none can
@@ -63,7 +66,7 @@ export function fillHome(html, markup) {
     // Nothing but the markup: React counts a space here as something it did not draw.
     .replace(/(<div id="root">)\s*<!--softn:ssr-->[\s\S]*?<!--\/softn:ssr-->\s*(<\/div>)/, (_, open, close) => `${open}<!--softn:ssr-->${marked}<!--/softn:ssr-->${close}`)
     .replace(/\s*<link rel="preload" data-softn-home[^>]*>/, '')
-    .replace('</head>', () => `  ${SHELF}\n  </head>`)
+    .replace('</head>', () => `  ${preload(shelf)}\n  </head>`)
     .replace(/<html(?: data-softn-prerendered)?\b/, '<html data-softn-prerendered');
 }
 
@@ -78,12 +81,12 @@ export function builtFiles(markup, base) {
  */
 export async function prerenderHome(siteDist, assets = path.join(siteDist, 'assets')) {
   const file = path.join(siteDist, 'index.html');
-  const markup = await renderHome();
+  const { markup, shelf } = await renderHome();
   const base = sharedAssetsBase() ?? '/assets/';
   const named = builtFiles(markup, base);
   const missing = named.filter((url) => !fs.existsSync(path.join(assets, url.slice(base.length))));
   if (named.length === 0 || missing.length > 0) throw new Error(`The front page asks for files the site was not built with: ${missing.join(', ') || 'none found'}`);
-  const html = fillHome(fs.readFileSync(file, 'utf8'), markup);
+  const html = fillHome(fs.readFileSync(file, 'utf8'), markup, shelf);
   fs.writeFileSync(file, html);
   console.log(`The front page is in index.html: ${(markup.length / 1024).toFixed(0)} KB of markup, ${named.length} of the site's pictures named`);
 }

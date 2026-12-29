@@ -78,7 +78,7 @@ const FAQ: Array<{ q: string; a: ReactNode }> = [
 export function HomeFaq() {
   return (
     <section className="band" id="faq" aria-labelledby="faq-heading">
-      <div className="wrap faq-layout">
+      <div className="wrap split">
         <h2 className="band-title" id="faq-heading">Questions</h2>
         <div className="faq-list">
           {FAQ.map(({ q, a }) => (

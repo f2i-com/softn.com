@@ -21,8 +21,8 @@ export function Formats() {
     <section className="band" id="formats" aria-labelledby="formats-heading">
       <div className="wrap">
         <div className="band-head">
-          <h2 className="band-title" id="formats-heading">Also runs older and other formats</h2>
-          <p className="band-sub">These open in the browser too, in the same sandbox.</p>
+          <h2 className="band-title" id="formats-heading">Runs older files too</h2>
+          <p className="band-sub">Flash, Office, Windows and Android files open in the browser, in the same sandbox.</p>
         </div>
         <ul className="formats">
           {FORMATS.map(({ id, picture, name, line, href }) => (

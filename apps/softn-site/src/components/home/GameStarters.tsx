@@ -11,9 +11,8 @@ import { PlayGlyph } from '../glyphs';
 const stills = import.meta.glob<string>('../../previews/*.webp', { eager: true, import: 'default', query: '?url' });
 const clips = import.meta.glob<string>('../../previews/*.mp4', { eager: true, import: 'default', query: '?url' });
 
-/** The game's picture, which plays it. */
-export function GamePoster({ file, name, runtime, enabled = false }: { file: string; name: string; runtime: string; enabled?: boolean }) {
-  const { stageRef, visible } = useDemoVisibility();
+/** The game's picture, which plays it. With `moving`, its footage runs over the still. */
+export function GamePoster({ file, name, runtime, moving = false }: { file: string; name: string; runtime: string; moving?: boolean }) {
   const video = useRef<HTMLVideoElement>(null);
   const [showClip, setShowClip] = useState(false);
   const clip = clips['../../previews/' + file + '.mp4'];
@@ -21,66 +20,82 @@ export function GamePoster({ file, name, runtime, enabled = false }: { file: str
   const { waiting, img } = usePicture(still);
   useEffect(() => {
     const player = video.current;
-    if (!player || !clip || !visible || !enabled) return;
+    if (!player || !clip || !moving) return;
     if (!player.hasAttribute('src')) player.src = clip;
     player.muted = true;
     void player.play().catch(() => { /* Keep the still when playback is blocked. */ });
     return () => player.pause();
-  }, [clip, visible, enabled]);
+  }, [clip, moving]);
   return (
-    <a ref={stageRef} className="game-poster" href={runtime} aria-label={'Play ' + name} data-waiting={waiting ? '' : undefined}>
+    <a className="game-poster" href={runtime} aria-label={'Play ' + name} data-waiting={waiting ? '' : undefined}>
       <img {...img} src={still}
         loading="lazy" decoding="async" width="512" height="288" alt="" />
       {clip && <video ref={video} muted loop playsInline preload="none" aria-hidden="true"
         onPlaying={() => setShowClip(true)} onError={() => setShowClip(false)} data-ready={showClip} />}
-      <span className="round-play"><PlayGlyph size={20} /></span>
+      <span className="round-play"><PlayGlyph size={18} /></span>
     </a>
+  );
+}
+
+/** Five of the games as the featured shelf, for a directory with nothing to put on it. */
+export function GameShelf() {
+  return (
+    <section className="featured" aria-label="Games">
+      {starters.slice(0, 5).map(({ id, name, file, topic }, i) => (
+        <article key={id} className={'featured-app' + (i === 0 ? ' featured-lead' : '')}>
+          <div className="featured-picture">
+            <GamePoster file={file} name={name} runtime={exampleLinks('/examples/' + file + '.softn', '/').runtime} />
+          </div>
+          <div className="featured-body">
+            <p className="featured-name">{name}</p>
+            <p className="featured-is">{topic}</p>
+          </div>
+        </article>
+      ))}
+    </section>
   );
 }
 
 // Games that stood here before. A link to one of them still lands on the games.
 const FORMER = ['maple-shrine', 'amber-run', 'manta-school'];
 
-const firstSentence = (text: string) => /^.*?\.(?=\s|$)/.exec(text)?.[0] ?? text;
-
+/**
+ * The example games. One at a time moves: the one the pointer or the keyboard is on. Nine at once were a wall
+ * of television, and there was a button to stop them; what moves because somebody pointed at it stops when they
+ * leave. Not where less motion or less data was asked for.
+ */
 export function GameStarters() {
-  const { stageRef, automatic } = useDemoVisibility();
-  const [override, setOverride] = useState<boolean>();
-  const enabled = override ?? automatic;
+  const { stageRef, visible, automatic } = useDemoVisibility();
+  const [on, setOn] = useState<string>();
   return (
     <section ref={stageRef} className="band games-band" id="games" aria-labelledby="games-heading">
       <div className="wrap">
         <div className="band-head band-head-row">
           <div>
-            {FORMER.map((id) => <span key={id} id={'game-' + id} />)}
-            <h2 className="band-title" id="games-heading">Play a 3D game. Make it yours.</h2>
-            <p className="band-sub">
-              Each one opens as a copy you can change: move things around in <a href={GAME_HREF}>Game Studio</a>, or
-              tell Agent what you want.
-            </p>
+            {FORMER.map((id) => <span key={id} id={'game-' + id} className="anchor" />)}
+            <h2 className="band-title" id="games-heading">Play a game, then make it yours</h2>
+            <p className="band-sub">Each one opens as your own copy. Move things around in Game Studio, or tell Agent what to change.</p>
           </div>
-          <div className="games-actions">
-            <button type="button" className="games-motion" onClick={() => setOverride(!enabled)}>
-              {enabled ? 'Pause previews' : 'Resume previews'}
-            </button>
-            <a className="cta" href={STUDIO_HREF + '?create=game'}>Make a game with AI</a>
-          </div>
+          <a className="cta" href={STUDIO_HREF + '?create=game'}>Start a new game</a>
         </div>
         <div className="games-grid">
-          {starters.map(({ id, name, title = name, file, description, source }) => {
+          {starters.map(({ id, name, title = name, file, topic, source }) => {
             const bundle = '/examples/' + file + '.softn';
             const { runtime, studio, builder } = exampleLinks(bundle, '/#game-' + id);
+            const leave = () => setOn((now) => (now === id ? undefined : now));
             return (
-              <article key={id} id={'game-' + id} className={source ? 'game game-lead' : 'game'} aria-labelledby={'name-' + id}>
-                <GamePoster file={file} name={title} runtime={runtime} enabled={enabled} />
+              <article key={id} id={'game-' + id} className="game" aria-labelledby={'name-' + id}
+                onPointerEnter={(event) => { if (event.pointerType !== 'touch') setOn(id); }} onPointerLeave={leave}
+                onFocus={() => setOn(id)} onBlur={leave}>
+                <GamePoster file={file} name={title} runtime={runtime} moving={on === id && visible && automatic} />
                 <div className="game-info">
                   <h3 id={'name-' + id}>{title}</h3>
-                  <p>{source ? description : firstSentence(description)}</p>
-                  <div className="game-links">
-                    <ChangeMenu name={title} links={[['game', GAME_HREF + '?example=' + id], ['studio', studio], ['builder', builder]]} />
-                    <a href={bundle} download={file + '.softn'} aria-label={'Download ' + title}>Download</a>
-                    {source && <a href={'/examples/' + source} download={source}>Download its project</a>}
-                  </div>
+                  <p>{topic}</p>
+                  <ChangeMenu name={title} links={[['game', GAME_HREF + '?example=' + id], ['studio', studio], ['builder', builder]]}
+                    files={[
+                      { label: 'Download', note: 'The game as one .softn file', href: bundle },
+                      ...(source ? [{ label: 'Download its project', note: 'Every level, for Game Studio', href: '/examples/' + source }] : []),
+                    ]} />
                 </div>
               </article>
             );

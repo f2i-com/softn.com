@@ -11,7 +11,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import App from '../src/App';
-import { BUILDER_HREF } from '../src/lib/appUrls';
+import { BUILDER_HREF, GAME_HREF } from '../src/lib/appUrls';
 import { HOME_DESCRIPTION, HOME_TITLE } from '../src/lib/meta';
 import { movedAddress } from '../src/lib/router';
 import { DEMO_GROUPS } from '../src/components/runtimes/demos';
@@ -40,13 +40,12 @@ afterEach(() => {
 });
 
 it('asks for one thing after another: play, make, change, and only then explains', () => {
-  expect([...host.querySelectorAll('h1, #main h2')].filter((h) => h.id !== 'featured-heading').map((h) => h.textContent?.replace(/\s+/g, ' ').trim())).toEqual([
+  expect([...host.querySelectorAll('h1, #main h2')].filter((h) => h.id !== 'featured-title').map((h) => h.textContent?.replace(/\s+/g, ' ').trim())).toEqual([
     'Open an app. Change it. Share it as one file.',
-    'Or start from one that works',
-    'Play a 3D game. Make it yours.',
-    'More apps',
+    'What do you want to make?',
+    'Play a game, then make it yours',
     'How it works',
-    'Also runs older and other formats',
+    'Runs older files too',
     'For developers',
     'Questions',
   ]);
@@ -61,10 +60,11 @@ it.each([
   expect(host.querySelectorAll('#' + id)).toHaveLength(1);
 });
 
-it('keeps the box on the first screen, where the old links to it lead', async () => {
-  // It was a section further down, and its two addresses are out there.
-  const hero = host.querySelector('.hero')!;
-  expect(hero.querySelector('#create #idea')).toBe(host.querySelector('textarea'));
+it('has the box right under the first screen, where the links to it lead', async () => {
+  expect(host.querySelector('.hero + #create #idea')).toBe(host.querySelector('textarea'));
+  expect(host.querySelector('.hero a[href="#create"]')?.textContent).toBe('Make your own');
+  // And beside it the editors for somebody without an AI key.
+  expect([...host.querySelectorAll<HTMLAnchorElement>('#create .by-hand a')].map((a) => [a.querySelector('strong')?.textContent, a.getAttribute('href')])).toEqual([['Builder', BUILDER_HREF], ['Game Studio', GAME_HREF]]);
   await act(async () => {
     window.history.replaceState({}, '', '/#idea');
     window.dispatchEvent(new HashChangeEvent('hashchange'));
@@ -78,19 +78,44 @@ it('shows each game with its own still and clip', () => {
   expect(kept('.webp')).toEqual(files);
   expect(kept('.mp4')).toEqual(files);
   expect([...host.querySelectorAll('#games article')].map((game) => game.id)).toEqual(games.map(({ id }) => 'game-' + id));
-  expect(host.querySelectorAll('#games .game-lead')).toHaveLength(1);
 });
 
-it('offers the ways to change a game as Runtime does, and its file beside them', () => {
+it('moves the footage of the game that is pointed at, and of no other', async () => {
+  let seen: (entries: { isIntersecting: boolean; intersectionRatio: number }[]) => void = () => {};
+  vi.stubGlobal('IntersectionObserver', class { constructor(told: typeof seen, options?: { threshold?: unknown }) { if (Array.isArray(options?.threshold)) seen = told; } observe() {} disconnect() {} });
+  const play = vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
+  const pause = vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
+  act(() => root.unmount());
+  root = createRoot(host);
+  await act(async () => root.render(<App />));
+  act(() => seen([{ isIntersecting: true, intersectionRatio: 1 }]));
+  const moving = () => [...host.querySelectorAll('#games video[src]')].map((clip) => clip.closest('article')!.id);
+  expect(moving()).toEqual([]);
+  // React hears a pointer enter as one that goes over from outside.
+  const over = (id: string, pointerType: string) => act(() => { host.querySelector('#' + id)!.dispatchEvent(Object.assign(new MouseEvent('pointerover', { bubbles: true }), { pointerType })); });
+  over('game-offshore', 'touch');
+  expect(moving()).toEqual([]);
+  over('game-offshore', 'mouse');
+  expect(moving()).toEqual(['game-offshore']);
+  expect(play).toHaveBeenCalledTimes(1);
+  pause.mockClear();
+  act(() => host.querySelector<HTMLElement>('#game-skyport .game-poster')!.focus());
+  expect(moving()).toEqual(['game-offshore', 'game-skyport']);
+  expect(pause.mock.contexts).toEqual([host.querySelector('#game-offshore video')]);
+  expect(play.mock.contexts.at(-1)).toBe(host.querySelector('#game-skyport video'));
+});
+
+it('offers the ways to change a game as Runtime does, and its file under them', () => {
   for (const game of host.querySelectorAll('#games article')) {
     const menu = game.querySelector('details')!;
-    const name = game.querySelector('h3')!.textContent;
-    const shown = [...game.querySelectorAll('a[aria-label], button')].filter((el) => !menu.contains(el));
-    expect(shown.map((a) => a.getAttribute('aria-label'))).toEqual(['Play ' + name, 'Download ' + name]);
+    const { file, source } = games.find(({ id }) => 'game-' + id === game.id)! as { file: string; source?: string };
+    expect([...game.querySelectorAll('a, button')].filter((el) => !menu.contains(el)).map((a) => a.getAttribute('aria-label'))).toEqual(['Play ' + game.querySelector('h3')!.textContent]);
     expect(menu.open).toBe(false);
-    expect([...menu.querySelectorAll('a')].map((a) => a.textContent)).toEqual(['In 3DOpens a copy in Game Studio', 'With AIOpens a copy in Agent', 'By handOpens a copy in Builder']);
+    expect([...menu.querySelectorAll('a')].map((a) => a.textContent)).toEqual(['In 3DOpens a copy in Game Studio', 'With AIOpens a copy in Agent', 'By handOpens a copy in Builder',
+      'DownloadThe game as one .softn file', ...(source ? ['Download its projectEvery level, for Game Studio'] : [])]);
+    expect([...menu.querySelectorAll('a[download]')].map((a) => a.getAttribute('download'))).toEqual([file + '.softn', ...(source ? [source] : [])]);
   }
-  expect(host.querySelector('#game-skybound .game-links > a[download="Skybound-Source.zip"]')).not.toBeNull();
+  expect(host.querySelector('#game-skybound a[download="Skybound-Source.zip"]')).not.toBeNull();
 });
 
 it('closes a game’s menu with Escape, and with a press elsewhere', () => {
@@ -118,7 +143,7 @@ it('runs each starter, or opens it to be changed with its code in sight', () => 
   expect(shown).toHaveLength(starters.length);
   starters.forEach((app, i) => {
     const links = [...shown[i].querySelectorAll('a')];
-    expect(shown[i].querySelector('h3')?.textContent).toBe(app.name);
+    expect(shown[i].querySelector('h4')?.textContent).toBe(app.name);
     expect(shown[i].querySelector('summary')?.getAttribute('aria-label')).toBe(`Change it: ${app.name}`);
     expect(links.map((a) => a.textContent)).toEqual(['Run it', 'With AIOpens a copy in Agent', 'By handOpens a copy in Builder']);
     const [run, ai, change] = links.map((a) => new URL(a.href));

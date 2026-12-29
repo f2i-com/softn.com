@@ -168,6 +168,8 @@ export interface ListParams {
   cap?: CapabilityFilter | '';
   hosting?: HostingFilter | '';
   sort?: string;
+  /** Slugs to list before the rest, in this order. A directory from before this was asked for ranks them with the others. */
+  first?: readonly string[];
   page?: number;
   perPage?: number;
 }
@@ -223,7 +225,8 @@ function jsonBody(body: unknown, method = 'POST', headers: Record<string, string
   return { method, headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) };
 }
 
-export async function listApps(params: ListParams, signal?: AbortSignal): Promise<Page<AppCard> & { sort: string }> {
+/** What a list of apps is asked for by, after `/api`. */
+export function listRoute(params: ListParams): string {
   const qs = new URLSearchParams();
   if (params.q) qs.set('q', params.q);
   if (params.category && params.category !== 'all') qs.set('category', params.category);
@@ -235,7 +238,12 @@ export async function listApps(params: ListParams, signal?: AbortSignal): Promis
   if (params.sort) qs.set('sort', params.sort);
   if (params.page && params.page > 1) qs.set('page', String(params.page));
   if (params.perPage) qs.set('perPage', String(params.perPage));
-  const r = await call<{ apps: AppCard[]; page: number; perPage: number; total: number; pages: number; sort: string }>(`/apps?${qs}`, { signal });
+  if (params.first?.length) qs.set('first', params.first.join(','));
+  return `/apps?${qs}`;
+}
+
+export async function listApps(params: ListParams, signal?: AbortSignal): Promise<Page<AppCard> & { sort: string }> {
+  const r = await call<{ apps: AppCard[]; page: number; perPage: number; total: number; pages: number; sort: string }>(listRoute(params), { signal });
   return { items: r.apps, page: r.page, perPage: r.perPage, total: r.total, pages: r.pages, sort: r.sort };
 }
 

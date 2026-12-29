@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { REPO_URL } from '../../lib/appUrls';
 import { Code, type HighlightLanguage } from '../../lib/highlight';
+import { Starters } from './Starters';
 import { FORMAT_GUIDE_HREF, HOSTING_GUIDE_HREF, HTML_GUIDE_HREF, WEB_CONTAINERS_GUIDE_HREF } from '../../lib/guides';
 
 const FRONTEND = `import { useEffect, useState } from 'react';
@@ -132,6 +133,7 @@ export function ForDevelopers() {
             <a className="quiet-link" href={REPO_URL} target="_blank" rel="noreferrer">Source on GitHub</a>
           </p>
         </div>
+        <Starters />
       </div>
     </section>
   );

@@ -13,6 +13,7 @@ export function HomeMakeBox() {
   return (
     <MakeBox
       id="idea"
+      heading={2}
       href={href}
       maxLength={MAX_IDEA_LENGTH}
       onIdea={(idea) => setHref(idea.text.trim() ? ideaUrl(STUDIO_HREF, idea) : STUDIO_HREF)}

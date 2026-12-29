@@ -232,8 +232,7 @@ export function AppGrid({
 
 /**
  * The apps the shelf below draws, of a list in order: the lead and four small
- * ones, or the lead and two when there are fewer than five. The front page
- * asks so that the list under its shelf can leave these out.
+ * ones, or three in a row when there are fewer than five.
  */
 export function shelfApps(apps: AppCardData[]): AppCardData[] {
   if (apps.length < 3) return [];
@@ -256,19 +255,19 @@ export function pickFeatured(apps: AppCardData[], count = 5): AppCardData[] {
 }
 
 /**
- * The shelf by hand: apps of different kinds, a game that opens well on a phone first, and what each one is. It says
- * more to a newcomer than the most played few, which are alike in a young directory. A directory that does not have
- * them, or has them far down its list, is ranked instead.
+ * The shelf by hand: apps of different kinds with a picture that says what they are, first a game that opens on a
+ * phone with a page made for one, and what each one is. It says more to a newcomer than the most played few, which are
+ * alike in a young directory. A directory that does not have them is ranked instead.
  */
-const CHOSEN: ReadonlyArray<{ slug: string; is: string }> = [
-  { slug: 'outerstead', is: 'A strategy game: keep four settlers alive on a far world' },
-  { slug: 'salon-beauty-studio', is: 'Salon appointments' },
-  { slug: 'potato-peeler', is: '3D kitchen game' },
-  { slug: 'job-invoice-management', is: 'Quotes and invoices' },
-  { slug: 'customer-service', is: 'Support tickets' },
+export const CHOSEN: ReadonlyArray<{ slug: string; is: string }> = [
+  { slug: 'powder-and-salt', is: 'A sailing adventure: five captains hold the pieces of one chart' },
+  { slug: 'cloverbrook', is: 'A calm farming game' },
+  { slug: 'brewdesk-cafe-ops', is: 'Orders and stock for a café' },
+  { slug: 'job-invoice-management', is: 'Quotes, jobs and invoices' },
+  { slug: 'the-keepsake-workshop', is: 'Bring an old samovar back to life' },
 ];
 
-/** The apps for the shelf, of the most played: the ones chosen by hand that are here, in that order, and then the ranking of the first dozen. */
+/** The apps for the shelf: the ones chosen by hand that are here, in that order, and then the ranking of the first dozen. */
 export function chooseShelf(apps: AppCardData[], count = 5): AppCardData[] {
   const chosen = CHOSEN.flatMap(({ slug }) => apps.find((app) => app.slug === slug) ?? []);
   return [...chosen, ...pickFeatured(apps.slice(0, 12).filter((app) => !chosen.includes(app)), count)].slice(0, count);
@@ -285,24 +284,19 @@ function whatItIs(app: AppCardData, category: Category | undefined): string {
 export function FeaturedSkeleton(): React.ReactElement {
   return (
     <div className="featured" aria-hidden="true">
-      <p className="featured-heading">Featured apps</p>
-      <div className="featured-lead featured-skeleton">
-        <div className="thumb" data-waiting="" />
-        <div className="featured-body" />
-      </div>
-      <div className="featured-picks">
-        {Array.from({ length: 4 }, (_, i) => (
-          <div key={i} className="featured-pick featured-skeleton">
-            <div className="thumb" />
-          </div>
-        ))}
-      </div>
+      {Array.from({ length: 5 }, (_, i) => (
+        <div key={i} className={'featured-app featured-skeleton' + (i === 0 ? ' featured-lead' : '')}>
+          <div className="featured-picture"><div className="thumb" data-waiting={i === 0 ? '' : undefined} /></div>
+          <div className="featured-body" />
+        </div>
+      ))}
     </div>
   );
 }
 
-/** How wide the shelf's first picture is: the page on a phone, and its half of it where the box stands beside it. */
+/** How wide the shelf's pictures are: the first the page on a phone and half of it on a wide screen, and the others half as wide. */
 const LEAD_SIZES = '(max-width: 979px) 100vw, 50vw';
+const PICK_SIZES = '(max-width: 979px) 50vw, 25vw';
 
 /** Has the browser fetch the shelf's first picture, in the size the shelf will ask for, before the shelf is drawn. */
 export function fetchLeadPicture(shelf: AppCardData[]): void {
@@ -318,45 +312,34 @@ export function fetchLeadPicture(shelf: AppCardData[]): void {
   picture.src = lead.thumbnail;
 }
 
-/** A featured app, its picture as it is, and up to four more, each with its own Play. */
+/** The featured apps: one large and up to four small, each a picture that plays it, and its name, which leads to its page. */
 export function Featured({ apps, categories }: { apps: AppCardData[]; categories: Category[] }): React.ReactElement | null {
   const shown = shelfApps(apps);
   if (shown.length === 0) return null;
   const byId = new Map(categories.map((c) => [c.id, c]));
-  const [lead, ...small] = shown;
-  const chosen = CHOSEN.some(({ slug }) => slug === lead.slug);
+  const chosen = CHOSEN.some(({ slug }) => slug === shown[0].slug);
   return (
     <section className="featured" aria-labelledby="featured-title">
-      <h2 id="featured-title" className="featured-heading">Featured apps</h2>
-      <article className="featured-lead">
-        <Thumb app={lead} loading="eager" priority sizes={LEAD_SIZES} />
-        <div className="featured-body">
-          <a className="featured-link featured-name" href={lead.urls.page}>
-            {lead.name}
-          </a>
-          <p className="featured-is">{chosen ? whatItIs(lead, undefined) : lead.description || whatItIs(lead, byId.get(lead.category))}</p>
-        </div>
-        <PlayLink app={lead} className="cta featured-play">
-          <PlayGlyph size={14} />
-          Play
-        </PlayLink>
-      </article>
-      <div className="featured-picks">
-        {small.map((app) => (
-          <article key={app.slug} className="featured-pick">
-            <Thumb app={app} sizes="80px" />
+      <h2 id="featured-title" className="visually-hidden">Featured apps</h2>
+      {shown.map((app, i) => {
+        const lead = i === 0;
+        return (
+          <article key={app.slug} className={'featured-app' + (lead ? ' featured-lead' : '')}>
+            <div className="featured-picture">
+              <Thumb app={app} loading="eager" priority={lead} sizes={lead ? LEAD_SIZES : PICK_SIZES} />
+              <PlayLink app={app} className="round-play">
+                <PlayGlyph size={lead ? 22 : 18} />
+              </PlayLink>
+            </div>
             <div className="featured-body">
               <a className="featured-link featured-name" href={app.urls.page}>
                 {app.name}
               </a>
-              <p className="featured-is">{whatItIs(app, byId.get(app.category))}</p>
+              <p className="featured-is">{lead && !chosen ? app.description || whatItIs(app, byId.get(app.category)) : whatItIs(app, byId.get(app.category))}</p>
             </div>
-            <PlayLink app={app} className="featured-play-small">
-              <PlayGlyph size={16} />
-            </PlayLink>
           </article>
-        ))}
-      </div>
+        );
+      })}
     </section>
   );
 }
