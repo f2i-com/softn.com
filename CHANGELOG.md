@@ -6,6 +6,15 @@ notes, above the downloads table; it refuses to package a tag that has no
 section here. Write the section before tagging. Headings are the tag
 (`## v1.2.3`); anything after the tag on the heading line is ignored.
 
+## v0.0.69
+
+- **Local AI models answer faster.** `softn.ai.model` runs on ZIPP v0.0.58's new decoder. On a large graphics card a reply of 100 tokens takes 0.2 s in place of 0.9, and a long prompt is read in 0.1 s in place of 3. On the small graphics chip in a processor the same prompt takes 4 s in place of 22. The replies are the same word for word.
+- **Longer conversations on WebGPU.** A model gets the `context` an app asks for, up to 4096 positions. Qwen3-0.6B was cut to 1024 before.
+- **Stopping a reply works while the prompt is still being read**, and what was read by then is not read again.
+- **A graphics card with too little memory** for the context asked for is tried again with half of it before the model moves to the processor.
+- **Game Studio's Assets show the open game.** The shelf had the same maple, fox and lantern under every game. It now opens on what the game itself is made of: each thing in its scene once, with a picture drawn from its own model and how many there are, and the models, pictures and sounds that its scripts use. Click or drag a thing to put in another one, with what is attached to it, or click a file to open it. The models that come with Game Studio are under Ready-made, which an empty scene starts with.
+- **.NET Visual Studio** on softn.com runs programs on the .NET 0.0.6 runtime, the same as the player: numbers, dates and sorted grids come out as .NET Framework 4.8 has them.
+
 ## v0.0.68
 
 - **An app's data is called saved only when it is kept.** Five faults could lose what a web app with a SQLite database had just written: after a failed save, with the app open in two tabs, when saves ended in another order than they began, when an app opened its database by another name, and when it was told "saved" too soon. A database is now on the disk before the app is told so. Databases saved by earlier versions open as before.
