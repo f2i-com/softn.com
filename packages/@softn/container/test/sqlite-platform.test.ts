@@ -232,7 +232,7 @@ describe('SoftN SQLite Platform Enhancements (Lossless Codec, Workspaces, Persis
       expect(orphanReport.ok).toBe(false);
       mgr.execute(db.id, 'DELETE FROM children WHERE id = 101');
 
-      // With PRAGMA foreign_keys = ON, XDB v0.1.4 natively enforces FK constraints at write time.
+      // With PRAGMA foreign_keys = ON, XDB natively enforces FK constraints at write time.
       mgr.execute(db.id, 'PRAGMA foreign_keys = ON');
       const fkRejected = mgr.execute(db.id, 'INSERT INTO children (id, parent_id) VALUES (102, 999)');
       expect('error' in fkRejected && /foreign key/i.test(fkRejected.error)).toBe(true);

@@ -6,6 +6,16 @@ notes, above the downloads table; it refuses to package a tag that has no
 section here. Write the section before tagging. Headings are the tag
 (`## v1.2.3`); anything after the tag on the heading line is ignored.
 
+## v0.0.67
+
+- **A calmer front page.** It opens with five apps to play and a line under each that says what it is. The box that asks what you want to make has a section of its own, with Builder and Game Studio beside it. The nine games stand in one even grid, and only the one you point at moves. The explanations are shorter, the small starter apps are with the rest for developers, and the second list of apps is gone.
+- **Game Studio is part of the site.** It has the same bar and links as every other page, and follows the light or dark setting. The sprite editor has room to draw on phones and tablets.
+- **React and Preact apps** keep their elements where they are on an update, keep a list's keys and a moved `ref`, and write SVG attributes and `true` and `false` as a page needs them. A form that is sent arrives before what the person did after it.
+- **Web apps** print with `window.print()`, open mail addresses and phone numbers in links, and tell the time by the person's clock.
+- **`GET /api/apps`** takes `first=`, up to 12 names of apps to list before the rest.
+- Uses **[ZIPP v0.0.57](https://github.com/f2i-com/zipp.org/releases/tag/v0.0.57)**, up from v0.0.56. Methods and array callbacks run faster, and text with half characters in it stays as it was.
+- Uses **[XDB v0.1.8](https://github.com/f2i-com/xdb.org/releases/tag/v0.1.8)**, up from v0.1.4, for SQLite in web apps. It is much faster, and mends queries that lost rows, gave wrong ones or stopped.
+
 ## v0.0.66
 
 - **Every section of the site opens sooner.** Agent, Builder and Game Studio show their first screen in under half the time, and the front page about a quarter sooner. A page brings its own styles and the outline of its first screen, and Game Studio fetches a tab or a dialog when it is needed.

@@ -259,25 +259,25 @@ as `zipp-torch/`, and every copy of the package in it, found by its exports,
 must be the recorded one.
 
 The following sizes are the staged `.wasm` and `.wasm.br` modules pinned in this
-repository for ZIPP v0.0.56. They exclude the SoftN shell, application source and assets.
-[ZIPP v0.0.56 downloads](https://github.com/f2i-com/zipp.org/releases/tag/v0.0.56)
+repository for ZIPP v0.0.57. They exclude the SoftN shell, application source and assets.
+[ZIPP v0.0.57 downloads](https://github.com/f2i-com/zipp.org/releases/tag/v0.0.57)
 
 | ZIPP module | Use | Wasm bytes | Brotli bytes |
 | --- | --- | ---: | ---: |
-| `javascript-lite` | Default for web starters | 2,815,076 | 854,837 |
-| `javascript` | JavaScript-only runtime option | 4,433,572 | 1,282,812 |
-| `javascript-typescript` | Web apps using TypeScript | 4,765,507 | 1,357,432 |
-| `javascript-rust` | Embedded Rust container backend | 6,396,870 | 1,755,017 |
-| `javascript-php` | Embedded PHP container backend | 6,204,146 | 1,667,113 |
-| `javascript-python-base` | Full engine, loaded on demand | 7,357,104 | 1,917,621 |
-| `torch-package` | Optional package for Python apps that declare torch | 2,163,382 | 403,453 |
+| `javascript-lite` | Default for web starters | 2,816,830 | 855,387 |
+| `javascript` | JavaScript-only runtime option | 4,436,434 | 1,283,818 |
+| `javascript-typescript` | Web apps using TypeScript | 4,768,361 | 1,357,583 |
+| `javascript-rust` | Embedded Rust container backend | 6,399,703 | 1,756,104 |
+| `javascript-php` | Embedded PHP container backend | 6,207,200 | 1,668,994 |
+| `javascript-python-base` | Full engine, loaded on demand | 7,359,930 | 1,919,002 |
+| `torch-package` | Optional package for Python apps that declare torch | 2,163,382 | 403,321 |
 
 ## The JavaScript-only web variant
 
 ZIPP publishes modular WebAssembly tiers per release (as zip bundles before
 0.0.26, under names starting `web`): `javascript-python-base` (JavaScript and
 Python without torch, 7.36 MB raw), `torch-package` (torch as a package for the
-base engine, 2.16 MB), `javascript-php` (6.20 MB), `javascript-rust` (6.40 MB),
+base engine, 2.16 MB), `javascript-php` (6.21 MB), `javascript-rust` (6.40 MB),
 `javascript`, the same VM compiled without Python, about 40% smaller than
 `javascript-python-base`, with a 1 MiB stack in place of 16 MiB,
 `javascript-typescript` (that one with TypeScript read as well, since 0.0.31)

@@ -379,8 +379,8 @@ if (stagedRust) {
 // with explicit local override via XDB_WASM_DIR/XDB_REPO (or SOFTN_ALLOW_LOCAL_FALLBACK=1 outside CI).
 const XDB_REPOSITORY = 'https://github.com/f2i-com/xdb.org';
 const XDB_API = XDB_REPOSITORY.replace('https://github.com/', 'https://api.github.com/repos/');
-const DEFAULT_XDB_RELEASE = 'v0.1.4';
-const DEFAULT_XDB_SUMS_SHA256 = '1deef347722934bc87389c22b5c92a550084ff815f21247eb0455ff82edb7b2c';
+const DEFAULT_XDB_RELEASE = 'v0.1.8';
+const DEFAULT_XDB_SUMS_SHA256 = '25db8d5d18ff621239544289a03a329688616a9bb7d7d184d4f59e0ce309dbc2';
 const XDB_RELEASE_TAG = process.env.XDB_RELEASE || DEFAULT_XDB_RELEASE;
 if (!/^v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(XDB_RELEASE_TAG)) {
   throw new Error(`Invalid XDB_RELEASE tag "${XDB_RELEASE_TAG}"`);

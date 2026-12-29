@@ -169,7 +169,7 @@ dependencies = [
 
 [[package]]
 name = "softn-runner-guest"
-version = "0.0.66"
+version = "0.0.67"
 dependencies = [
  "ryu",
  "serde",
@@ -196,8 +196,8 @@ checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
 
 [[package]]
 name = "zipp-bytecode"
-version = "0.0.56"
-source = "git+https://github.com/f2i-com/zipp.org?tag=v0.0.56#43e3d726409bc67192684871497cb52aa1cf6db6"
+version = "0.0.57"
+source = "git+https://github.com/f2i-com/zipp.org?tag=v0.0.57#e76d801f06cfbe6604c935da85fc0b0c2bde0c4f"
 dependencies = [
  "num-bigint",
  "rustc-hash",
@@ -205,8 +205,8 @@ dependencies = [
 
 [[package]]
 name = "zipp-numparse"
-version = "0.0.56"
-source = "git+https://github.com/f2i-com/zipp.org?tag=v0.0.56#43e3d726409bc67192684871497cb52aa1cf6db6"
+version = "0.0.57"
+source = "git+https://github.com/f2i-com/zipp.org?tag=v0.0.57#e76d801f06cfbe6604c935da85fc0b0c2bde0c4f"
 dependencies = [
  "num-bigint",
  "num-traits",
@@ -214,13 +214,13 @@ dependencies = [
 
 [[package]]
 name = "zipp-plugin-api"
-version = "0.0.56"
-source = "git+https://github.com/f2i-com/zipp.org?tag=v0.0.56#43e3d726409bc67192684871497cb52aa1cf6db6"
+version = "0.0.57"
+source = "git+https://github.com/f2i-com/zipp.org?tag=v0.0.57#e76d801f06cfbe6604c935da85fc0b0c2bde0c4f"
 
 [[package]]
 name = "zipp-regress"
 version = "0.11.1"
-source = "git+https://github.com/f2i-com/zipp.org?tag=v0.0.56#43e3d726409bc67192684871497cb52aa1cf6db6"
+source = "git+https://github.com/f2i-com/zipp.org?tag=v0.0.57#e76d801f06cfbe6604c935da85fc0b0c2bde0c4f"
 dependencies = [
  "hashbrown",
  "memchr",
@@ -228,8 +228,8 @@ dependencies = [
 
 [[package]]
 name = "zipp-vm"
-version = "0.0.56"
-source = "git+https://github.com/f2i-com/zipp.org?tag=v0.0.56#43e3d726409bc67192684871497cb52aa1cf6db6"
+version = "0.0.57"
+source = "git+https://github.com/f2i-com/zipp.org?tag=v0.0.57#e76d801f06cfbe6604c935da85fc0b0c2bde0c4f"
 dependencies = [
  "memchr",
  "num-bigint",

@@ -68,7 +68,6 @@ describe('Date in an app', () => {
     });
     const text = () => handle.shadowRoot.querySelector('#out')?.textContent ?? '';
     await expect.poll(text, { timeout: 10_000 }).not.toBe('');
-    // eslint-disable-next-line no-eval
     const want = LINES.map((line) => (0, eval)(line) as unknown);
     expect(want[0]).toBe(29);
     const got = JSON.parse(text()) as unknown[];
