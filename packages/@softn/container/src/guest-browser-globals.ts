@@ -93,6 +93,70 @@ export const GUEST_BROWSER_GLOBALS_SOURCE = String.raw`
     if (typeof g[name] !== 'undefined') return;
     try { g[name] = value; } catch (e) {}
   }
+
+  // window.onload = …, window.onresize = …: one handler of each kind, called in the place among
+  // the window's listeners where it was first given. (Each was a plain property nothing read, so
+  // an app that starts itself in window.onload never started.) The ones the document or the parts
+  // below call by their names are left to them: onerror, onunhandledrejection, onhashchange,
+  // onpopstate, onstorage.
+  if (doc && !g.__softnWorkerSpec && typeof g.addEventListener === 'function') {
+    var windowHandler = function (type) {
+      var name = 'on' + type;
+      var before = g[name];
+      var handler = null;
+      var listening = false;
+      try {
+        Object.defineProperty(g, name, {
+          configurable: true,
+          enumerable: true,
+          get: function () { return handler; },
+          set: function (fn) {
+            handler = typeof fn === 'function' || (fn !== null && typeof fn === 'object') ? fn : null;
+            if (listening || !handler) return;
+            listening = true;
+            g.addEventListener(type, function (event) {
+              if (typeof handler !== 'function') return undefined;
+              var said = handler.call(g, event);
+              if (said === false && event && typeof event.preventDefault === 'function') event.preventDefault();
+              return said;
+            });
+          },
+        });
+      } catch (e) { return; }
+      if (typeof before === 'function') g[name] = before;
+    };
+    ('load beforeunload unload pagehide pageshow resize scroll scrollend focus blur keydown keyup keypress ' +
+      'mousedown mouseup mousemove mouseover mouseout mouseenter mouseleave click dblclick auxclick contextmenu wheel ' +
+      'pointerdown pointerup pointermove pointerover pointerout pointerenter pointerleave pointercancel gotpointercapture lostpointercapture ' +
+      'touchstart touchmove touchend touchcancel beforeinput input change submit reset invalid select selectionchange selectstart ' +
+      'dragstart drag dragend dragenter dragleave dragover drop copy cut paste toggle message messageerror online offline ' +
+      'languagechange beforeprint afterprint orientationchange deviceorientation devicemotion ' +
+      'animationstart animationend animationiteration animationcancel transitionstart transitionend transitionrun transitioncancel'
+    ).split(' ').forEach(windowHandler);
+
+    // <body onload="…">, and body.onresize = …: the window's, as HTML has it. (The body's own click
+    // and key handlers are the body's.) What the page was written with is given first, so that a
+    // script's window.onload = … takes its place.
+    var BODYS = 'load beforeunload unload pagehide pageshow resize scroll focus blur error hashchange popstate storage message messageerror online offline languagechange beforeprint afterprint unhandledrejection'.split(' ');
+    var body = doc.body;
+    if (body) {
+      BODYS.forEach(function (type) {
+        var name = 'on' + type;
+        var written = null;
+        try { written = body[name] || null; } catch (e) {}
+        if (!written && typeof body.getAttribute === 'function') {
+          var code = body.getAttribute(name);
+          if (code !== null && code !== undefined) {
+            try { written = (0, eval)('(function (event) {\n' + code + '\n})'); } catch (e) { g.console.error('[SoftN] <body ' + name + '>: ' + (e && e.message ? e.message : e)); }
+          }
+        }
+        // (The document's own copy goes, or it would run it as well.)
+        try { body[name] = null; } catch (e) {}
+        if (typeof written === 'function') g[name] = written;
+        try { Object.defineProperty(body, name, { configurable: true, get: function () { return g[name] || null; }, set: function (fn) { g[name] = fn; } }); } catch (e) {}
+      });
+    }
+  }
   /** A constructor a page may name and may not call, as a browser's interfaces are. */
   function named(name) {
     var C = function () { throw new TypeError('Illegal constructor'); };
@@ -196,7 +260,8 @@ export const GUEST_BROWSER_GLOBALS_SOURCE = String.raw`
   // ---------------------------------------------------------------------------
   // 4. navigator, as text
   // ---------------------------------------------------------------------------
-  // Not the embedding page's: what the app is told is the same wherever it runs.
+  // Not the embedding page's: what the app is told is the same wherever it runs. (But for the
+  // languages the person reads, by which dates and money are written for them, as its clock is theirs.)
   if (typeof g.navigator === 'undefined' || !g.navigator) { try { g.navigator = {}; } catch (e) {} }
   var nav = g.navigator;
   function about(name, value) {
@@ -208,8 +273,10 @@ export const GUEST_BROWSER_GLOBALS_SOURCE = String.raw`
   about('product', 'Gecko');
   about('vendor', '');
   about('platform', '');
-  about('language', 'en-US');
-  about('languages', ['en-US', 'en']);
+  var languages = Array.isArray(g.__softnLanguages) && g.__softnLanguages.length > 0 ? g.__softnLanguages : ['en-US', 'en'];
+  try { delete g.__softnLanguages; } catch (e) {}
+  about('language', languages[0]);
+  about('languages', Object.freeze(languages.slice()));
   about('onLine', true);
   about('cookieEnabled', false);
   about('maxTouchPoints', 0);
@@ -406,8 +473,9 @@ export const GUEST_BROWSER_GLOBALS_SOURCE = String.raw`
   // An error in a timer, a listener or a script, and a promise a callback returned that
   // failed, are the window's to hear (window.onerror, an 'error' or 'unhandledrejection'
   // listener), as a browser tells them. The host is told as well, whatever the app says of
-  // it: cancelling the event keeps nothing from the host. (A promise that fails with nobody
-  // holding it is not known here: the engine does not say.)
+  // it: cancelling the event keeps nothing from the host. The engine does not say when a promise
+  // fails with nobody holding it: a call whose answer the app drops (load();) is marked in its
+  // code, and told of if it fails (esm-linker.ts, heldCalls).
   var FAILURES = { error: 1, unhandledrejection: 1 };
   var failures = doc && typeof g.EventTarget === 'function' ? new g.EventTarget() : null;
   if (failures) {
@@ -638,6 +706,13 @@ export const GUEST_BROWSER_GLOBALS_SOURCE = String.raw`
     says('baseURI', function () { return g.location ? String(g.location.href) : ''; });
     says('fonts', function () {
       return { status: 'loaded', ready: Promise.resolve(), check: function () { return true; }, load: function () { return Promise.resolve([]); }, addEventListener: function () {}, removeEventListener: function () {} };
+    });
+    // They cannot wait for an answer here (the page is not held still for an app); a web page has no
+    // <Confirm> component to be sent to, which the document's own words name.
+    [['confirm', 'a <dialog> with its buttons, or buttons the page shows'], ['prompt', 'an <input> on the page, or in a <dialog>']].forEach(function (one) {
+      if (g[one[0]] === undefined || (typeof __softnShell !== 'undefined' && g[one[0]] === __softnShell[one[0]])) {
+        g[one[0]] = function () { throw new Error(one[0] + '() cannot wait for an answer here: ask with ' + one[1] + '.'); };
+      }
     });
     if (typeof doc.elementFromPoint !== 'function') { try { docProto.elementFromPoint = function () { return null; }; } catch (e) {} }
     if (typeof doc.execCommand !== 'function') { try { docProto.execCommand = function () { return false; }; } catch (e) {} }

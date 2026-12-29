@@ -778,8 +778,7 @@ describe('SoftN v2 Round-2 Security Audit Regressions', () => {
           </script></body></html>`,
         },
       });
-      await settle(150);
-      expect(handle.shadowRoot.querySelector('#res')?.textContent).toBe('blocked');
+      await expect.poll(() => handle.shadowRoot.querySelector('#res')?.textContent).toBe('blocked');
       expect(fetchSpy).not.toHaveBeenCalled();
       handle.dispose();
     } finally {

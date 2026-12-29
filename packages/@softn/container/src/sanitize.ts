@@ -15,7 +15,7 @@
 import { allowedHost } from '@softn/bundle-format/capabilities';
 import { ContainerArchive, addressOfName, readRunnableModule, RUNTIME_BLOB_URL, VIRTUAL_ORIGIN } from './archive';
 import { closeOpenCss, collectFontFaceFamilies, extractFontFaces, namespaceContainerFonts, rewriteCss, transformContainerCss } from './css-policy';
-import { MATH_NS, ROOT_ATTRIBUTE, SVG_NS, createHostElement, flashEmbedSource, hostAttributeValue, hostElementName, isContactHref, isExternalHref, isLinkElement, withholdSavedLogins, type EmbedAllowance, type FontScopeContext } from './host-policy';
+import { MATH_NS, POPOVER_ATTR, ROOT_ATTRIBUTE, SVG_NS, popoverKind, createHostElement, flashEmbedSource, hostAttributeValue, hostElementName, isContactHref, isExternalHref, isLinkElement, withholdSavedLogins, type EmbedAllowance, type FontScopeContext } from './host-policy';
 import { findInlineScriptStartLines } from './source-map';
 import { SOFTN_UI_CSS } from './ui-css';
 import type {
@@ -1240,6 +1240,9 @@ export function prepareHtmlDocument(
 
   const htmlAttrs = extractSafeRootAttrs(parsed.documentElement);
   const bodyAttrs = extractSafeRootAttrs(parsed.body);
+  // <body onload="…">: for the app's side alone, as every handler is.
+  const bodyHandlers: Record<string, string> = {};
+  for (const attr of Array.from(parsed.body?.attributes ?? [])) if (/^on[a-z]+$/i.test(attr.name)) bodyHandlers[attr.name.toLowerCase()] = attr.value;
 
   let nextId = 2; // 0 = html, 1 = body
 
@@ -1312,6 +1315,7 @@ export function prepareHtmlDocument(
       seedAttrs[name] = attr.value;
       const clean = hostAttributeValue(lowerTag, name, attr.value, context);
       if (clean !== null) hostAttrs[name] = clean;
+      else if (lower === 'popover' && !ns) hostAttrs[POPOVER_ATTR] = popoverKind(attr.value);
     }
 
     // A frame: the address the app wrote goes to the patcher beside the element (adoptEmbeds),
@@ -1436,7 +1440,7 @@ export function prepareHtmlDocument(
     next: nextId,
     body: bodySeeds,
     ...(Object.keys(htmlAttrs).length ? { htmlAttrs } : {}),
-    ...(Object.keys(bodyAttrs).length ? { bodyAttrs } : {}),
+    ...(Object.keys(bodyAttrs).length + Object.keys(bodyHandlers).length ? { bodyAttrs: { ...bodyAttrs, ...bodyHandlers } } : {}),
     title: parsed.title || archive.manifest.name,
     // A folder's index page is at the folder's address, as every web server gives it: a
     // router matches location.pathname, and an app opened at "/index.html" started on its

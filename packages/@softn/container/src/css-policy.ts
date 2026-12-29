@@ -712,6 +712,12 @@ function isBlockedAppearanceDeclaration(rawProp: string, rawVal: string): boolea
   return /\bbase(?:-[a-z0-9-]+)?\b/.test(decoded) || /\b(?:var|env|attr|if)\s*\(/.test(decoded);
 }
 
+/** An app's `[popover]` and `:popover-open`, by what its popovers are marked with on the page (host-policy.ts). */
+function popoverSelector(selector: string): string {
+  if (!/popover/i.test(selector)) return selector;
+  return selector.replace(/:popover-open(?![-\w])/gi, '[data-softn-popover-open]').replace(/\[\s*popover(?=\s*(?:[~|^$*]?=|\]))/gi, '[data-softn-popover');
+}
+
 function transformCssBlock(
   css: string,
   start: number,
@@ -804,7 +810,7 @@ function transformCssBlock(
       }
       const closeBrace = findMatchingBrace(css, j, end);
       const rawSelector = css.slice(i, j);
-      const selector = mode === 'rules' && opts.scopeSelectors ? rewritePageSelectorList(rawSelector) : rawSelector;
+      const selector = popoverSelector(mode === 'rules' && opts.scopeSelectors ? rewritePageSelectorList(rawSelector) : rawSelector);
       const body = transformCssBlock(css, j + 1, closeBrace, 'declarations', opts, depth + 1);
       out += `${selector}{${body}${closeBrace < end ? '}' : ''}`;
       i = closeBrace < end ? closeBrace + 1 : end;
@@ -832,7 +838,7 @@ function transformCssBlock(
       // CSS Nesting: nested selector block inside a declaration list
       const closeBrace = findMatchingBrace(css, j, end);
       const rawNestedSel = css.slice(i, j);
-      const nestedSel = opts.scopeSelectors ? rewritePageSelectorList(rawNestedSel) : rawNestedSel;
+      const nestedSel = popoverSelector(opts.scopeSelectors ? rewritePageSelectorList(rawNestedSel) : rawNestedSel);
       const body = transformCssBlock(css, j + 1, closeBrace, 'declarations', opts, depth + 1);
       out += `${nestedSel}{${body}${closeBrace < end ? '}' : ''}`;
       i = closeBrace < end ? closeBrace + 1 : end;

@@ -9,6 +9,7 @@
  *   on-demand `<softn-*>` Custom Elements, and multi-page HTML navigation!
  */
 
+import { personsLanguages } from './app-intl';
 import { agentChannels } from './agent-channel';
 import { agentBackendRoute, assertAgentBackend } from './agent-backend';
 import { inspectDeclaration, type Capability } from '@softn/bundle-format/capabilities';
@@ -100,6 +101,8 @@ const PLATFORM_MAX_BUNDLE_BYTES = 128 * 1024 * 1024;
 const PLATFORM_MAX_WORKSPACE_DBS = 32;
 /** The files of an app's picks it may hold open at once, and so the most one pick may give it. */
 const MAX_PICKED_FILES = 128;
+/** Code that asks how large something is: such an app is told the size of what the page drew before its first line runs. */
+const READS_SIZES = /\b(?:offset(?:Width|Height|Top|Left)|(?:client|scroll)(?:Width|Height)|getBoundingClientRect|getClientRects)\b/;
 
 const WORKSPACE_SQLITE_OP_SET = new Set<string>([
   'workspace_create',
@@ -1077,6 +1080,12 @@ async function mountContainer(
   const embedBudget: EmbedBudget = nested?.budget ?? newEmbedBudget();
   /** The apps nested in this one's page, from before each one's script starts. */
   const nestedControls = new Set<NestedControls>();
+  /** The crypto.subtle of an app whose Worker has none of its own (subtle-calls.ts), with the page it was made for. */
+  let pageSubtle: { patcher: HostDomPatcher; calls: Promise<import('./subtle-calls').SubtleCalls> } | null = null;
+  const endPageSubtle = () => {
+    void pageSubtle?.calls.then((calls) => calls.dispose(), () => undefined);
+    pageSubtle = null;
+  };
   let deviceBridge: ContainerDeviceBridge | null = options.deviceBridge ?? null;
   let deviceBridgeModPromise: Promise<typeof import('./device-bridge')> | null = null;
   const loadDeviceBridge = () => {
@@ -2257,6 +2266,7 @@ async function mountContainer(
             );
           }, limits.turnTimeoutMs);
         }
+        currentPatcher?.measureNow();
         currentTransport?.post({ type: 'raf', timestamp: ts });
       }
     };
@@ -2428,6 +2438,7 @@ async function mountContainer(
     currentTransport?.terminate();
     currentTransport = null;
     currentPatcher?.dispose();
+    endPageSubtle();
     currentPatcher = null;
     threeHost?.dispose();
     threeHost = null;
@@ -3949,6 +3960,9 @@ async function mountContainer(
     };
     if (
       prepared.scripts.length === 0 &&
+      // (A popover's button opens it with no script, and the app's side is what opens one.)
+      !/\bpopovertarget\b/i.test(html) &&
+      !Object.keys(prepared.seed.bodyAttrs ?? {}).some((name) => name.startsWith('on')) &&
       !backendTransport &&
       !hasInlineEventHandler(prepared.seed.body as unknown as readonly { h?: Record<string, string>; c?: unknown[] }[])
     ) {
@@ -5346,6 +5360,21 @@ async function mountContainer(
               reply(true, info);
               break;
             }
+            if (msg.kind === 'subtle' || msg.kind === 'subtle.drop') {
+              if (pageSubtle?.patcher !== patcher) {
+                endPageSubtle();
+                pageSubtle = { patcher, calls: import('./subtle-calls').then((mod) => new mod.SubtleCalls()) };
+              }
+              const payload = msg.payload;
+              void pageSubtle.calls
+                .then((calls) => {
+                  if (msg.kind === 'subtle') return calls.run(String(payload?.text ?? ''));
+                  if (Array.isArray(payload?.ids)) for (const id of payload.ids) if (typeof id === 'string') calls.drop(id);
+                  return { ok: true };
+                })
+                .then((result) => reply(true, result), (err) => reply(false, undefined, err instanceof Error ? err.message : String(err)));
+              break;
+            }
             if (msg.kind === 'device.call') {
               const namespace = String(msg.payload?.namespace ?? '');
               const method = String(msg.payload?.method ?? '');
@@ -5358,7 +5387,7 @@ async function mountContainer(
                   permissionMode === 'prompt' &&
                   !consentDenied &&
                   requestedCaps.some((cap) => !grantedCaps.has(cap));
-                if (pendingConsent || !currentPatcher?.consumeActivation()) {
+                if (pendingConsent || !(method === 'share' ? currentPatcher?.consumeActivation() : currentPatcher?.recentActivation())) {
                   reply(
                     false,
                     undefined,
@@ -5642,6 +5671,8 @@ async function mountContainer(
             initialIdb: idbRead ? Object.fromEntries(idbParts) : {},
           };
         };
+        const readsSizes = [...prepared.scripts.map((script) => script.code), ...Object.values(textFiles)].some((text) => READS_SIZES.test(text));
+        if (readsSizes) patcher.measureNew();
         const initMsg: Extract<HostToWorkerMsg, { type: 'init' }> = {
           type: 'init',
           ...(agent ? { agent: { mode: agent.mode, digest: agent.digest, seed: agent.seed, run: agent.nextRun() } } : {}),
@@ -5653,6 +5684,9 @@ async function mountContainer(
           seed: prepared.seed,
           scripts: prepared.scripts,
           placed: prepared.placed,
+          ...(readsSizes ? { boxes: patcher.measureDrawn() } : {}),
+          subtle: !agent && typeof crypto !== 'undefined' && Boolean(crypto.subtle),
+          languages: personsLanguages(),
           textFiles,
           binaryFiles,
           // Always the runtime folder: the tier's bindings and the hosted vendor modules are

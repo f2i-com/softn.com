@@ -43,6 +43,7 @@ describe('the parts of a browser an app is given', () => {
   it('each stand alone: any one runs without the others', async () => {
     // What each is asked for, and what an app without it finds.
     const asks: Record<WebExtra, string> = {
+      locale: 'new Intl.NumberFormat("de").format(1)', clipboard: 'navigator.clipboard.writeText("a").catch(function () {})', popover: 'document.body.togglePopover.name.trim()',
       table: 'document.createElement("table").insertRow()', fields: 'new Option("a")', document: 'document.forms.length', css: 'CSS.escape("1")',
       performance: 'performance.mark("a")', text: 'new TextDecoder("latin1")', response: 'Response.error()', streams: 'new TransformStream()',
       channel: 'new BroadcastChannel("a").close()', range: 'document.createRange().comparePoint(document.body, 0)', path: 'new Path2D("M0 0")',

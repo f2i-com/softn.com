@@ -469,6 +469,18 @@ const DROPPED_ATTRIBUTES = new Set([
   'data-runtime-url',
 ]);
 
+/**
+ * What an app's `popover` attribute is on the page: the browser's own never opens (it would be drawn
+ * over the whole page), so the app's side opens it (guest-popover.ts) inside the app's box, drawn as
+ * a browser draws one (PAGE_BASE_CSS), and an app's `[popover]` and `:popover-open` read these.
+ */
+export const POPOVER_ATTR = 'data-softn-popover';
+export const POPOVER_OPEN_ATTR = 'data-softn-popover-open';
+export function popoverKind(value: string): 'auto' | 'manual' | 'hint' {
+  const kind = value.trim().toLowerCase();
+  return kind === '' || kind === 'auto' ? 'auto' : kind === 'hint' ? 'hint' : 'manual';
+}
+
 /** Safe CSS color syntax allowed for `<softn-chart color="...">` (no `url(...)` / `var(...)` / injection). */
 const SAFE_CHART_COLOR_RE = /^(?:#[0-9a-f]{3,8}|(?:rgb|rgba|hsl|hsla)\([0-9.,%\s/]+\)|[a-z]{3,24})$/i;
 

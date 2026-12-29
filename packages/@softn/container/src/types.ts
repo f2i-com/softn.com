@@ -1099,6 +1099,12 @@ export type HostToWorkerMsg =
       scripts: ExtractedScript[];
       /** The page's scripts, for the app's document (each where it was). */
       placed?: PlacedScript[];
+      /** The sizes of the elements the page was drawn with, for an app whose code reads sizes. */
+      boxes?: MeasuredBoxTuple[];
+      /** Whether the page itself has `crypto.subtle`, and does the app's calls where its Worker has none. */
+      subtle?: boolean;
+      /** The languages the person reads, as the page is told them (a Worker may be told others). */
+      languages?: string[];
       textFiles: Record<string, string>;
       /** Every other file of the app, as its bytes; the Worker writes one out as base64 when a script reads it. */
       binaryFiles: Record<string, Uint8Array>;

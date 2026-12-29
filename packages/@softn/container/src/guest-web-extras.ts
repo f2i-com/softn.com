@@ -5,8 +5,11 @@
  * none of it reaches anything the app could not reach without it.
  */
 import { CANVAS_PATHS_SOURCE } from './guest-canvas-paths';
+import { CLIPBOARD_SOURCE } from './guest-clipboard';
 import { GAMEPADS_SOURCE, POINTER_LOCK_SOURCE } from './guest-game-input';
+import { INTL_SOURCE } from './guest-intl';
 import { MEDIA_SOURCE, PLAYER_SOURCE } from './guest-media';
+import { POPOVER_SOURCE } from './guest-popover';
 import { SAMPLES_SOURCE, SOUND_SOURCE } from './guest-sound';
 import type { WebExtra } from './web-extras-names';
 
@@ -1968,12 +1971,13 @@ const STYLES = String.raw`
 `;
 
 const GROUPS: Record<WebExtra, string> = {
+  locale: INTL_SOURCE, clipboard: CLIPBOARD_SOURCE, popover: POPOVER_SOURCE,
   table: TABLE, fields: FIELDS, document: DOCUMENT, css: CSS, performance: PERFORMANCE, text: TEXT, response: RESPONSE,
   streams: STREAMS, channel: CHANNEL, range: RANGE, path: CANVAS_PATHS_SOURCE, xml: XML, styles: STYLES,
   pointer: POINTER_LOCK_SOURCE, gamepad: GAMEPADS_SOURCE, media: MEDIA_SOURCE, player: PLAYER_SOURCE, sound: SOUND_SOURCE, samples: SAMPLES_SOURCE,
 };
 /** What a Worker of the app's has a use for: it has no document, and hears no channel of the page's. */
-const FOR_WORKERS: ReadonlySet<WebExtra> = new Set<WebExtra>(['performance', 'text', 'response', 'streams']);
+const FOR_WORKERS: ReadonlySet<WebExtra> = new Set<WebExtra>(['locale', 'performance', 'text', 'response', 'streams']);
 
 /** The program of the groups named, for the app's page or for a Worker of its. */
 export function webExtrasSource(names: readonly WebExtra[], forWorker = false): string {

@@ -557,8 +557,11 @@ var __softnShell = (function (win) {
   function inlineHandler(code) {
     if (Object.prototype.hasOwnProperty.call(HANDLERS, code)) return HANDLERS[code];
     var fn = null;
+    // One call, as most are (onclick="save()"): where a promise nobody holds is heard of if it
+    // fails (a web container), its answer is.
+    var held = '__softnHeld' in globalThis && /^\s*(?!if\b|for\b|while\b|with\b|switch\b|return\b)[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*\([^()]*\)\s*;?\s*$/.test(code);
     try {
-      fn = (0, eval)('(function (event) {\n' + code + '\n})');
+      fn = (0, eval)('(function (event) {\n' + (held ? '__softnHeld=' : '') + code + '\n})');
     } catch (error) {
       warnOnce('inline:' + code, 'on...="' + code + '" written by the page\u2019s code is not JavaScript: ' + (error && error.message ? error.message : error));
       HANDLERS[code] = null;
@@ -1251,6 +1254,8 @@ var __softnShell = (function (win) {
       case 'dir': return dirOf(r) === p.dir;
       case 'defined': return !html || r.tag.indexOf('-') < 0;
       case 'modal': return r.tag === 'dialog' && getAttr(r, 'data-softn-modal') !== null && getAttr(r, 'open') !== null;
+      // Marked by a web container, whose popovers these are (guest-popover.ts).
+      case 'popover-open': return getAttr(r, 'data-softn-popover-open') !== null;
       case 'open': return (r.tag === 'details' || r.tag === 'dialog') && getAttr(r, 'open') !== null;
       // A pseudo-element, and what needs a pointer, a screen or a history
       // this document does not have: hover, visited, autofill and the rest.

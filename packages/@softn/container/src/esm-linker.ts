@@ -229,14 +229,22 @@ function isIdentPart(ch: number): boolean {
   return isIdentStart(ch) || (ch >= 48 && ch <= 57);
 }
 
+/** Text put in place of what is from `start` to `end` (the same place twice: put in, with nothing taken out). */
+interface SourceEdit {
+  start: number;
+  end: number;
+  replacement: string;
+}
+
 /** Apply non-overlapping source edits in a single O(N + M) forward pass (dropping any nested edit inside an earlier outer span). */
 function applyEditsLinear(
   code: string,
-  edits: Array<{ start: number; end: number; replacement: string }>,
+  edits: SourceEdit[],
   preserveLines = false
 ): string {
   if (edits.length === 0) return code;
-  edits.sort((a, b) => a.start - b.start || b.end - a.end);
+  // What is put in at a place (nothing taken out) goes before what replaces the text there.
+  edits.sort((a, b) => a.start - b.start || Number(b.end === b.start) - Number(a.end === a.start) || b.end - a.end);
   const parts: string[] = [];
   let cursor = 0;
   for (const edit of edits) {
@@ -278,7 +286,10 @@ function tokenizeTopLevel(code: string): Token[] {
   let headDepth = -1;
   let headKind: BraceKind = 'class';
   let headAngles = 0;
-  let headWord = -1;
+  // (No place among the tokens: as -1, the place before the first, a script that begins with a
+  // word had its first `{` read as a class's body.)
+  const NONE = -2;
+  let headWord = NONE;
 
   // A word after a `.` is a property's name (`x.default / 2`, `a?.in / b`), however it is spelled.
   const afterDot = (k: number): boolean => k > 0 && tokens[k - 1].type === 'punct' && tokens[k - 1].value === '.';
@@ -327,7 +338,7 @@ function tokenizeTopLevel(code: string): Token[] {
     const k = tokens.length - 1;
     if (headWord === k) {
       // `class {`: an unnamed class's body.
-      headWord = -1;
+      headWord = NONE;
       return headKind;
     }
     if (headDepth === openers.length && headAngles <= 0) {
@@ -530,7 +541,7 @@ function tokenizeTopLevel(code: string): Token[] {
           headDepth = openers.length;
           headAngles = 0;
         }
-        headWord = -1;
+        headWord = NONE;
       }
       if ((word === 'class' || word === 'interface' || word === 'enum') && !afterDot(tokens.length)) {
         headWord = tokens.length;
@@ -583,7 +594,7 @@ function tokenizeTopLevel(code: string): Token[] {
         headDepth = openers.length;
         headAngles = 0;
       }
-      headWord = -1;
+      headWord = NONE;
     }
     if (chStr === '(' || chStr === '[') {
       openers.push(tokens.length);
@@ -861,14 +872,14 @@ export function tooLongForEval(code: string): boolean {
  * names are found by reading the script's tokens; where brackets do not balance, nothing is
  * changed or made global and `trusted` says so.
  */
-export function classicScriptAsFunction(code: string, name: string): { source: string; names: string[]; trusted: boolean } {
+export function classicScriptAsFunction(code: string, name: string, asyncNames?: ReadonlySet<string>): { source: string; names: string[]; trusted: boolean } {
   const top = scanTopLevel(code);
-  const { prologue, body, names } = asFunctionBody(code, top);
+  const { prologue, body, names } = asFunctionBody(code, top, heldIn(code, top, asyncNames));
   return { source: `function ${name}() {${prologue}\n${body}\n}`, names, trusted: top.trusted };
 }
 
 /** A classic script as a function's body: what makes its names the page's, the script, and those names. */
-function asFunctionBody(code: string, top: TopLevel): { prologue: string; body: string; names: string[] } {
+function asFunctionBody(code: string, top: TopLevel, held: SourceEdit[]): { prologue: string; body: string; names: string[] } {
   const { trusted } = top;
   // Its functions are the page's, replacing one the page has, as a declaration does in a browser.
   const functions = trusted ? [...top.functions].filter(validGlobalName) : [];
@@ -878,14 +889,9 @@ function asFunctionBody(code: string, top: TopLevel): { prologue: string; body: 
   const all = new Set<string>([...functions, ...names]);
   const globals = trusted ? [...top.plainVars].filter((n) => validGlobalName(n) && !all.has(n)) : [];
   // Each `var` taken out is a `;`: the statement goes on as assignments (`; a = 1, b`).
-  const body =
-    trusted && top.takenVars.length > 0
-      ? applyEditsLinear(
-          code,
-          top.takenVars.map((tok) => ({ start: tok.start, end: tok.end, replacement: ';' })),
-          false
-        )
-      : code;
+  const body = trusted
+    ? applyEditsLinear(code, [...top.takenVars.map((tok) => ({ start: tok.start, end: tok.end, replacement: ';' })), ...held], false)
+    : code;
   const prologue = [
     top.strict ? " 'use strict';" : '',
     globals.length > 0 ? ` __softnGlobalVars(${JSON.stringify(globals)});` : '',
@@ -915,13 +921,14 @@ function asFunctionBody(code: string, top: TopLevel): { prologue: string; body: 
  * function called at once, as a long script is: the engine stops eval'd code at such a
  * declaration ("cannot access a lexical binding before initialization").
  */
-export function scriptForEval(code: string): string {
+export function scriptForEval(code: string, asyncNames?: ReadonlySet<string>): string {
   const top = scanTopLevel(code);
+  const held = heldIn(code, top, asyncNames);
   if (top.trusted && top.patterned) {
-    const { prologue, body } = asFunctionBody(code, top);
+    const { prologue, body } = asFunctionBody(code, top, held);
     return `(function () {${prologue} ${body}\n}).call(globalThis);`;
   }
-  return publishTopLevel(code, top, top.strict);
+  return publishTopLevel(code, top, top.strict, held);
 }
 
 /**
@@ -931,27 +938,39 @@ export function scriptForEval(code: string): string {
  * page whose `<script type="text/typescript">` declared a function the next script called
  * found nothing there. Everything is published, as for a strict script handed to eval.
  */
-export function typeScriptScriptPublished(code: string): string {
-  return publishTopLevel(code, scanTopLevel(code), true);
+export function typeScriptScriptPublished(code: string, asyncNames?: ReadonlySet<string>): string {
+  const top = scanTopLevel(code);
+  return publishTopLevel(code, top, true, heldIn(code, top, asyncNames, true));
+}
+
+/** A script as it is, but for the calls whose answers it drops, marked to be heard of: a Worker's own, at the top of its program. */
+export function heldCallsMarked(code: string, asyncNames: ReadonlySet<string>, typed = false): string {
+  return applyEditsLinear(code, heldCalls(tokenizeTopLevel(code), code, asyncNames, typed));
+}
+
+/** The calls of a classic script whose answers are dropped, marked to be heard of (heldCalls). */
+function heldIn(code: string, top: TopLevel, asyncNames: ReadonlySet<string> = asyncNamesOf([code]), typed = false): SourceEdit[] {
+  return top.trusted ? heldCalls(top.tokens, code, asyncNames, typed) : [];
 }
 
 /** `code` with its top-level names made the page's: let, const and class always; with `everything`, its functions and vars too. */
-function publishTopLevel(code: string, top: TopLevel, everything: boolean): string {
+function publishTopLevel(code: string, top: TopLevel, everything: boolean, held: SourceEdit[]): string {
   if (!top.trusted) return code;
   const functions = everything ? [...top.functions].filter(validGlobalName) : [];
   const names = new Set<string>(top.lexical);
   if (everything) for (const set of [top.plainVars, top.otherVars]) for (const n of set) if (!top.functions.has(n)) names.add(n);
   const published = [...names].filter(validGlobalName);
-  if (published.length === 0 && functions.length === 0) return code;
+  if (published.length === 0 && functions.length === 0) return applyEditsLinear(code, held);
   const call = [
     functions.length > 0 ? `__softnGlobals({ ${accessorsFor(functions)} }, false);` : '',
     published.length > 0 ? `__softnGlobals({ ${accessorsFor(published)} }, true);` : '',
   ].filter(Boolean).join(' ');
-  if (!top.strict) return `${call} ${code}`;
+  if (!top.strict) return `${call} ${applyEditsLinear(code, held)}`;
   const directive = top.tokens[0];
   const ended = top.tokens[1]?.type === 'punct' && top.tokens[1].value === ';';
   const at = ended ? top.tokens[1].end : directive.end;
-  return `${code.slice(0, at)}${ended ? '' : ';'} ${call}${code.slice(at)}`;
+  // (Nothing is marked before the directive's end.)
+  return `${code.slice(0, at)}${ended ? '' : ';'} ${call}${applyEditsLinear(code, held).slice(at)}`;
 }
 
 /** Names that may be made the page's globals: a plain name, and not one the page's own. */
@@ -1124,6 +1143,186 @@ function scanTopLevel(code: string): TopLevel {
   if (depth !== 0) trusted = false;
   const strict = tokens[0]?.type === 'string' && /^(['"])use strict\1$/.test(tokens[0].value);
   return { tokens, functions, lexical, plainVars, takenVars: taken, otherVars, patterned, trusted, strict };
+}
+
+/** The name a call's answer is given to, to be heard of if it is a promise that fails (guest-browser-globals.ts). */
+export const HELD_NAME = '__softnHeld';
+
+/** The names an app's code gives its `async` functions: a statement that calls one leaves a promise behind. */
+export function asyncNamesOf(texts: Iterable<string>, into: Set<string> = new Set()): Set<string> {
+  for (const text of texts) {
+    if (!text.includes('async')) continue;
+    // (One of a letter or two is a build tool's, given to many things: a call of it is not marked.)
+    for (const m of text.matchAll(/\basync\s+(?:function\s+)?([A-Za-z_$][\w$]{2,})\s*[(<]|([A-Za-z_$][\w$]{2,})\s*[=:]\s*async\b/g)) {
+      const name = m[1] ?? m[2];
+      if (name !== 'function') into.add(name);
+    }
+  }
+  return into;
+}
+
+/** The longest module with no import and no export that is read for the calls whose answers it drops. */
+const MAX_HELD_CHARS = 1_000_000;
+/** Words the tokenizer reads as plain names, which with a `(` after them are no call. */
+const NOT_CALLED = new Set(['switch', 'catch', 'super', 'try', 'finally', 'throw', 'debugger', 'with', 'console']);
+/** Calls that answer with a promise, whoever wrote the code. */
+const PROMISED = new Set(['fetch', 'import', 'then', 'finally']);
+
+/**
+ * The calls a script makes and drops the answer of (`load();`), each marked by `__softnHeld=`
+ * before it. In a browser a promise that fails with nobody holding it is the page's to hear
+ * (`unhandledrejection`) and is in the console; the engine says nothing of one, and an app
+ * whose `load()` failed as it started stayed empty with no word of why. What is set to that
+ * name is heard of if it is a promise that fails.
+ *
+ * Marked are the statements that are such a call: at the script's own top, any; in a function
+ * (which may run thousands of times a second), one of an `async` function the app declares by
+ * that name, of `fetch`, `import` or `Promise.…`, one that ends in `.then()`, and an `async`
+ * function called where it is written. Text is only put in, never taken out (but for a `void`, which says
+ * the same), so no line moves; a place that cannot be told for the start of a statement is left.
+ */
+function heldCalls(tokens: Token[], code: string, asyncNames: ReadonlySet<string>, typed: boolean): SourceEdit[] {
+  const edits: SourceEdit[] = [];
+  const closes = new Map<number, number>();
+  for (let k = 0; k < tokens.length; k++) if (tokens[k].open !== undefined) closes.set(tokens[k].open as number, k);
+  const is = (k: number, value: string): boolean => tokens[k]?.type === 'punct' && tokens[k].value === value;
+  const dotted = (k: number): boolean => is(k - 1, '.');
+  const starts = new Uint8Array(tokens.length + 1);
+  /** Of an open brace: whether what it opens is a statement of its own (its `}` ends one), and whether it is the script's own top still. */
+  const whole = new Set<number>();
+  const top = new Set<number>();
+  const open: number[] = [];
+  let label = -1;
+
+  // The call that begins at k: what it calls last, and whether the chain ends with a call.
+  const callAt = (k: number): { last: string; calls: number; ends: boolean; own: boolean } | null => {
+    let m = k;
+    const made = tokens[m].type === 'keyword' && tokens[m].value === 'new';
+    if (made) m++;
+    const head = tokens[m];
+    if (!head) return null;
+    let last = '';
+    let calls = 0;
+    let ends = false;
+    let own = false;
+    if (is(m, '(') && !made) {
+      const close = closes.get(m);
+      if (close === undefined) return null;
+      own = tokens[m + 1]?.value === 'async';
+      last = own ? 'async' : '';
+      // (async function () {}())
+      if (own && is(close - 1, ')') && is((tokens[close - 1].open ?? 0) - 1, '}')) { calls = 1; ends = true; }
+      m = close + 1;
+    } else if (head.type === 'ident' ? !NOT_CALLED.has(head.value) || (head.value === 'super' && is(m + 1, '.')) : head.type === 'keyword' && (NAME_KEYWORDS.has(head.value) || (head.value === 'import' && !made))) {
+      // (`async (x) => …` is no call.)
+      if (head.value === 'async' || head.value === 'interface') return null;
+      last = head.value;
+      // (Promise.reject(…), Promise.all(…): a promise whatever is asked of it.)
+      own = head.value === 'Promise' && !made && is(m + 1, '.');
+      m++;
+    } else return null;
+    for (;;) {
+      const t = tokens[m];
+      if (!t || t.type !== 'punct') break;
+      if (t.value === '(' || t.value === '[') {
+        const close = closes.get(m);
+        if (close === undefined) return null;
+        ends = t.value === '(';
+        if (ends) calls++;
+        else last = '';
+        m = close + 1;
+        // A method's or a function's head, read for a call: its body, its type or its arrow follows.
+        if (ends && (is(m, '{') || is(m, ':') || arrowAt(tokens, m))) return null;
+        continue;
+      }
+      if (t.value === '.' || (t.value === '?' && is(m + 1, '.') && tokens[m + 1].start === t.end)) {
+        m += t.value === '.' ? 1 : 2;
+        if (is(m, '#')) m++;
+        const name = tokens[m];
+        if (name?.type === 'ident' || name?.type === 'keyword') { last = name.value; m++; }
+        else if (t.value === '.' || !(is(m, '(') || is(m, '['))) return null;
+        ends = false;
+        continue;
+      }
+      // TypeScript's: `load<Row>()`, `load()!`.
+      if (typed && t.value === '<') {
+        const end = angleEnd(tokens, m);
+        if (end > 0 && is(end + 1, '(')) { m = end + 1; continue; }
+      }
+      if (typed && t.value === '!' && t.start === tokens[m - 1].end && !is(m + 1, '=')) { m++; continue; }
+      break;
+    }
+    if (made) calls--;
+    return calls > 0 ? { last, calls, ends, own } : null;
+  };
+
+  for (let k = 0; k < tokens.length; k++) {
+    const t = tokens[k];
+    const around = open.length > 0 ? open[open.length - 1] : -1;
+    const inStatements = around < 0 || (tokens[around].value === '{' && tokens[around].brace === 'block');
+    const prev = tokens[k - 1];
+    if (inStatements && !starts[k] && !(t.type === 'punct' && (t.value === ';' || t.value === '}'))) {
+      if (!prev || k - 1 === around) starts[k] = 1;
+      else if (prev.type === 'punct') {
+        const broke = breakBetween(code, prev.end, t.start) && !goesOn(t);
+        if (prev.value === ';') starts[k] = 1;
+        else if (prev.value === '}') starts[k] = Number(broke || (prev.open !== undefined && whole.has(prev.open)));
+        else if (prev.value === ')' && prev.open !== undefined) {
+          // `if (x)`, `for await (…)`: the head of a statement, and the one it runs.
+          let word = prev.open - 1;
+          if (tokens[word]?.value === 'await' && tokens[word - 1]?.value === 'for') word--;
+          starts[k] = Number(broke || (STATEMENT_HEADS.has(tokens[word]?.value ?? '') && !dotted(word)));
+        } else if (prev.value === ']') starts[k] = Number(broke);
+      } else if (prev.type === 'keyword' && !dotted(k - 1)) {
+        if (prev.value === 'else' || prev.value === 'do') starts[k] = 1;
+        else if (NAME_KEYWORDS.has(prev.value)) starts[k] = Number(breakBetween(code, prev.end, t.start) && !goesOn(t));
+      } else if (prev.type === 'keyword' || !/^(?:extends|implements|throw|declare|abstract|namespace|module)$/.test(prev.value) || dotted(k - 1)) {
+        starts[k] = Number(breakBetween(code, prev.end, t.start) && !goesOn(t));
+      }
+    }
+    if (t.type === 'punct') {
+      if (t.value === '{' || t.value === '(' || t.value === '[') {
+        if (t.value === '{' && t.brace === 'block' && inStatements) {
+          const outer = around < 0 || top.has(around);
+          if (starts[k] || (prev?.type === 'ident' && (prev.value === 'try' || prev.value === 'finally' || prev.value === 'catch') && !dotted(k - 1))) {
+            whole.add(k);
+            if (outer) top.add(k);
+          } else if (prev && prev.type === 'punct' && prev.value === ')' && prev.open !== undefined) {
+            // `function name(…) {`: a declaration where it begins a statement.
+            let word = prev.open - 1;
+            if (tokens[word]?.value !== 'function') word--;
+            if (tokens[word]?.value === '*') word--;
+            if (tokens[word]?.value === 'function') {
+              if (tokens[word - 1]?.value === 'async') word--;
+              if (starts[word] || tokens[word - 1]?.value === 'export' || (tokens[word - 1]?.value === 'default' && tokens[word - 2]?.value === 'export')) whole.add(k);
+            }
+          }
+        }
+        open.push(k);
+      } else if (t.value === '}' || t.value === ')' || t.value === ']') {
+        // Brackets that do not balance: the script is not read as it is written, and is left as it is.
+        if (open.pop() !== t.open || t.open === undefined) return [];
+      } else if (t.value === ':' && label === open.length) {
+        label = -1;
+        starts[k + 1] = 1;
+      } else if (t.value === '?' && label === open.length) label = -1;
+      if (t.value !== '(') continue;
+    }
+    if (!starts[k]) continue;
+    if (t.type === 'keyword' && (t.value === 'case' || t.value === 'default') && !dotted(k)) { label = open.length; continue; }
+    const silent = t.type === 'keyword' && t.value === 'void';
+    const at = silent ? k + 1 : k;
+    if (!tokens[at]) break;
+    const call = callAt(at);
+    if (!call) continue;
+    const atTop = around < 0 || top.has(around);
+    const promised = call.ends && (call.own ? call.calls === 1 || PROMISED.has(call.last) : PROMISED.has(call.last) || asyncNames.has(call.last));
+    // At the top, a plain function called where it is written answers nothing: a bundle in one is left as it was.
+    if (!promised && !(atTop && tokens[at].value !== '(')) continue;
+    if (silent) edits.push({ start: t.start, end: t.end, replacement: HELD_NAME + '=' });
+    else edits.push({ start: t.start, end: t.start, replacement: HELD_NAME + '=' });
+  }
+  return open.length === 0 ? edits : [];
 }
 
 /** Words that end the expression they are in, where a line break after them ends the statement. */
@@ -1582,14 +1781,16 @@ function assignedNames(tokens: Token[]): Set<string> {
  * Transform an ES module's source into a `__softnModules.define(url, async (__exports, __import, __meta) => { ... })`
  * registration, preserving line structure where practical and supporting all ES2025 import/export forms.
  */
-export function transformEsModule(code: string, moduleUrl: string): TransformedModule {
+export function transformEsModule(code: string, moduleUrl: string, asyncNames?: ReadonlySet<string>): TransformedModule {
   // A first line `#!…` is a comment at a module's very start, and only there: in the
   // registration it is not at the start, and the module did not compile.
   if (code.charCodeAt(0) === 35 && code.charCodeAt(1) === 33) code = `//${code.slice(2)}`;
   // Bundlers often emit a self-contained script even when the HTML uses type="module".
   // Only a keyword can require a rewrite. A match in a string or comment falls back to the scanner.
-  const tokens = /\b(?:import|export)\b/.test(code) ? tokenizeTopLevel(code) : [];
-  const edits: Array<{ start: number; end: number; replacement: string }> = [];
+  // (And, in the app's own, the calls whose answers are dropped, unless it is a long bundle with nothing else to rewrite.)
+  const own = !moduleUrl.startsWith('softn-vendor:');
+  const tokens = (own && code.length <= MAX_HELD_CHARS) || /\b(?:import|export)\b/.test(code) ? tokenizeTopLevel(code) : [];
+  const edits: SourceEdit[] = own ? heldCalls(tokens, code, asyncNames ?? asyncNamesOf([code]), /\.(?:[cm]?ts|tsx|vue)$/i.test(moduleUrl)) : [];
   const exportGetters = new Map<string, string>(); // exportedName -> localExpr
   const staticImports: string[] = [];
   const dynamicImports: string[] = [];
@@ -2054,6 +2255,18 @@ export function transformEsModule(code: string, moduleUrl: string): TransformedM
  * Runtime registry preamble injected once into the ZIPP Worker before any ES module executes.
  */
 export const ESM_REGISTRY_PREAMBLE = String.raw`
+// The answers of the calls whose answers a script drops (heldCalls): one that is a promise is heard of if it fails.
+Object.defineProperty(globalThis, '__softnHeld', {
+  configurable: true,
+  get: function () { return undefined; },
+  set: function (answer) {
+    if (answer === null || typeof answer !== 'object' || !(answer instanceof Promise)) return;
+    answer.then(undefined, function (reason) {
+      if (typeof globalThis.__softnReportError === 'function') globalThis.__softnReportError('unhandledrejection', reason, 0);
+      else console.error(reason);
+    });
+  },
+});
 var __softnModules = (function () {
   var origin = '${VIRTUAL_ORIGIN}/';
   var factories = Object.create(null);

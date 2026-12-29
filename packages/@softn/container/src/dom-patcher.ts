@@ -30,7 +30,9 @@ import {
   flashEmbedSource,
   frameSandbox,
   guardFrame,
+  POPOVER_ATTR,
   hostAttributeValue,
+  popoverKind,
   isLoginHint,
   isPasswordType,
   withholdSavedLogins,
@@ -95,6 +97,9 @@ const GUEST_HEAD_ID = -3;
  * order the app asked for them: applied at once, `focus(); blur()` in one turn ended focused.
  */
 const TREE_PROPERTIES = new Set(['selectedIndex', 'chosen', 'focus', 'blur', 'scrollIntoView', 'scrollTop', 'scrollLeft']);
+
+/** The most elements an app makes for one drawing whose sizes it is told without asking. */
+const MAX_NEW_MEASURED = 400;
 
 /** The most images an app has the page load for it that are not on the page (`new Image()`). */
 const MAX_PRELOADED_IMAGES = 2048;
@@ -335,6 +340,8 @@ export class HostDomPatcher {
   /** Structured values for a `<softn-*>` element whose class has not arrived yet. */
   private readonly pendingProperties = new Map<Element, Array<[string, unknown]>>();
   private readonly measuredIds = new Set<number>();
+  /** The elements made since the last drawing, for an app that reads sizes; null for one that never does. */
+  private newIds: Set<number> | null = null;
   private static readonly MAX_MEASURED_IDS = 2000;
   private cachedOriginBox: { left: number; top: number; at: number } | null = null;
   private readonly dirtyStyleSheets = new Set<Element>();
@@ -1393,7 +1400,7 @@ export class HostDomPatcher {
               this.measuredIds.add(id);
               this.resizeObserver?.observe(el);
               this.scheduleBoxMeasure();
-            }
+            } else if (this.newIds && this.newIds.size < MAX_NEW_MEASURED) this.newIds.add(id);
             break;
           }
 
@@ -1743,7 +1750,7 @@ export class HostDomPatcher {
       }
     }
 
-    if (layoutAffected && this.measuredIds.size > 0) {
+    if (layoutAffected && (this.measuredIds.size > 0 || this.newIds?.size)) {
       this.scheduleBoxMeasure();
     }
   }
@@ -1767,6 +1774,11 @@ export class HostDomPatcher {
     if (name.toLowerCase() === 'src' && el instanceof HTMLMediaElement) this.media.given(el, val);
     const lowerName = name.toLowerCase();
     if (lowerName === NODE_ID_ATTR) return;
+    if (lowerName === 'popover') {
+      if (val === null) el.removeAttribute(POPOVER_ATTR);
+      else el.setAttribute(POPOVER_ATTR, popoverKind(val));
+      return;
+    }
 
     // A password field says it takes no saved login before it is one, and the app does not take that back.
     if (!this.savedLogins) {
@@ -1983,7 +1995,16 @@ export class HostDomPatcher {
     return null;
   }
 
-  /** Consume a recent in-container user activation (single-use for sensitive host actions like clipboard/share). */
+  /**
+   * Whether the person has just clicked or pressed a key in the app. For the clipboard, which a
+   * browser lets a page write for as long after a click: spent by the first write, a second click
+   * on a Copy button (a double click) was refused, and the app said it had not copied.
+   */
+  recentActivation(): boolean {
+    return performance.now() - this.lastActivation <= ACTIVATION_MS;
+  }
+
+  /** Consume a recent in-container user activation (single-use, for what asks something of the person: a share). */
   consumeActivation(): boolean {
     if (performance.now() - this.lastActivation > ACTIVATION_MS) return false;
     this.lastActivation = Number.NEGATIVE_INFINITY;
@@ -3895,70 +3916,106 @@ export class HostDomPatcher {
     });
   }
 
+  private boxOf(id: number, node: Element, origin: { left: number; top: number }): MeasuredBoxTuple {
+    const rect = node.getBoundingClientRect();
+    // With how much it holds, for scrollHeight: a box and what scrolls inside it differ.
+    const htmlEl = node as HTMLElement;
+    return [
+      id,
+      rect.left - origin.left,
+      rect.top - origin.top,
+      rect.width,
+      rect.height,
+      node.scrollWidth,
+      node.scrollHeight,
+      typeof htmlEl.offsetLeft === 'number' ? htmlEl.offsetLeft : 0,
+      typeof htmlEl.offsetTop === 'number' ? htmlEl.offsetTop : 0,
+    ];
+  }
+
+  /**
+   * The size of everything the page was drawn with, for the app to have as its code starts. An
+   * element was measured once the app had asked for its size, and the first answer was 0: a script
+   * that laid out a chart by its box's width as it started drew it with none.
+   */
+  measureDrawn(): MeasuredBoxTuple[] {
+    const origin = this.origin();
+    const boxes: MeasuredBoxTuple[] = [];
+    for (const [id, node] of this.nodes) {
+      if (boxes.length >= HostDomPatcher.MAX_MEASURED_IDS) break;
+      if (node instanceof Element && node.isConnected) boxes.push(this.boxOf(id, node, origin));
+    }
+    return boxes;
+  }
+
+  /**
+   * For an app whose code reads sizes: what it makes from now on is measured as it is drawn, once.
+   * (One it asks about is measured from then on. Asked first, an element had no size yet, and an
+   * app that asks once, in its next frame, as a menu that places itself does, was told 0.)
+   */
+  measureNew(): void {
+    this.newIds ??= new Set();
+  }
+
   private scheduleBoxMeasure(): void {
     if (this.measureScheduled || this.disposed) return;
     this.measureScheduled = true;
-    const run = () => {
-      this.measureScheduled = false;
-      if (this.disposed || this.measuredIds.size === 0) return;
-      const boxes: MeasuredBoxTuple[] = [];
-      const origin = this.origin();
-      // Also observe up to 2 ancestor wrappers of any measured <canvas> (e.g. R3F events.connected div)
-      // so controllers reading element.clientWidth/clientHeight never observe 0 on first interaction.
-      for (const id of [...this.measuredIds]) {
-        if (this.measuredIds.size >= HostDomPatcher.MAX_MEASURED_IDS) break;
-        const node = this.nodes.get(id);
-        if (node instanceof HTMLCanvasElement && node.isConnected) {
-          let anc = node.parentElement;
-          for (let depth = 0; depth < 2 && anc && this.measuredIds.size < HostDomPatcher.MAX_MEASURED_IDS; depth++, anc = anc.parentElement) {
-            const aid = Number(anc.getAttribute(NODE_ID_ATTR));
-            if (Number.isInteger(aid) && aid > 1 && !this.measuredIds.has(aid)) {
-              this.measuredIds.add(aid);
-              this.resizeObserver?.observe(anc);
-            }
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => this.measureNow());
+    else setTimeout(() => this.measureNow(), 0);
+  }
+
+  /** What is to be measured in this frame, now: before the app is told of the frame, which it may ask sizes in. */
+  measureNow(): void {
+    if (!this.measureScheduled) return;
+    this.measureScheduled = false;
+    if (this.disposed || (this.measuredIds.size === 0 && !this.newIds?.size)) return;
+    const boxes: MeasuredBoxTuple[] = [];
+    const origin = this.origin();
+    for (const id of this.newIds ?? []) {
+      const node = this.nodes.get(id);
+      if (node instanceof Element && node.isConnected && !this.measuredIds.has(id)) boxes.push(this.boxOf(id, node, origin));
+    }
+    this.newIds?.clear();
+    // Also observe up to 2 ancestor wrappers of any measured <canvas> (e.g. R3F events.connected div)
+    // so controllers reading element.clientWidth/clientHeight never observe 0 on first interaction.
+    for (const id of [...this.measuredIds]) {
+      if (this.measuredIds.size >= HostDomPatcher.MAX_MEASURED_IDS) break;
+      const node = this.nodes.get(id);
+      if (node instanceof HTMLCanvasElement && node.isConnected) {
+        let anc = node.parentElement;
+        for (let depth = 0; depth < 2 && anc && this.measuredIds.size < HostDomPatcher.MAX_MEASURED_IDS; depth++, anc = anc.parentElement) {
+          const aid = Number(anc.getAttribute(NODE_ID_ATTR));
+          if (Number.isInteger(aid) && aid > 1 && !this.measuredIds.has(aid)) {
+            this.measuredIds.add(aid);
+            this.resizeObserver?.observe(anc);
           }
         }
       }
-      for (const id of this.measuredIds) {
-        const node = this.nodes.get(id);
-        if (node instanceof Element && node.isConnected) {
-          const rect = node.getBoundingClientRect();
-          // With how much it holds, for scrollHeight: a box and what scrolls inside it differ.
-          const htmlEl = node as HTMLElement;
-          const tuple: MeasuredBoxTuple = [
-            id,
-            rect.left - origin.left,
-            rect.top - origin.top,
-            rect.width,
-            rect.height,
-            node.scrollWidth,
-            node.scrollHeight,
-            typeof htmlEl.offsetLeft === 'number' ? htmlEl.offsetLeft : 0,
-            typeof htmlEl.offsetTop === 'number' ? htmlEl.offsetTop : 0,
-          ];
-          const prev = this.lastMeasuredBoxes.get(id);
-          if (
-            !prev ||
-            prev[1] !== tuple[1] ||
-            prev[2] !== tuple[2] ||
-            prev[3] !== tuple[3] ||
-            prev[4] !== tuple[4] ||
-            prev[5] !== tuple[5] ||
-            prev[6] !== tuple[6] ||
-            prev[7] !== tuple[7] ||
-            prev[8] !== tuple[8]
-          ) {
-            this.lastMeasuredBoxes.set(id, tuple);
-            boxes.push(tuple);
-          }
+    }
+    for (const id of this.measuredIds) {
+      const node = this.nodes.get(id);
+      if (node instanceof Element && node.isConnected) {
+        const tuple = this.boxOf(id, node, origin);
+        const prev = this.lastMeasuredBoxes.get(id);
+        if (
+          !prev ||
+          prev[1] !== tuple[1] ||
+          prev[2] !== tuple[2] ||
+          prev[3] !== tuple[3] ||
+          prev[4] !== tuple[4] ||
+          prev[5] !== tuple[5] ||
+          prev[6] !== tuple[6] ||
+          prev[7] !== tuple[7] ||
+          prev[8] !== tuple[8]
+        ) {
+          this.lastMeasuredBoxes.set(id, tuple);
+          boxes.push(tuple);
         }
       }
-      if (boxes.length > 0) {
-        this.callbacks.onSync([['B', boxes]]);
-      }
-    };
-    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(run);
-    else setTimeout(run, 0);
+    }
+    if (boxes.length > 0) {
+      this.callbacks.onSync([['B', boxes]]);
+    }
   }
 
   private attachUiExtensionHooks(el: Element, lower: string): void {

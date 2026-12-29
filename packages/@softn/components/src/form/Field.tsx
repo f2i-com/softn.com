@@ -40,6 +40,43 @@ function message(value: unknown): React.ReactNode | null {
   return value as React.ReactNode;
 }
 
+/** What is filled in or set, among what a Field may wrap. */
+const CONTROLS =
+  'input:not([type="hidden"]), select, textarea, [contenteditable="true"], [role="slider"], [role="spinbutton"], [role="combobox"], [role="switch"], [role="textbox"], [role="listbox"]';
+
+/** Whether a control says itself what it is for: a label of its own, or a name written on it. */
+function named(control: Element): boolean {
+  if (control.hasAttribute('data-softn-unnamed')) return false;
+  if (['aria-label', 'aria-labelledby', 'title'].some((name) => control.getAttribute(name))) return true;
+  return Boolean((control as HTMLInputElement).labels?.length) || control.closest('label') !== null;
+}
+
+/**
+ * The one control a Field wraps is named by its label and described by its note. The group around it
+ * is named too, but a screen reader that goes from field to field (or lists a form's fields) says
+ * a field's own name, and there was none: "edit, blank". With several controls (checkboxes, a
+ * date's three boxes) the label is the group's alone, and one that has a name keeps it.
+ */
+function useControlNamed(body: React.RefObject<HTMLDivElement | null>, label: string | null, note: string | null): void {
+  React.useEffect(() => {
+    const controls = body.current ? Array.from(body.current.querySelectorAll(CONTROLS)) : [];
+    if (controls.length !== 1) return undefined;
+    const control = controls[0];
+    const given: Array<[string, string]> = [];
+    const give = (name: string, value: string | null) => {
+      if (value === null || control.getAttribute(name)) return;
+      control.setAttribute(name, value);
+      given.push([name, value]);
+    };
+    if (!named(control)) give('aria-labelledby', label);
+    give('aria-describedby', note);
+    // Taken back as it was given, unless the control has since been given another.
+    return () => {
+      for (const [name, value] of given) if (control.getAttribute(name) === value) control.removeAttribute(name);
+    };
+  });
+}
+
 export function Field({
   label,
   hint,
@@ -60,6 +97,8 @@ export function Field({
   const hintText = message(hint);
   const invalid = error === true || errorText !== null;
   const note = errorText ?? hintText;
+  const bodyRef = React.useRef<HTMLDivElement>(null);
+  useControlNamed(bodyRef, labelText !== null ? labelId : null, note !== null ? noteId : null);
 
   const fieldStyle: React.CSSProperties = {
     display: horizontal ? 'grid' : 'flex',
@@ -119,7 +158,7 @@ export function Field({
           )}
         </div>
       )}
-      <div style={bodyStyle}>
+      <div ref={bodyRef} style={bodyStyle}>
         {children}
         {note !== null && (
           // An error is announced when it appears; a hint is only there to be read.

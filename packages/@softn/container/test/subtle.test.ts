@@ -6,7 +6,7 @@
  * stops or falls back to something weaker (an OAuth client sends its verifier in the clear).
  * Each call is now the browser's own Web Crypto, in the app's Worker, where its keys are kept.
  */
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { mountSoftNContainer } from '../src/index';
@@ -19,11 +19,11 @@ const ENGINE_FILES = {
 };
 
 /** Runs `body` (an async function's body, in the app) and answers with what it returned, as JSON. */
-async function run(body: string) {
+async function run(body: string, mount = mountSoftNContainer) {
   const host = document.createElement('div');
   document.body.appendChild(host);
   const said: string[] = [];
-  const handle = await mountSoftNContainer(host, {
+  const handle = await mount(host, {
     isolation: 'inline',
     engineWasm: ENGINE_FILES,
     permissionMode: 'deny',
@@ -207,5 +207,27 @@ describe('crypto.subtle in a web container', () => {
       try { await crypto.subtle.encrypt({ name: 'AES-GCM', iv: new Uint8Array(12) }, { type: 'secret' }, text('x')); notAKey = 'sealed'; } catch (e) { notAKey = e.name; }
       return { exponent: [exponent instanceof Uint8Array, Array.from(exponent).join()], hash: pair.publicKey.algorithm.hash.name, unknown, notAKey };`);
     expect(answer).toEqual({ exponent: [true, '1,0,1'], hash: 'SHA-256', unknown: 'NotSupportedError', notAKey: 'TypeError' });
+  });
+
+  it('is done by the page where the Worker has none (Chromium, in a frame with an origin of its own), and let go of with the app', async () => {
+    vi.resetModules();
+    vi.doMock('../src/subtle-calls', async (original) => ({ ...(await original<typeof import('../src/subtle-calls')>()), hasSubtle: () => false }));
+    try {
+      const { SubtleCalls } = await import('../src/subtle-calls');
+      const run_ = vi.spyOn(SubtleCalls.prototype, 'run');
+      const ended = vi.spyOn(SubtleCalls.prototype, 'dispose');
+      const { mountSoftNContainer: mount } = await import('../src/index');
+      const answer = await run(`
+        const key = await crypto.subtle.importKey('raw', text('k'), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+        let refused; try { await crypto.subtle.exportKey('raw', key); refused = 'told'; } catch (e) { refused = e.name; }
+        return { digest: hex(await crypto.subtle.digest('SHA-256', text('abc'))), mac: hex(await crypto.subtle.sign('HMAC', key, text('m'))).length, refused };`, mount);
+      expect(answer).toEqual({ digest: 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad', mac: 64, refused: 'InvalidAccessError' });
+      expect(new Set(run_.mock.instances).size).toBe(1);
+      expect(run_).toHaveBeenCalledTimes(4);
+      await expect.poll(() => ended.mock.instances.includes(run_.mock.instances[0])).toBe(true);
+    } finally {
+      vi.doUnmock('../src/subtle-calls');
+      vi.resetModules();
+    }
   });
 });

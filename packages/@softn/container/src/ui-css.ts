@@ -22,6 +22,14 @@ export const FRAME_BASE_CSS = `
 
 /** The app's page, in the root the page is drawn in. */
 export const PAGE_BASE_CSS = `
+/* A popover, as a browser's own sheet has it, inside the app's box. In a layer of its own, ahead of the app's sheets: any of theirs has its way over it. */
+@layer softn-page {
+  [data-softn-popover] {
+    position: fixed; inset: 0; width: fit-content; height: fit-content; margin: auto; z-index: 2147483000;
+    border: solid; padding: 0.25em; overflow: auto; color: CanvasText; background-color: Canvas;
+  }
+  [data-softn-popover]:not([data-softn-popover-open]) { display: none; }
+}
 /* As wide as a page's body is by itself, which leaves room for its margins, and as tall as the page. */
 [data-softn-viewport] {
   min-height: var(--softn-page-fill, 100%);

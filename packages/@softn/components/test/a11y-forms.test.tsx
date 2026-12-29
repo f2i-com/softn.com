@@ -20,6 +20,7 @@ import { Radio } from '../src/form/Radio';
 import { TextArea } from '../src/form/TextArea';
 import { Input } from '../src/form/Input';
 import { Slider } from '../src/form/Slider';
+import { Field } from '../src/form/Field';
 
 beforeEach(() => {
   document.body.innerHTML = '';
@@ -631,5 +632,27 @@ describe('Slider from the keyboard', () => {
     expect(onChangeEnd).toHaveBeenLastCalledWith(11);
     key(thumb, { key: 'End' });
     expect(onChangeEnd).toHaveBeenLastCalledWith(100);
+  });
+});
+
+describe('Field names the control it wraps', () => {
+  const nameOf = (control: Element | null): string => (control?.getAttribute('aria-labelledby') ?? '').split(' ').map((id) => document.getElementById(id)?.textContent ?? '').join(' ').trim();
+
+  it('an input of the app’s own is announced by the label, and described by what is wrong', () => {
+    const view = mount(<Field label="Phone" hint="With the area code"><input id="own" /></Field>);
+    const input = document.getElementById('own');
+    expect(nameOf(input)).toBe('Phone');
+    expect(document.getElementById(input!.getAttribute('aria-describedby')!)?.textContent).toBe('With the area code');
+    view.rerender(<Field><input id="own" /></Field>);
+    expect(input!.hasAttribute('aria-labelledby') || input!.hasAttribute('aria-describedby')).toBe(false);
+  });
+
+  it('one with a name of its own keeps it, and of several none is given the group’s', () => {
+    mount(<Field label="Outer"><input id="a" aria-label="Inner" /></Field>);
+    mount(<Field label="Outer"><label>Inner <input id="b" /></label></Field>);
+    mount(<Field label="Date"><input id="c" /><input id="d" /></Field>);
+    mount(<Field label="Volume"><Slider value={3} /></Field>);
+    for (const id of ['a', 'b', 'c', 'd']) expect(document.getElementById(id)?.hasAttribute('aria-labelledby'), id).toBe(false);
+    expect(nameOf(document.querySelector('input[type="range"], [role="slider"]'))).toBe('Volume');
   });
 });

@@ -339,7 +339,7 @@ describe('a short classic script', () => {
     const rewritten = classicImportsRewritten(`a.import(x); import('./b.js'); import(spec, { with: { type: 'json' } }); var s = "import('./no.js')"; class C { import(u) { return u; } }`, 'https://app.softn.local/js/x.js');
     expect(rewritten.code).toBe(`a.import(x); __softnModules.import('./b.js', "https://app.softn.local/js/x.js"); __softnModules.import(spec, "https://app.softn.local/js/x.js"); var s = "import('./no.js')"; class C { import(u) { return u; } }`);
     expect(rewritten.named).toEqual(['./b.js']);
-    expect(transformEsModule('const o = { import(u) { return u; } }; import("./c.js");', 'https://app.softn.local/m.js').factoryCode).toContain('const o = { import(u) { return u; } }; __import("./c.js", __meta.url);');
+    expect(transformEsModule('const o = { import(u) { return u; } }; import("./c.js");', 'https://app.softn.local/m.js').factoryCode).toContain('const o = { import(u) { return u; } }; __softnHeld=__import("./c.js", __meta.url);');
     // A member of TypeScript's named import with a return type, and a private method, left as they are.
     const members = 'interface Loader { import(id: string): Promise<unknown>; } class C { #import(x: number) { return x; } run() { return this.#import(1); } import(id: string): string { return id; } }';
     expect(transformEsModule(members, 'https://app.softn.local/m.ts').factoryCode).toContain(members);

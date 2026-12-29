@@ -500,6 +500,8 @@ export function Slider({
           aria-valuenow={value}
           aria-valuetext={formatValue(value)}
           aria-label={ariaLabel ?? givenLabel(attributes) ?? 'Value'}
+          // Called 'Value' for want of a name: a Field around it has a better one.
+          data-softn-unnamed={(ariaLabel ?? givenLabel(attributes)) == null ? '' : undefined}
           aria-disabled={disabled || undefined}
           aria-orientation="horizontal"
           style={isDragging || isHovering ? thumbHoverStyle : thumbStyle}

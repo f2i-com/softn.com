@@ -8,6 +8,8 @@
  * pieces, or in a script read from another site) finds the browser without that group.
  */
 export const WEB_EXTRA_NAMES = {
+  // First, so that what the others write of dates and numbers is by it too.
+  locale: /\bIntl\b|\b(?:toLocale(?:String|DateString|TimeString|UpperCase|LowerCase)|localeCompare)\b/,
   table: /\b(?:insertRow|insertCell|deleteRow|deleteCell|createTHead|createTBody|createTFoot|createCaption|deleteTHead|deleteTFoot|deleteCaption|tBodies|tHead|tFoot|rowIndex|sectionRowIndex|cellIndex)\b|\.(?:rows|cells|caption)\b/,
   fields: /\bnew\s+(?:\w+\.)?Option\b|\b(?:stepUp|stepDown|setRangeText|setSelectionRange|selectionStart|selectionEnd|selectionDirection|textLength)\b|\.(?:select\(\)|control\b)/,
   document: /\.(?:forms|images|links|embeds|anchors)\b|\b(?:createEvent|compareDocumentPosition|isEqualNode)\b/,
@@ -21,6 +23,9 @@ export const WEB_EXTRA_NAMES = {
   path: /\b(?:Path2D|isPointInPath|isPointInStroke|getTransform|createPattern|createConicGradient|DOMMatrix(?:ReadOnly)?|DOMPoint(?:ReadOnly)?|WebKitCSSMatrix)\b/,
   xml: /\b(?:DOMParser|XMLSerializer|responseXML)\b/,
   styles: /\bgetComputedStyle\b/,
+  // After the fields' selection, which it goes by.
+  clipboard: /clipboard|\bexecCommand\b/i,
+  popover: /popover/i,
   pointer: /pointer-?lock/i,
   gamepad: /gamepad/i,
   media: /<(?:audio|video)\b|['"`](?:audio|video)['"`]|\b(?:canPlayType|canplaythrough|loadedmetadata|HTML(?:Audio|Video|Media)Element)\b/i,

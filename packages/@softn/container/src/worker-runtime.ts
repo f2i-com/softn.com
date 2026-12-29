@@ -16,15 +16,19 @@ import { shellPrelude } from '../../core/src/document-shell/shell-source';
 import { WorkerSound } from './worker-sound';
 import { bytesToBase64, mimeTypeFor, piecesSize, piecesToBytes, readRunnableModule, resolveVfsPath, VIRTUAL_ORIGIN } from './archive';
 import { matchBackendTarget, type BackendRoutingConfig, type ParsedBackendTarget } from './backend-transport';
+import { AppIntl, personsLanguages } from './app-intl';
 import { CanvasAsk } from './canvas-ask';
+import { SubtleCalls, collectKeyIds, hasSubtle } from './subtle-calls';
 import { encodePng, replayCanvasCommands } from './canvas-replay';
 import { canvasSide } from './host-policy';
 import {
   CLASSIC_GLOBALS_HELPER,
   ESM_REGISTRY_PREAMBLE,
   MAX_RUNTIME_MODULE_BYTES,
+  asyncNamesOf,
   classicImportsRewritten,
   classicScriptAsFunction,
+  heldCallsMarked,
   looksLikeModule,
   resolveModuleSpecifier,
   isAllowedExternalVendorModule,
@@ -136,19 +140,6 @@ interface AppWorker {
   /** A drain of its engine under way, and whether an answer given in it asks for another round. */
   draining: boolean;
   drainAgain: boolean;
-}
-
-/** The ids of the keys in an answer of crypto.subtle (`$k`), into `into`. */
-function collectKeyIds(value: unknown, into: Set<string>, depth: number): void {
-  if (depth > 16 || !value || typeof value !== 'object') return;
-  if (Array.isArray(value)) {
-    for (const item of value) collectKeyIds(item, into, depth + 1);
-    return;
-  }
-  const record = value as Record<string, unknown>;
-  const key = record.$k as { id?: unknown } | undefined;
-  if (key && typeof key === 'object' && typeof key.id === 'string') into.add(key.id);
-  for (const item of Object.values(record)) collectKeyIds(item, into, depth + 1);
 }
 
 interface MirrorPicture {
@@ -444,21 +435,6 @@ const MAX_BODY_BYTES = 64 * 1024 * 1024;
 /** The most of all the bodies waiting for their requests at once. */
 const MAX_PENDING_BODY_BYTES = 96 * 1024 * 1024;
 
-/** What the app's crypto.subtle does, each by the Worker's own; and those that make keys, which an app holds so many of at once. */
-const SUBTLE_OPS = new Set(['encrypt', 'decrypt', 'sign', 'verify', 'digest', 'generateKey', 'deriveKey', 'deriveBits', 'importKey', 'exportKey', 'wrapKey', 'unwrapKey']);
-const MAKES_KEYS = new Set(['generateKey', 'deriveKey', 'importKey', 'unwrapKey']);
-const MAX_CRYPTO_KEYS = 10_000;
-const MAX_CRYPTO_KEY_BYTES = 64 * 1024 * 1024;
-/** The most one key may hold, and (in bits, eight times this) the most derived at once. */
-const MAX_ONE_KEY_BYTES = 1024 * 1024;
-
-/** What a key asks to hold, in bytes, by the algorithm it is made with: its length, or an RSA modulus (its private key holds about five of those). */
-function askedKeyBytes(algorithm: unknown): number {
-  if (!algorithm || typeof algorithm !== 'object') return 0;
-  const told = algorithm as { length?: unknown; modulusLength?: unknown };
-  const bits = Math.max(Number(told.length) || 0, (Number(told.modulusLength) || 0) * 5);
-  return Number.isFinite(bits) && bits > 0 ? Math.ceil(bits / 8) : 0;
-}
 /** A part of a body: words, or base64 and (for a part of a file) which of its bytes are the part's. */
 interface BodyPiece {
   text?: unknown;
@@ -837,7 +813,13 @@ export class ContainerWorkerSession {
    * And the pictures the app draws into canvases, made ready here as the app first draws each.
    */
   private mirrorCanvases = false;
+  /** The languages the person reads, for navigator.languages and what is written for no language in particular. */
+  private languages = ['en-US', 'en'];
+  /** Dates, money and sorting as other languages have them, which the engine does not know. */
+  private readonly intl = new AppIntl();
   private namesReadBack = false;
+  /** The names the app's files give their `async` functions: a statement that only calls one is heard of if it fails. */
+  private asyncNames: ReadonlySet<string> = new Set();
   /** Answers what a canvas is asked at once and needs no copy for: a text's width, a point in a path. */
   private readonly canvasAsk = new CanvasAsk();
   /** The copies, the pictures and the blobs, each the least lately used first. */
@@ -938,13 +920,9 @@ export class ContainerWorkerSession {
   private netAbort = new AbortController();
   /** The app's side's synchronous calls (installBridges): an app Worker's engine takes some of them. */
   private appSyncCall: ((kind: unknown, args: unknown) => unknown) | null = null;
-  /** The app's keys for crypto.subtle, by the id its side knows each by. */
-  private readonly cryptoKeys = new Map<string, CryptoKey>();
-  private nextCryptoKey = 1;
-  /** Keys being made now, and what the keys kept hold (counted by the call that made them). */
-  private cryptoMaking = 0;
-  private cryptoKeyBytes = 0;
-  private readonly cryptoKeyWeights = new Map<string, number>();
+  /** The app's crypto.subtle and its keys, where this Worker has the browser's; else the page does the calls ('page'), or nobody. */
+  private readonly subtle = new SubtleCalls();
+  private subtleBy: 'worker' | 'page' | null = hasSubtle() ? 'worker' : null;
   private readonly timers = new Map<number, ReturnType<typeof setTimeout>>();
   /** The host says the app is not on screen: its timers wait (`heldTimers`: timer id to its callback), and no frame is asked for. */
   private paused = false;
@@ -1118,6 +1096,11 @@ export class ContainerWorkerSession {
     this.textFiles = Object.assign(Object.create(null), msg.textFiles);
     this.binaryFiles = Object.assign(Object.create(null), msg.binaryFiles);
     this.agentMode = msg.agent?.mode;
+    if (this.subtleBy === null && msg.subtle === true) this.subtleBy = 'page';
+    // The sizes of what the page was drawn with, there before the app's first line reads one.
+    if (Array.isArray(msg.boxes) && msg.boxes.length > 0) this.syncWaiting.unshift([['B', msg.boxes]]);
+    // (An agent's run is the same wherever it is made.)
+    if (!msg.agent) this.languages = personsLanguages(msg.languages);
     this.importMap = { ...msg.manifest.importMap };
     this.vendorModules = { ...(msg.vendorModules ?? {}) };
     this.runtimeUrl = msg.runtimeUrl || '/runtime/';
@@ -1249,6 +1232,7 @@ export class ContainerWorkerSession {
         if (typeof v === 'string') appTexts.push(v);
         if (/\.(?:tsx|jsx)$/i.test(k)) needsJsx = true;
       }
+      this.asyncNames = asyncNamesOf(appTexts);
       const needsBundledThree = typeof OffscreenCanvas === 'function' && appTexts.some((t) => hasBundledThree(t));
       const needsWebgl = needsBundledThree || appTexts.some((t) => USES_WEBGL_RE.test(t));
       const needsIndexedDb = appTexts.some((t) => USES_IDB_RE.test(t));
@@ -1434,9 +1418,9 @@ export class ContainerWorkerSession {
             }
           }
           const size = utf8Length(code);
-          if (size > left || !tooLongForEval(scriptForEval(code)) || looksLikeModule(code)) continue;
+          if (size > left || !tooLongForEval(scriptForEval(code, this.asyncNames)) || looksLikeModule(code)) continue;
           const fn = `__softnStandby${standbyBlocks.length}`;
-          standbyBlocks.push(classicScriptAsFunction(code, fn).source);
+          standbyBlocks.push(classicScriptAsFunction(code, fn, this.asyncNames).source);
           standbyFiles.push(path);
           this.standbyScripts.set(path, fn);
           this.standbyByText.set(text, fn);
@@ -1474,17 +1458,17 @@ export class ContainerWorkerSession {
           // what it declares at its top made the page's.
           let body: string;
           const code = classicCode.get(s) ?? s.code;
-          const evaluated = s.language === 'typescript' ? '' : scriptForEval(code);
+          const evaluated = s.language === 'typescript' ? '' : scriptForEval(code, this.asyncNames);
           const displayFile = s.displayFile || (s.src ? s.originPath : 'inline-script.js');
           const startLine = s.startLine ?? 1;
           if (s.language === 'typescript') {
-            body = `\n${typeScriptScriptPublished(code)}\n`;
+            body = `\n${typeScriptScriptPublished(code, this.asyncNames)}\n`;
             bootStepMeta.push({ file: displayFile, startLine, sourceText: s.code });
           } else if (tooLongForEval(evaluated)) {
             // Past what the engine compiles at run time: written into the program as a
             // function, run in its turn, with what it declares at its top made global.
             const fn = `__softnClassic${classicBlocks.length}`;
-            const { source, trusted } = classicScriptAsFunction(code, fn);
+            const { source, trusted } = classicScriptAsFunction(code, fn, this.asyncNames);
             classicBlocks.push(source);
             classicFiles.push(displayFile);
             classicScriptIds.push(Number(s.id));
@@ -1549,8 +1533,8 @@ export class ContainerWorkerSession {
         clockSource(),
         // Whether a canvas is read back at once, and if not, why not (what the app is told).
         `globalThis.__softnCanvasMirror = ${this.mirrorCanvases ? 'true' : JSON.stringify(this.namesReadBack ? 'this browser has no OffscreenCanvas for the app’s Worker' : 'the app’s code was not seen to name toDataURL or getImageData')};`,
-        // Whether the app's crypto.subtle is there: the Worker's own does its work.
-        `globalThis.__softnSubtle = ${typeof crypto !== 'undefined' && typeof crypto.subtle === 'object' && crypto.subtle !== null};`,
+        // Whether the app's crypto.subtle is there (this Worker or the page does its work), and the languages the person reads.
+        `globalThis.__softnSubtle = ${this.subtleBy !== null}; globalThis.__softnLanguages = ${JSON.stringify(this.languages)};`,
         prelude,
         GUEST_EXTENSIONS_SOURCE,
         GUEST_BUNDLE_MODULES_SOURCE,
@@ -1822,7 +1806,7 @@ export class ContainerWorkerSession {
         this.bundledThreeDetected = true;
       }
     }
-    const transformed = transformEsModule(source, moduleUrl);
+    const transformed = transformEsModule(source, moduleUrl, this.asyncNames);
     if (!this.moduleSources.has(moduleUrl) && this.moduleSources.size < MAX_MODULE_SOURCES) {
       this.moduleSources.set(moduleUrl, {
         file: filePath,
@@ -3204,14 +3188,17 @@ export class ContainerWorkerSession {
       }
 
       case 'subtle':
-        void this.runSubtle(args[0] ?? '').then((reply) => this.resolveCallbackAndFlush(callId, reply));
+        void (this.subtleBy === 'page' ? this.requestHost('subtle', { text: args[0] ?? '' }) : this.subtle.run(args[0] ?? '')).then(
+          (reply) => this.resolveCallbackAndFlush(callId, reply),
+          (err) => this.resolveCallbackAndFlush(callId, { error: { name: 'OperationError', message: err instanceof Error ? err.message : String(err) } })
+        );
         return;
 
       case 'subtle.drop': {
         // Keys the app's side no longer holds.
         try {
           const ids: unknown = JSON.parse(args[0] ?? '[]');
-          if (Array.isArray(ids)) for (const id of ids) if (typeof id === 'string') this.dropCryptoKey(id);
+          if (Array.isArray(ids)) this.dropKeys(ids.filter((id): id is string => typeof id === 'string'));
         } catch {
           // Not a list: nothing to let go of.
         }
@@ -4004,125 +3991,6 @@ export class ContainerWorkerSession {
     this.resolveCallbackAndFlush(callId, { events });
   }
 
-  /**
-   * A call of the app's crypto.subtle, done by the Worker's own: its arguments as the app's side
-   * wrote them (bytes as base64, a key by its id), its answer the same way back (bytes as
-   * numbers, which the app's side reads at once; a key as its id and what it is).
-   */
-  private async runSubtle(text: string): Promise<unknown> {
-    const failed = (name: string, message: string) => ({ error: { name, message } });
-    const subtle = typeof crypto !== 'undefined' ? crypto.subtle : undefined;
-    if (!subtle) return failed('NotSupportedError', 'crypto.subtle is not available where this app runs.');
-    let asked: { op?: unknown; args?: unknown };
-    try {
-      asked = JSON.parse(text) as { op?: unknown; args?: unknown };
-    } catch {
-      return failed('TypeError', 'The call to crypto.subtle could not be read.');
-    }
-    const { op, args } = asked;
-    if (typeof op !== 'string' || !SUBTLE_OPS.has(op) || !Array.isArray(args)) return failed('TypeError', 'crypto.subtle has no such operation.');
-    // What a key asks to hold, read before it is made: a key's size may be a number in the call
-    // (an HMAC or a derived key's length, an RSA modulus), and keys of 24 MB each passed a
-    // budget that weighed each by the size of its call. Bits derived are held to it too.
-    const asks = op === 'generateKey' ? askedKeyBytes(args[0]) : op === 'deriveKey' ? askedKeyBytes(args[2]) : 0;
-    if (asks > MAX_ONE_KEY_BYTES) return failed('QuotaExceededError', `A key here holds at most ${MAX_ONE_KEY_BYTES / 1024 / 1024} MB.`);
-    if (op === 'deriveBits' && args[2] !== undefined && args[2] !== null) {
-      // As the browser reads it, an unsigned long: a negative length wrapped round to billions
-      // of bits, past a cap that compared the number as it was written. Missing or null (ECDH's
-      // whole secret) is the algorithm's own.
-      const written = Number(args[2]);
-      const bits = Number.isFinite(written) ? ((Math.trunc(written) % 2 ** 32) + 2 ** 32) % 2 ** 32 : 0;
-      if (bits > MAX_ONE_KEY_BYTES * 8) return failed('OperationError', `At most ${MAX_ONE_KEY_BYTES * 8} bits are derived at once here.`);
-      args[2] = bits;
-    }
-    // Keys held to a number and to what they hold, those being made counted with those made:
-    // calls made together all passed a count of the keys made so far.
-    const makesKey = MAKES_KEYS.has(op);
-    const weight = makesKey ? Math.max(1024, text.length, asks) : 0;
-    const reserveSlots = makesKey ? (op === 'generateKey' ? 2 : 1) : 0;
-    if (makesKey && (this.cryptoKeys.size + this.cryptoMaking + reserveSlots > MAX_CRYPTO_KEYS || this.cryptoKeyBytes + weight > MAX_CRYPTO_KEY_BYTES)) {
-      return failed('QuotaExceededError', `An app holds at most ${MAX_CRYPTO_KEYS} keys, of ${MAX_CRYPTO_KEY_BYTES / 1024 / 1024} MB in all, at once in a web container.`);
-    }
-    if (weight > 0) {
-      this.cryptoMaking += reserveSlots;
-      this.cryptoKeyBytes += weight;
-    }
-    const mintedIds = new Set<string>();
-    try {
-      const given = args.map((arg) => this.subtleArgument(arg, 0));
-      const run = (subtle as unknown as Record<string, (...values: unknown[]) => Promise<unknown>>)[op];
-      const result = await run.apply(subtle, given);
-      if (this.disposed) return { ok: false };
-      const value = this.subtleAnswer(result, 0);
-      collectKeyIds(value, mintedIds, 0);
-      return { ok: true, value };
-    } catch (err) {
-      const e = err as { name?: unknown; message?: unknown } | null;
-      return failed(typeof e?.name === 'string' ? e.name : 'OperationError', typeof e?.message === 'string' ? e.message : String(err));
-    } finally {
-      if (weight > 0) {
-        this.cryptoMaking = Math.max(0, this.cryptoMaking - reserveSlots);
-        // What a key (or asymmetric keypair) holds is split across the exact key ids minted by this call
-        // so concurrent calls never cross-attribute weights and dropping either half returns its exact share.
-        const minted = [...mintedIds];
-        if (minted.length === 0) {
-          this.cryptoKeyBytes -= weight;
-        } else {
-          const perKey = Math.floor(weight / minted.length);
-          let assigned = 0;
-          for (let idx = 0; idx < minted.length; idx++) {
-            const share = idx === minted.length - 1 ? weight - assigned : perKey;
-            assigned += share;
-            this.cryptoKeyWeights.set(minted[idx], share);
-          }
-        }
-      }
-    }
-  }
-
-  /** An argument as the app's side wrote it, made what crypto.subtle takes. */
-  private subtleArgument(value: unknown, depth: number): unknown {
-    if (depth > 16) throw new TypeError('An argument to crypto.subtle is nested too deeply.');
-    if (value === null || typeof value !== 'object') return value;
-    if (Array.isArray(value)) return value.map((item) => this.subtleArgument(item, depth + 1));
-    const told = value as Record<string, unknown>;
-    if (typeof told.$b === 'string') return base64ToBytes(told.$b);
-    if (typeof told.$k === 'string') {
-      const key = this.cryptoKeys.get(told.$k);
-      if (!key) throw new DOMException('The key was let go of.', 'InvalidAccessError');
-      return key;
-    }
-    const out: Record<string, unknown> = {};
-    for (const [name, item] of Object.entries(told)) if (name !== '__proto__') out[name] = this.subtleArgument(item, depth + 1);
-    return out;
-  }
-
-  /** An answer of crypto.subtle, as the app's side reads it: a key kept here and named. */
-  private subtleAnswer(value: unknown, depth: number): unknown {
-    if (depth > 16 || value === null || value === undefined || typeof value !== 'object') return value ?? null;
-    // Told by what each is, not by instanceof: what Web Crypto answers with need not be of the realm this code runs in.
-    const kind = Object.prototype.toString.call(value);
-    // As base64, which the app's side reads in pieces: as numbers, an answer of more than two
-    // million bytes was more than the engine takes in at once, and never came.
-    if (kind === '[object ArrayBuffer]') return { $b64: bytesToBase64(new Uint8Array(value as ArrayBuffer)) };
-    if (ArrayBuffer.isView(value)) return { $u64: bytesToBase64(new Uint8Array(value.buffer, value.byteOffset, value.byteLength)) };
-    if (Array.isArray(value)) return value.map((item) => this.subtleAnswer(item, depth + 1));
-    if (kind === '[object CryptoKey]') {
-      const key = value as CryptoKey;
-      const id = `k${this.nextCryptoKey++}`;
-      this.cryptoKeys.set(id, key);
-      return { $k: { id, type: key.type, extractable: key.extractable, algorithm: this.subtleAnswer(key.algorithm, depth + 1), usages: [...key.usages] } };
-    }
-    const out: Record<string, unknown> = {};
-    for (const [name, item] of Object.entries(value as Record<string, unknown>)) out[name] = this.subtleAnswer(item, depth + 1);
-    // A key pair's two halves are its own properties only in some browsers.
-    for (const name of ['publicKey', 'privateKey']) {
-      const half = (value as Record<string, unknown>)[name];
-      if (!(name in out) && half !== undefined) out[name] = this.subtleAnswer(half, depth + 1);
-    }
-    return out;
-  }
-
   private resolveCallbackAndFlush(callId: number, result: unknown): void {
     // A call of an app Worker's, answered here as the app's own are: the answer is the Worker's.
     const routed = this.workerCalls.get(callId);
@@ -4138,7 +4006,7 @@ export class ContainerWorkerSession {
       // such call), and the keys it was given, which no one holds, let go of.
       const orphaned = new Set<string>();
       collectKeyIds(result, orphaned, 0);
-      for (const id of orphaned) this.dropCryptoKey(id);
+      this.dropKeys([...orphaned]);
       return;
     }
     if (this.disposed || !this.engine) return;
@@ -4576,6 +4444,7 @@ export class ContainerWorkerSession {
         if (kind === 'session') {
           const sub = String(args[0] ?? '');
           if (sub === 'sound') return this.sound.call(args.slice(1));
+          if (sub === 'intl') return this.intl.answer(String(args[1] ?? ''));
           if (sub === 'init') {
             return Object.fromEntries(this.sessionStore);
           }
@@ -4854,11 +4723,13 @@ export class ContainerWorkerSession {
         engine.setAppBridge({
           call: (kindRaw: unknown, argsRaw: unknown) => {
             const kind = String(kindRaw ?? '');
+            // Of the calls kept for the app's own page, a Worker of its has the one for dates and money.
+            if (kind === 'session' && this.appSyncCall && (Array.isArray(argsRaw) ? argsRaw : [])[0] === 'intl') return this.appSyncCall(kind, argsRaw);
             if (!WORKER_SYNC_KINDS.has(kind) || !this.appSyncCall) throw new Error(`${kind} is not available in a Worker of the app's`);
             return this.appSyncCall(kind, argsRaw);
           },
         });
-        engine.setSyncHostCapabilities([...WORKER_SYNC_KINDS].map((kind) => `app.${kind}`));
+        engine.setSyncHostCapabilities([...WORKER_SYNC_KINDS, 'session'].map((kind) => `app.${kind}`));
         engine.setInstructionBudget(this.instructionsPerTurn);
         return engine;
       };
@@ -4919,7 +4790,7 @@ export class ContainerWorkerSession {
       ESM_REGISTRY_PREAMBLE,
       clockSource(),
       `globalThis.__softnCanvasMirror = ${JSON.stringify('a Worker of the app’s has no canvas to read back')};`,
-      `globalThis.__softnSubtle = ${typeof crypto !== 'undefined' && typeof crypto.subtle === 'object' && crypto.subtle !== null};`,
+      `globalThis.__softnSubtle = ${this.subtleBy !== null}; globalThis.__softnLanguages = ${JSON.stringify(this.languages)};`,
       shellPrelude(JSON.stringify({ body: [], next: 2, url: href })),
       GUEST_EXTENSIONS_SOURCE,
       ...(workerNeedsReactInit ? [await this.ensureReactVendorSource()] : []),
@@ -4976,7 +4847,7 @@ export class ContainerWorkerSession {
           const fn = `__softnImported${imported.length}`;
           const rewrittenFile = classicImportsRewritten(file, full);
           for (const spec of rewrittenFile.named) named.push({ spec, from: filePath });
-          parts.push(classicScriptAsFunction(rewrittenFile.code, fn).source);
+          parts.push(classicScriptAsFunction(rewrittenFile.code, fn, this.asyncNames).source);
           imported.push(`${JSON.stringify(full)}: ${fn}`);
         }
       }
@@ -4987,7 +4858,7 @@ export class ContainerWorkerSession {
       for (const spec of rewritten.named) named.push({ spec, from: path });
       if (withOnDemand) this.collectOnDemand(named, onDemand, workerAheadBytes(code), worker.defined);
       parts.push(...onDemand);
-      parts.push(rewritten.code);
+      parts.push(heldCallsMarked(rewritten.code, asyncNamesOf([code], new Set(this.asyncNames)), /\.[cm]?ts$/i.test(path)));
     }
     return { source: parts.join('\n'), onDemand: onDemand.length };
   }
@@ -5232,7 +5103,7 @@ export class ContainerWorkerSession {
     for (const [routed, entry] of [...this.workerCalls]) if (entry.worker === worker) this.workerCalls.delete(routed);
     // Bodies its requests were sending, its keys, and the addresses it made for blobs.
     for (const name of [...this.bodies.keys()]) if (name.startsWith(prefix)) this.bodies.delete(name);
-    for (const id of worker.keys) this.dropCryptoKey(id);
+    this.dropKeys([...worker.keys]);
     worker.keys.clear();
     if (worker.blobs.size > 0) {
       const gone: ShellOp[] = [...worker.blobs].map((id) => ['unblob', id] as ShellOp);
@@ -5250,7 +5121,7 @@ export class ContainerWorkerSession {
    * while the app runs (passing that would stop the app altogether).
    */
   private scriptReady(text: string, url: string, from = url): { code: string } | { fn: string } | { error: string } {
-    const code = scriptForEval(classicImportsRewritten(text, url).code);
+    const code = scriptForEval(classicImportsRewritten(text, url).code, this.asyncNames);
     if (tooLongForEval(code)) {
       // The text of one of the app's long files, read and handed back (jQuery's $.getScript): its compiled function.
       const compiled = this.standbyByText.get(text);
@@ -5335,13 +5206,11 @@ export class ContainerWorkerSession {
     this.idbStagedChars = after;
   }
 
-  /** A key let go of, and what it held given back to the budget. */
-  private dropCryptoKey(id: string): void {
-    this.cryptoKeys.delete(id);
-    const weight = this.cryptoKeyWeights.get(id);
-    if (weight === undefined) return;
-    this.cryptoKeyBytes -= weight;
-    this.cryptoKeyWeights.delete(id);
+  /** Keys of crypto.subtle's let go of, wherever they are kept. */
+  private dropKeys(ids: readonly string[]): void {
+    if (ids.length === 0) return;
+    if (this.subtleBy === 'page') void this.requestHost('subtle.drop', { ids }).catch(() => undefined);
+    else for (const id of ids) this.subtle.drop(id);
   }
 
   /**
@@ -6284,9 +6153,7 @@ export class ContainerWorkerSession {
     this.taskChannel?.port1.close();
     this.taskChannel?.port2.close();
     this.taskChannel = null;
-    this.cryptoKeys.clear();
-    this.cryptoKeyWeights.clear();
-    this.cryptoKeyBytes = 0;
+    this.subtle.dispose();
     for (const timer of this.timers.values()) clearTimeout(timer);
     this.timers.clear();
     this.heldTimers.clear();
