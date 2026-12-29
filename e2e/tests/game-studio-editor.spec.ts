@@ -61,7 +61,7 @@ test('assets land beside each other, on what they are dropped on, and never unde
   await page.locator('canvas.viewport').focus();
   await page.keyboard.press('f');
   await page.waitForTimeout(500);
-  await button(page, 'Models').click();
+  await button(page, 'Ready-made').click();
   const card = (await page.locator('.cards button', { hasText: 'Maple' }).boundingBox())!, { x, y } = await middle(page);
   await page.mouse.move(card.x + 30, card.y + 30);
   await page.mouse.down();
@@ -73,6 +73,42 @@ test('assets land beside each other, on what they are dropped on, and never unde
   expect((await saved(page)).nodes[1].position[1]).toBeGreaterThanOrEqual(0);
   await page.keyboard.press('Control+z');
   await objects(page).toBe(1);
+});
+
+test('the shelf shows what the open game is made of, drawn from its own models', async ({ page }) => {
+  await open(page);
+  const cards = page.locator('.cards button'), names = () => cards.locator('b').allTextContents();
+  // A big scene draws only the cards that are in view.
+  await expect.poll(names).toEqual(['Fox', 'Floating island', 'Torii gate', 'Red maple', 'Golden maple', 'Stone lantern', 'Coin']);
+  /** How much of a card's picture is covered, and its usual colour. */
+  const picture = (name: string) => cards.filter({ hasText: name }).locator('img').evaluate(async (img: HTMLImageElement) => {
+    await img.decode();
+    const canvas = document.createElement('canvas'), context = canvas.getContext('2d')!;
+    canvas.width = img.naturalWidth;
+    canvas.height = img.naturalHeight;
+    context.drawImage(img, 0, 0);
+    const { data } = context.getImageData(0, 0, canvas.width, canvas.height), sum = [0, 0, 0];
+    let covered = 0;
+    for (let i = 0; i < data.length; i += 4) if (data[i + 3] > 200) { covered++; for (let c = 0; c < 3; c++) sum[c] += data[i + c]; }
+    return { covered: covered * 4 / data.length, colour: sum.map(v => v / covered) };
+  });
+  const red = await picture('Red maple'), golden = await picture('Golden maple');
+  for (const { covered } of [red, golden, await picture('Coin')]) { expect(covered).toBeGreaterThan(.08); expect(covered).toBeLessThan(.9); }
+  expect(golden.colour[1]).toBeGreaterThan(red.colour[1] + 30);
+  // Moving an object is no reason to draw it again.
+  await row(page, 'Fox').click();
+  const before = await cards.filter({ hasText: 'Fox' }).locator('img').getAttribute('src');
+  await page.getByLabel('Position X').fill('1.5');
+  await expect.poll(async () => (await saved(page)).nodes.find(n => n.name === 'Fox')!.position[0]).toBe(1.5);
+  await page.waitForTimeout(600);
+  expect(await cards.filter({ hasText: 'Fox' }).locator('img').getAttribute('src')).toBe(before);
+  await button(page, 'Add another Red maple').click();
+  await objects(page).toBe(13);
+  expect((await saved(page)).nodes[12].name).toBe('Red maple 2');
+  // What comes with the editor has a place of its own, and is what an empty scene starts with.
+  await expect(page.getByTitle('Add Butterfly')).toHaveCount(0);
+  await start(page, 'Empty');
+  await expect(page.getByTitle('Add Butterfly')).toBeVisible();
 });
 
 type Pose = { position: number[]; target: number[]; fov: number };

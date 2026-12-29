@@ -1,9 +1,11 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type MutableRefObject, type PointerEvent, type ReactNode } from 'react';
 import { BrowseExamples } from './ExamplesPanel';
 import { Menu } from './Menu';
 import { createFlatPiece, flatPieces, models, primitives, type FlatPiece, type GameNode, type GameProject, type NodeKind } from '@softn/game';
 import { framePicture, tilePicture } from './flatEdit';
-import type { Spot } from './Viewport';
+import { hasAssets, type OwnAsset } from './gameAssets';
+import { GameCards } from './GameCards';
+import type { Spot, Stage } from './Viewport';
 import { Timeline, type TimelineProps } from './Timeline';
 import { Box, Cat, ChevronDown, ChevronRight, Circle, CircleDollarSign, Cone, Cylinder, Eye, EyeOff, Globe2,
   Check, ChevronUp, Filter, Image as ImageIcon, LayoutGrid, Paintbrush, Folder, FolderOpen, Lamp, Landmark, Layers, Leaf, Mountain, Plus, Search, Settings2, Shapes, Upload, Waypoints } from 'lucide-react';
@@ -24,14 +26,16 @@ export function NodeIcon({ kind }: { kind: NodeKind }) {
 }
 
 export type FlatAsset = `2d-${FlatPiece}`;
-export type Asset = Exclude<NodeKind, 'mesh' | 'sprite' | 'tiles'> | FlatAsset;
+/** What comes with the editor, for any game. */
+export type KitAsset = Exclude<NodeKind, 'mesh' | 'sprite' | 'tiles'> | FlatAsset;
+export type Asset = KitAsset | OwnAsset;
 const gallery = [models[0], 'gltf', ...models.slice(1)] as const;
 const shapes = [...primitives, 'terrain'] as const;
 export const assets = [...gallery, ...shapes];
 const flatAssets = flatPieces.map(piece => `2d-${piece}` as const);
 /** The piece of the 2D kit that an asset stands for. */
-export const flatPieceOf = (kind: Asset) => kind.startsWith('2d-') ? kind.slice(3) as FlatPiece : undefined;
-export const assetName = (kind: Asset) => {
+export const flatPieceOf = (kind: KitAsset) => kind.startsWith('2d-') ? kind.slice(3) as FlatPiece : undefined;
+export const assetName = (kind: KitAsset) => {
   const piece = flatPieceOf(kind);
   return piece ? piece[0].toUpperCase() + piece.slice(1) : names[kind as keyof typeof names];
 };
@@ -39,7 +43,7 @@ export const assetName = (kind: Asset) => {
 // Drawn from the same models as the game by scripts/draw-asset-pictures.mjs.
 const pictures: Record<string, string> = import.meta.glob('./assets/*.webp', { eager: true, query: '?url&no-inline', import: 'default' });
 /** The kit's pictures are drawn from its own pixels. */
-function picture(kind: Asset) {
+function picture(kind: KitAsset) {
   const piece = flatPieceOf(kind);
   if (!piece) return pictures['./assets/' + kind + '.webp'];
   const { node: { sprite, tiles }, sprites } = createFlatPiece(piece);
@@ -51,12 +55,12 @@ function picture(kind: Asset) {
 /** Drag a card out over the scene. The browser's own drag and drop hides where the
  * pointer is until it is released, so follow the pointer instead. */
 function useCardDrag(add: (kind: Asset, at?: Spot) => void, drag: (kind?: Asset, at?: Spot) => void) {
-  const [ghost, setGhost] = useState<Spot & { kind: Asset }>();
+  const [ghost, setGhost] = useState<Spot & { picture?: string }>();
   const end = useRef<() => void>();
   // The browser also reports a click when the card is dropped back on itself.
   const dragged = useRef(false);
   useEffect(() => () => end.current?.(), []);
-  function down(e: PointerEvent, kind: Asset) {
+  function down(e: PointerEvent, kind: Asset, picture?: string) {
     dragged.current = false;
     if (e.pointerType === 'touch' || e.button !== 0) return;
     const from = { x: e.clientX, y: e.clientY };
@@ -67,7 +71,7 @@ function useCardDrag(add: (kind: Asset, at?: Spot) => void, drag: (kind?: Asset,
       dragged.current = true;
       over = document.elementFromPoint(at.x, at.y)?.matches('canvas.viewport') ? at : undefined;
       drag(kind, over);
-      setGhost(over ? undefined : { ...at, kind });
+      setGhost(over ? undefined : { ...at, picture });
     };
     const stop = () => {
       window.removeEventListener('pointermove', move);
@@ -98,7 +102,13 @@ function useCardDrag(add: (kind: Asset, at?: Spot) => void, drag: (kind?: Asset,
   return { ghost, down, dragged };
 }
 
-export function AssetLibrary({ add, drag, arm, importFile, sprites, flat, selected, patch, bone, selectBone }: TimelineProps & {
+export function AssetLibrary({ project, previewId, stage, openFile, add, drag, arm, importFile, sprites, flat, selected, patch, bone, selectBone }: TimelineProps & {
+  project: GameProject;
+  /** Another one for another game. */
+  previewId: string;
+  /** The view that draws the things of this game. Left out when there is no 3D view. */
+  stage?: MutableRefObject<Stage | null>;
+  openFile: (name?: string) => void;
   /** The scene is a 2D game. */
   flat: boolean;
   /** Open the sprite sheets of the project. */
@@ -112,7 +122,17 @@ export function AssetLibrary({ add, drag, arm, importFile, sprites, flat, select
 }) {
   const animated = selected?.model && (selected.model.bones.length || selected.model.clips.length) ? selected : undefined;
   const animatedId = animated?.id;
-  const [tab, setTab] = useState<'2D' | 'Models' | 'Primitives' | 'Timeline'>(animated ? 'Timeline' : flat ? '2D' : 'Models');
+  // An empty scene starts with what is ready-made. Any other one is about its own things.
+  const kit = flat ? '2D' as const : 'Ready-made' as const, own = hasAssets(project);
+  const [shelf, setShelf] = useState<'This game' | '2D' | 'Ready-made' | 'Primitives'>(own ? 'This game' : kit);
+  const [timeline, setTimeline] = useState(!!animated);
+  const tab = animated && timeline ? 'Timeline' : shelf === '2D' && !flat ? kit : shelf;
+  const opened = useRef(previewId);
+  useEffect(() => {
+    if (opened.current === previewId) return;
+    opened.current = previewId;
+    setShelf(now => own ? 'This game' : now === 'This game' ? kit : now);
+  }, [previewId, own, kit]);
   const [folded, setFolded] = useState(() => matchMedia('(max-height: 490px)').matches);
   useEffect(() => {
     const short = matchMedia('(max-height: 490px)');
@@ -121,19 +141,26 @@ export function AssetLibrary({ add, drag, arm, importFile, sprites, flat, select
     return () => short.removeEventListener('change', fit);
   }, []);
   useEffect(() => {
-    setTab(animatedId ? 'Timeline' : flat ? '2D' : 'Models');
+    setTimeline(!!animatedId);
     if (animatedId && !matchMedia('(max-height: 490px)').matches) setFolded(false);
-  }, [animatedId, flat]);
+  }, [animatedId]);
   function select(next: typeof tab) {
-    setTab(next);
+    setTimeline(next === 'Timeline');
+    if (next !== 'Timeline') setShelf(next);
     setFolded(false);
   }
   const { ghost, down, dragged } = useCardDrag(add, drag);
-  return <section className={'library' + (animated && tab === 'Timeline' ? ' timeline-active' : '')} data-folded={folded}>
+  function pick(e: { nativeEvent: Event }, kind: Asset) {
+    if (dragged.current) return;
+    if (arm && (e.nativeEvent as globalThis.PointerEvent).pointerType === 'touch') arm(kind);
+    else add(kind);
+  }
+  return <section className={'library' + (tab === 'Timeline' ? ' timeline-active' : '')} data-folded={folded}>
     <div className="bar">
       <h2><Shapes />Assets</h2>
-      {([...flat ? ['2D'] as const : [], 'Models', 'Primitives'] as const).map(t =>
-        <button key={t} aria-pressed={tab === t} onClick={() => select(t)}>{t}</button>)}
+      {([['This game', 'What this game is made of'], ...flat ? [['2D', 'Ready-made parts of a 2D game']] as const : [],
+        ['Ready-made', 'Models that come with Game Studio, for any game'], ['Primitives', 'Simple shapes to build with']] as const).map(([t, title]) =>
+        <button key={t} title={title} aria-pressed={tab === t} onClick={() => select(t)}>{t}</button>)}
       {animated && <button aria-pressed={tab === 'Timeline'} onClick={() => select('Timeline')}>Timeline</button>}
       {flat && <button className="edit-sprites" onClick={sprites} title="Draw pictures, cut up images and make animations"><Paintbrush/><span>Edit sprites</span></button>}
       <button className="import" aria-label="Import 3D" onClick={importFile} title="Select Blender, Godot, OBJ, GLB or glTF with its textures and buffers"><Upload /><span>Import 3D</span></button>
@@ -142,22 +169,23 @@ export function AssetLibrary({ add, drag, arm, importFile, sprites, flat, select
     </div>
     {animated && tab === 'Timeline' ?
       <Timeline selected={animated} patch={patch} bone={bone} selectBone={selectBone}/> :
-      <div className="cards">
-        {(tab === '2D' ? flatAssets : tab === 'Primitives' ? flat ? primitives : shapes : gallery).map(kind =>
-          <button key={kind} title={'Add ' + assetName(kind)} onPointerDown={e => down(e, kind)} onClick={e => {
-            if (dragged.current) return;
-            if (arm && (e.nativeEvent as globalThis.PointerEvent).pointerType === 'touch') arm(kind);
-            else add(kind);
-          }}>
+      <div className={'cards' + (tab === 'This game' ? ' own' : '')} key={tab} onWheel={e => {
+        // A wheel that only turns up and down moves along the row.
+        if (!e.deltaX && !e.shiftKey && !e.ctrlKey) e.currentTarget.scrollLeft += e.deltaY;
+      }}>
+        {tab === 'This game' ? <GameCards project={project} stage={stage} openFile={openFile} hold={down} pick={pick}/> :
+          (tab === '2D' ? flatAssets : tab === 'Primitives' ? flat ? primitives : shapes : gallery).map(kind =>
+          <button key={kind} title={'Add ' + assetName(kind)} onPointerDown={e => down(e, kind, picture(kind))} onClick={e => pick(e, kind)}>
             <span aria-hidden="true"><img className={flatPieceOf(kind) && 'pixels'} src={picture(kind)} alt="" width="192" height="152" draggable={false}/></span>
             {assetName(kind)}
           </button>)}
       </div>}
-    {ghost && <img className="card-ghost" src={picture(ghost.kind)} alt="" style={{ left: ghost.x, top: ghost.y }}/>}
+    {ghost && (ghost.picture ? <img className="card-ghost" src={ghost.picture} alt="" style={{ left: ghost.x, top: ghost.y }}/> :
+      <Box className="card-ghost" style={{ left: ghost.x, top: ghost.y }}/>)}
   </section>;
 }
 
-export function AddList({ add, flat }: { add: (kind: Asset) => void; flat: boolean }) {
+export function AddList({ add, flat }: { add: (kind: KitAsset) => void; flat: boolean }) {
   return <>{[...flat ? flatAssets : [], ...flat ? primitives : shapes, ...gallery].map(kind =>
     <button key={kind} onClick={() => add(kind)}><NodeIcon kind={kind === '2d-level' ? 'tiles' : flatPieceOf(kind) ? 'sprite' : kind as NodeKind} />{assetName(kind)}</button>)}</>;
 }

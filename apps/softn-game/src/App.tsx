@@ -3,7 +3,7 @@ import { Mark } from '@softn/brand';
 import { BookOpen, Box, CheckCheck, ChevronDown, Code2, Database, Download, FilePlus2, Focus, FolderOpen, Gamepad2, House, RotateCcw,
   ArrowDownToLine, Axis3d, Check, Grid2x2, Keyboard, Magnet, Maximize, Minimize, MousePointer2, Move, Orbit, Pause, Pencil, Play, Plus,
   Redo2, Rotate3d, PanelLeft, PanelRight, Folder, Save, Scaling, Square, TriangleAlert, Undo2, Workflow, X } from 'lucide-react';
-import { carryAttached, copyNodes, createAnimation, createFlatPiece, dropLinks, freeName, inspectModel, makeNode, parseOBJ, primitives, validateProject,
+import { carryAttached, copyNodes, createAnimation, createFlatPiece, dropLinks, freeName, inspectModel, instantiatePrefab, makeNode, parseOBJ, primitives, validateProject,
   removeMotionNode, unpackPrefab, type GameNode, type GameProject, type Primitive, type TerrainBrush, type Vec3 } from '@softn/game';
 import { butterflySource } from './butterfly';
 import { embedGltf } from './importModel';
@@ -17,7 +17,8 @@ import { Shortcuts } from './Shortcuts';
 import { projectFile } from './projectFile';
 import { gameBuilder, prepareGameBuilder, prepareWhenIdle } from './gameBuilder';
 import { parseGameProject, projectFromBundle } from './restore';
-import { AddList, assetName, AssetLibrary, flatPieceOf, SceneTree, type Asset } from './library';
+import { AddList, assetName, AssetLibrary, flatPieceOf, SceneTree, type Asset, type KitAsset } from './library';
+import { isOwn, ownObject, type OwnAsset } from './gameAssets';
 import { align, distribute } from './arrange';
 import { copyText, pasteText } from './clipboard';
 import { moveSteps, turnSteps, useEditorSettings } from './editorSettings';
@@ -208,7 +209,12 @@ export function App({ initial, connection, example, open: sent }: {
       setTool('translate');
     }
   }
-  function assetNode(kind: Asset): GameNode | Promise<GameNode> {
+  /** What is seen of an asset while it is carried over the scene. */
+  function carriedNode(kind: Asset) {
+    if (isOwn(kind)) return ownObject(project, kind)?.nodes[0] ?? Promise.reject(new Error('That is no longer in this game.'));
+    return assetNode(kind);
+  }
+  function assetNode(kind: KitAsset): GameNode | Promise<GameNode> {
     const piece = flatPieceOf(kind);
     if (piece) return createFlatPiece(piece, project.flat?.view).node;
     if (kind === 'gltf') return importedNode('Butterfly', butterflySource(), true);
@@ -220,8 +226,21 @@ export function App({ initial, connection, example, open: sent }: {
     if (kind === 'box') node.name = 'Cube';
     return node;
   }
+  /** Another copy of something that this game has, with what is attached to it. */
+  function addOwn(asset: OwnAsset, at?: Spot) {
+    const own = ownObject(project, asset);
+    if (!own) return;
+    const [first] = own.nodes;
+    const position = stage.current ? stage.current.place(first, at) : besideOthers(first.position, project.nodes);
+    if (!position) return;
+    if (own.prefab) return insert(instantiatePrefab(project, own.prefab, position));
+    const [copy, ...parts] = copyNodes(project, own.nodes, position.map((v, i) => v - first.position[i]) as Vec3);
+    // Some games hide the one that their scripts make copies of.
+    insert([{ ...copy, hidden: undefined }, ...parts]);
+  }
   function addKind(kind: Asset, at?: Spot) {
     setPlacing(undefined);
+    if (isOwn(kind)) return addOwn(kind, at);
     const node = assetNode(kind);
     const piece = flatPieceOf(kind);
     if (node instanceof Promise) void load(async () => add(await node, at));
@@ -237,7 +256,7 @@ export function App({ initial, connection, example, open: sent }: {
     if (item?.kind !== kind) {
       item = carried.current = { kind };
       const started = item;
-      void Promise.resolve(assetNode(kind)).then(node => { started.node = node; }, () => {});
+      void Promise.resolve(carriedNode(kind)).then(node => { started.node = node; }, () => {});
     }
     if (item.node) stage.current?.outline(item.node, at);
   }
@@ -682,14 +701,15 @@ export function App({ initial, connection, example, open: sent }: {
             </button>
             {scripted && !placing && !tileBrush && !brush && face === null && <span className="edit-mode placing">The scripts of this game build its world when it plays
               <button onClick={() => { showFile(firstFile(project)); switchTab('Script'); }}>{project.settings?.length ? 'Open its settings' : 'Open its scripts'}</button></span>}
-            {placing && <span className="edit-mode placing" role="status">Tap the scene to place {assetName(placing)}
+            {placing && <span className="edit-mode placing" role="status">Tap the scene to place {isOwn(placing) ? ownObject(project, placing)?.name : assetName(placing)}
               <button onClick={() => setPlacing(undefined)}>Cancel</button></span>}
             {!software && face !== null && <span className="edit-mode">{editing ? 'Control mesh · Face ' : 'Editing face '}{face + 1}</span>}
             {!software && brush && selected?.terrain && <span className="edit-mode">Sculpt · {brush.mode}</span>}
             {!software && tileBrush && selected?.tiles && <span className="edit-mode">{tileBrush.tile === '.' ? 'Erase tiles' : 'Paint tiles'}
               <button onClick={() => setTileBrush(null)}>Done</button></span>}
           </div>
-          <AssetLibrary flat={flat} sprites={() => openSheet('')} add={addKind} drag={dragAsset} arm={graphics.mode === 'map' ? undefined : setPlacing} importFile={() => open('.obj,.gltf,.glb,.bin,.jpg,.jpeg,.webp,.png,.blend,.zip,.godot,.tscn,.escn,.scn,.res,.tres,.gd,.gdshader,.shader')}
+          <AssetLibrary project={project} previewId={previewId} stage={graphics.mode === 'map' ? undefined : stage}
+            openFile={name => { showFile(name ?? firstFile(project)); switchTab('Script'); }} flat={flat} sprites={() => openSheet('')} add={addKind} drag={dragAsset} arm={graphics.mode === 'map' ? undefined : setPlacing} importFile={() => open('.obj,.gltf,.glb,.bin,.jpg,.jpeg,.webp,.png,.blend,.zip,.godot,.tscn,.escn,.scn,.res,.tres,.gd,.gdshader,.shader')}
             selected={several ? undefined : selected} patch={patchSelected} bone={activeBone} selectBone={selectBone}/>
         </>}
       </section>

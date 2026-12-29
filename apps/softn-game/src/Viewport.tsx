@@ -4,6 +4,7 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
 import { selectionMarks } from './selectionMarks';
 import { shadowRefresh } from './shadowRefresh';
+import { portraits } from './portraits';
 import { dropBy, freeSpot, groundOf, meet, rest, toStep, type Placed } from './placement';
 import { flatDrop, flatSpot, freeFlatSpot, meetPlane } from './flatEdit';
 import { tilePainter, type TileBrush } from './tilePaint';
@@ -51,6 +52,9 @@ export interface Stage {
   axes(): { right: Vec3; up: Vec3 };
   /** The scene as play opens on it, without the editor's marks. */
   picture(width: number, height: number): Promise<Uint8Array | undefined>;
+  /** A small picture of these objects alone, or of a model that is not in the scene. Undefined while
+   * the scene still reads them, and empty when there is nothing to see. */
+  portrait(subject: string[] | THREE.Object3D[], width: number, height: number): Promise<string | undefined>;
 }
 interface Props {
   project: GameProject;
@@ -428,6 +432,8 @@ function mountViewport(canvas: HTMLCanvasElement, props: MutableRefObject<Props>
   }
   const aim = (e: PointerEvent) => aimAt({ x: e.clientX, y: e.clientY });
   const visible = () => Array.from(objects.values()).filter(o => o.visible);
+  const painter = portraits('getPixelRatio' in renderer ? renderer : undefined, profile === 'standard' ? 4 : 0);
+  cleanup(painter.dispose);
 
   // One landing outline per frame, however often the pointer reports.
   let dragged: { node: GameNode; bounds: THREE.Box3; at: Spot; mark?: THREE.LineSegments } | undefined;
@@ -540,6 +546,18 @@ function mountViewport(canvas: HTMLCanvasElement, props: MutableRefObject<Props>
       }
       const blob = await new Promise<Blob | null>(resolve => copy.toBlob(resolve, 'image/webp', .86));
       return blob ? new Uint8Array(await blob.arrayBuffer()) : undefined;
+    },
+    async portrait(subject, width, height) {
+      const parts: THREE.Object3D[] = [];
+      for (const one of subject) {
+        if (typeof one !== 'string') { parts.push(one); continue; }
+        const object = objects.get(one), node = props.current.project.nodes.find(n => n.id === one);
+        if (!node) return '';
+        if (!object || node.model && !object.children.length) return;
+        parts.push(object);
+      }
+      scene.updateMatrixWorld();
+      return painter.draw(parts, width, height, scene.environment);
     },
   };
   props.current.stage.current = stage;

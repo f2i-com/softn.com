@@ -18,6 +18,7 @@ import './style.css';
 import './workspace.css';
 import './examples.css';
 import './stage.css';
+import './assets.css';
 import './touch.css';
 
 const root = createRoot(document.getElementById('root')!);

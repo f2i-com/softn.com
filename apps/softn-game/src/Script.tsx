@@ -9,6 +9,7 @@ import { download } from './projectState';
 import { SettingsEditor } from './GameSettings';
 import { isScreensFile } from '@softn/editor-shared/gameScreens';
 import { megabytes } from './soundFiles';
+import { fileBlob, pictureFile, soundFile } from './gameAssets';
 import { SourceEditor } from './SourceEditor';
 import './script.css';
 
@@ -30,12 +31,11 @@ export const madeInScripts = (project: GameProject) => (!!project.settings?.leng
   project.nodes.every(node => node.role === 'scenery');
 export const firstFile = (project: GameProject) => project.settings?.length && madeInScripts(project) ? gameSettings : gameScript;
 
-const picture = /\.(?:png|jpe?g|webp|gif|avif|svg)$/i, sound = /\.(?:mp3|wav|ogg|m4a|webm)$/i, model = /\.(?:gltf|glb)$/i;
-const mime: Record<string, string> = { svg: 'image/svg+xml', jpg: 'image/jpeg', mp3: 'audio/mpeg', m4a: 'audio/mp4' };
+const model = /\.(?:gltf|glb)$/i;
 const extension = (name: string) => /\.([^./]+)$/.exec(name)?.[1].toLowerCase() ?? '';
 const baseName = (name: string) => name.slice(name.lastIndexOf('/') + 1);
 const sizeOf = (content: GameFile) => content.length;
-const Icon = ({ name }: { name: string }) => isScript(name) ? <FileCode2/> : picture.test(name) ? <FileImage/> : sound.test(name) ? <FileAudio/> :
+const Icon = ({ name }: { name: string }) => isScript(name) ? <FileCode2/> : pictureFile(name) ? <FileImage/> : soundFile(name) ? <FileAudio/> :
   model.test(name) ? <Box/> : languageForPath(name) !== 'plain' || /\.(?:txt|glsl|csv)$/i.test(name) ? <FileText/> : <FileQuestion/>;
 
 const firstScript = `// Import this from another script of the game:
@@ -252,20 +252,19 @@ function Preview({ name, content, add }: { name: string; content: Uint8Array; ad
   const [url, setUrl] = useState('');
   const [size, setSize] = useState('');
   const [facts, setFacts] = useState(''), [unseen, setUnseen] = useState('');
-  const shown = picture.test(name) || sound.test(name), solid = /\.glb$/i.test(name);
+  const shown = pictureFile(name) || soundFile(name), solid = /\.glb$/i.test(name);
   useEffect(() => { setFacts(''); setUnseen(''); }, [name, content]);
   useEffect(() => {
     if (!shown) return;
-    const kind = extension(name), type = mime[kind] ?? (sound.test(name) ? 'audio/' : 'image/') + kind;
-    const made = URL.createObjectURL(new Blob([content as BlobPart], { type }));
+    const made = URL.createObjectURL(fileBlob(name, content));
     setUrl(made);
     setSize('');
     return () => URL.revokeObjectURL(made);
   }, [name, content, shown]);
   return <div className="file-preview">
     {solid && !unseen && <Suspense fallback={<Box size={42}/>}><ModelView name={name} content={content} facts={setFacts} failed={setUnseen}/></Suspense>}
-    {url && picture.test(name) && <img src={url} alt={name} onLoad={e => setSize(e.currentTarget.naturalWidth + ' × ' + e.currentTarget.naturalHeight)}/>}
-    {url && sound.test(name) && <audio controls src={url} aria-label={name}/>}
+    {url && pictureFile(name) && <img src={url} alt={name} onLoad={e => setSize(e.currentTarget.naturalWidth + ' × ' + e.currentTarget.naturalHeight)}/>}
+    {url && soundFile(name) && <audio controls src={url} aria-label={name}/>}
     {!shown && (!solid || unseen) && (add ? <Box size={42}/> : <FileQuestion size={42}/>)}
     <strong>{baseName(name)}</strong>
     <p>{megabytes(content.length)}{size && ', ' + size + ' pixels'}{facts && ', ' + facts}</p>

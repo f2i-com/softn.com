@@ -1,0 +1,22 @@
+/* What the open game is made of. */
+.cards { scroll-padding-inline: 10px }
+.cards.own { gap: 18px }
+.cards.own .card-group { display: flex; gap: 10px; flex: none }
+.cards.own h3 {
+  writing-mode: vertical-rl; transform: rotate(180deg); margin: 0; padding: 0 0 2px; text-align: center;
+  font-size: 11px; font-weight: 600; color: var(--muted); flex: none
+}
+.cards.own button { position: relative; flex: none; width: 112px }
+.cards.own button b { font-weight: inherit; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.35 }
+.cards.own button small {
+  position: absolute; top: 5px; left: 5px; min-width: 19px; padding: 0 5px; border-radius: 5px; box-sizing: border-box;
+  background: var(--tint); color: var(--soft); font: 11px/18px var(--mono); text-align: center
+}
+.cards.own button svg { width: 28px; height: 28px; color: var(--muted) }
+.cards.own .file-card span::after { content: none }
+.cards.own .file-card img { padding: 8px; box-sizing: border-box }
+.no-assets { margin: auto; padding: 0 12px; color: var(--muted); font-size: 13px; text-align: center }
+@media(max-width:810px) {
+  .cards.own { gap: 12px }
+  .cards.own button { width: 92px }
+}

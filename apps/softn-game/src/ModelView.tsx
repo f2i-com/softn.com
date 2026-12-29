@@ -54,7 +54,7 @@ const triangles = (part: THREE.Object3D) => {
 };
 
 /** Read a .glb without letting it fetch anything: what it holds comes as data or as a blob of its own. */
-function readModel(bytes: Uint8Array) {
+export function readModel(bytes: Uint8Array) {
   const manager = new THREE.LoadingManager();
   manager.setURLModifier(url => {
     if (/^(?:data|blob):/.test(url)) return url;

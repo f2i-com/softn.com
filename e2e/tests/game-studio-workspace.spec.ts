@@ -41,7 +41,7 @@ test('search the library, switch game, undo, and filter and navigate a scene', a
   await expect(page.locator('.inspector summary').filter({ hasText: /^Physics$/ }).first()).toBeInViewport();
   await button('Collapse assets').click();
   await expect(page.locator('.cards')).toBeHidden();
-  await button('Models').click();
+  await button('Ready-made').click();
   await expect(page.locator('.cards')).toBeVisible();
 });
 
@@ -70,6 +70,7 @@ test('mobile drawers, code editing and landscape orientation keep the project us
   await expect(source).toHaveValue(code);
   await click('Scene');
   await click('Show assets');
+  await click('Ready-made');
   await expect(page.getByTitle('Add Butterfly')).toBeVisible();
 });
 
