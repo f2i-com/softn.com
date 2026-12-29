@@ -1057,7 +1057,7 @@ push can be here.
 
 | Route | What it does |
 |-------|--------------|
-| `GET /api/apps` | Search and browse. `q=`, `category=`, `tag=`, `author=`, `cap=nonet\|none\|storage\|worker`, `sort=trending\|newest\|top\|remixed\|runs\|name`, `page=`, `perPage=` |
+| `GET /api/apps` | Search and browse. `q=`, `category=`, `tag=`, `author=`, `cap=nonet\|none\|storage\|worker`, `sort=trending\|newest\|top\|remixed\|runs\|name`, `first=` (up to 12 slugs with commas between them, listed before the rest), `page=`, `perPage=` |
 | `GET /api/apps/{slug}` | One listing, with its versions |
 | `GET /api/apps/{slug}/bundle.softn` | The bundle. `v=` picks a version, `sha256=` pins its digest (a 404 when the version's bytes are no longer those), `download=1` sends it as an attachment. Carries an `ETag` and answers `If-None-Match` with a 304; `HEAD` gives the headers alone. See "Caching a bundle" |
 | `GET /api/apps/{slug}/thumbnail`, `/icon` | Pictures. `thumbnail.webp` with `w=200`, `320`, `640` or `960` asks for the thumbnail that many pixels wide; any other value is ignored. See [Smaller pictures](#smaller-pictures). The URLs carry an opaque `?v=` cache key because pictures are cached: a thumbnail asked for with its own key for a day, anything else for ten minutes. The server sends `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; sandbox` and `X-Content-Type-Options: nosniff` to prevent active content on the site's origin. |

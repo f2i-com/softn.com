@@ -726,6 +726,10 @@ final class Apps
             foreach($keys as $k) if($a[$k]!=$b[$k])return $b[$k]<=>$a[$k];
             return strcmp($a['slug'],$b['slug']);
         });
+        // The apps asked for by name come before the ranking, in the order asked for. They are not added: one that is
+        // hidden, or that a filter leaves out, stays out.
+        $first=array_flip(array_slice(array_values(array_unique(array_filter(explode(',',Text::clean($q['first']??'',1000))))),0,12));
+        if ($first) usort($rows,fn($a,$b)=>($first[$a['slug']]??PHP_INT_MAX)<=>($first[$b['slug']]??PHP_INT_MAX));
         $total=count($rows);
         return ['apps'=>array_map(fn($r)=>self::card($r,$all),array_slice($rows,($page-1)*$perPage,$perPage)),'page'=>$page,'perPage'=>$perPage,'total'=>$total,'pages'=>max(1,(int)ceil($total/$perPage)),'sort'=>$sort,'query'=>$search,'category'=>$category,'subcategory'=>$subcategory];
     }

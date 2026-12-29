@@ -218,6 +218,13 @@ test('search finds by name and description, category filters, pages paginate', s
   assert.equal(p1.apps.length, 2);
   assert.notEqual(p1.apps[0].slug, p2.apps[0].slug);
   assert.equal(p1.pages, Math.ceil(p1.total / 2));
+  // Apps asked for by name stand before the ranking, on the page they then belong to; the rest keep their order.
+  const slugs = async (query) => (await api('GET', '/api/apps?sort=name&' + query)).json.apps.map((a) => a.slug);
+  const byName = await slugs('perPage=48');
+  const wanted = [byName.at(-1), byName.at(-3)];
+  assert.deepEqual(await slugs('perPage=48&first=' + encodeURIComponent([...wanted, 'nobody-has-this', wanted[0]].join(','))), [...wanted, ...byName.filter((s) => !wanted.includes(s))]);
+  assert.deepEqual(await slugs('perPage=2&first=' + wanted.join(',')), wanted);
+  assert.ok(!(await slugs('perPage=48&category=games&first=brewdesk-cafe-ops')).includes('brewdesk-cafe-ops'), 'a filter still leaves it out');
   const none = (await api('GET', '/api/apps?q=zzqqxx')).json;
   assert.equal(none.total, 0);
 });
