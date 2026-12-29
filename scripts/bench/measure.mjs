@@ -23,7 +23,7 @@
  * whether any 3D module was fetched, the `softn:` performance marks paired
  * into phase durations, long tasks, navigation and paint timing, and the
  * moment the fixture's own "ready" sentence appeared. Runs are summarised as
- * median and p90 into <out>/summary.json and summary.md; the default out dir
+ * median, p90 and p95 into <out>/summary.json and summary.md; the default out dir
  * is scripts/bench/results/<label>/, so a label names a measurement and a
  * later one can be diffed against it.
  *
@@ -38,6 +38,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SCENARIOS, SCENARIO_NAMES, buildBundle } from './scenarios.mjs';
+import { FEW_SAMPLES, machine, stats } from './stats.mjs';
 import { npmCommand } from '../lib/npm.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -1067,28 +1068,6 @@ async function runOnce({ browser, url, scenario, origin, log }) {
 
 // ── Statistics and reporting ─────────────────────────────────────────
 
-function quantile(values, q) {
-  const xs = values
-    .filter((v) => typeof v === 'number' && Number.isFinite(v))
-    .sort((a, b) => a - b);
-  if (xs.length === 0) return null;
-  // Nearest rank, so a p90 of five runs is a run that happened, not an interpolation.
-  const rank = Math.min(xs.length - 1, Math.max(0, Math.ceil(q * xs.length) - 1));
-  return xs[rank];
-}
-
-function stats(values) {
-  const xs = values.filter((v) => typeof v === 'number' && Number.isFinite(v));
-  if (xs.length === 0) return null;
-  return {
-    median: quantile(xs, 0.5),
-    p90: quantile(xs, 0.9),
-    min: Math.min(...xs),
-    max: Math.max(...xs),
-    n: xs.length,
-  };
-}
-
 /** The scalar view of one pass: what summary.json keeps for every run. */
 function scalars(p) {
   const out = {
@@ -1227,10 +1206,6 @@ function aggregate(passes) {
 }
 
 function environment(host, distDir, browserPath, browserVersion) {
-  const git = (cmd) => {
-    const r = spawnSync('git', cmd, { cwd: root, encoding: 'utf8' });
-    return r.status === 0 ? r.stdout.trim() : null;
-  };
   const distIndex = path.join(distDir, 'index.html');
   return {
     generatedAt: new Date().toISOString(),
@@ -1238,17 +1213,7 @@ function environment(host, distDir, browserPath, browserVersion) {
     host,
     dist: path.relative(root, distDir).split(path.sep).join('/'),
     distBuiltAt: fs.existsSync(distIndex) ? fs.statSync(distIndex).mtime.toISOString() : null,
-    package: JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).version,
-    git: {
-      revision: git(['rev-parse', '--short', 'HEAD']),
-      branch: git(['rev-parse', '--abbrev-ref', 'HEAD']),
-      dirty: git(['status', '--porcelain']) !== '',
-    },
-    node: process.version,
-    os: `${os.platform()} ${os.release()}`,
-    cpu: os.cpus()[0]?.model?.trim() ?? null,
-    cores: os.cpus().length,
-    memoryGb: Math.round(os.totalmem() / (1024 * 1024 * 1024)),
+    ...machine(),
     browser: browserVersion,
     browserPath,
     gpu: 'SwiftShader software WebGL (headless); not a GPU',
@@ -1286,7 +1251,7 @@ function renderMarkdown(summary) {
       '',
       `${env.browser} headless · ${env.gpu} · ${env.cpu} (${env.cores} cores, ${env.memoryGb} GB) · ${env.os} · Node ${env.node}`,
       '',
-      `${env.options.runs} runs per scenario, fresh profile each; cold = HTTP cache disabled, warm = second navigation in the same profile${env.options.bypassServiceWorker ? ' with the service worker bypassed' : ''}${env.options.cpuThrottle > 1 ? `; CPU throttled ${env.options.cpuThrottle}×` : ''}. ${env.transport}. Medians and nearest-rank p90 over runs.`,
+      `${env.options.runs} runs per scenario, fresh profile each; cold = HTTP cache disabled, warm = second navigation in the same profile${env.options.bypassServiceWorker ? ' with the service worker bypassed' : ''}${env.options.cpuThrottle > 1 ? `; CPU throttled ${env.options.cpuThrottle}×` : ''}. ${env.transport}. Medians and nearest-rank p90 and p95 over runs${env.options.runs < FEW_SAMPLES ? `: with fewer than ${FEW_SAMPLES}, those two are one of the slowest runs` : ''}.`,
       ''
     );
     for (const [name, sc] of Object.entries(host.scenarios)) {
@@ -1307,15 +1272,15 @@ function renderMarkdown(summary) {
         );
       }
       lines.push(
-        '| metric | cold median | cold p90 | warm median | warm p90 |',
-        '|---|---:|---:|---:|---:|'
+        '| metric | cold median | cold p90 | cold p95 | warm median | warm p90 | warm p95 |',
+        '|---|---:|---:|---:|---:|---:|---:|'
       );
       for (const [key, label] of NUMERIC) {
         const c = cold.metrics[key];
         const w = warm.metrics[key];
         if (!c && !w) continue;
         lines.push(
-          `| ${label} | ${fmt(key, c?.median)} | ${fmt(key, c?.p90)} | ${fmt(key, w?.median)} | ${fmt(key, w?.p90)} |`
+          `| ${label} | ${fmt(key, c?.median)} | ${fmt(key, c?.p90)} | ${fmt(key, c?.p95)} | ${fmt(key, w?.median)} | ${fmt(key, w?.p90)} | ${fmt(key, w?.p95)} |`
         );
       }
       lines.push('');

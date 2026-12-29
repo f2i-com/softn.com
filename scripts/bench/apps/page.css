@@ -1,0 +1,3 @@
+body { margin: 0; padding: 1rem; font: 16px/1.4 system-ui, sans-serif; }
+table { border-collapse: collapse; } td { padding: 0.2rem 0.6rem; border-bottom: 1px solid #ccc; }
+pre { white-space: pre-wrap; font-size: 11px; }

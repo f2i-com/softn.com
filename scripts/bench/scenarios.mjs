@@ -105,3 +105,66 @@ export function buildBundle(name) {
     })),
   };
 }
+
+// ── Whole apps, for scripts/bench/apps.mjs ───────────────────────────
+
+const APPS_DIR = path.join(here, 'apps');
+const source = (file) => new Uint8Array(fs.readFileSync(path.join(APPS_DIR, file)));
+const written = (text) => new TextEncoder().encode(text);
+
+/** The size of the ledger, and how often each thing is done to it. */
+export const LEDGER = { customers: 10_000, invoices: 100_000, calls: 1_000, updates: 1_000, papers: 0 };
+
+/** What the ledger comes to, worked out here and not by the app: what a run is held to. */
+export function ledgerTotals({ customers, invoices, papers }, paid = 0) {
+  let cents = 0;
+  for (let i = 1; i <= invoices; i++) cents += ((i * 104729) % 99900) + 100;
+  return { customers, invoices, cents, paid, papers };
+}
+
+/**
+ * One app twice: a page in React with a backend in PHP, and one in Vue with a backend in
+ * TypeScript, both on a SQLite database that XDB keeps. `next`: the version after, whose
+ * table has a column more.
+ */
+export function buildLedger(kind, size, { name = `Ledger ${kind}`, next = false } = {}) {
+  const react = kind === 'react-php';
+  const manifest = {
+    name,
+    version: next ? '2.0.0' : '1.0.0',
+    engine: 2,
+    main: 'index.html',
+    backend: react
+      ? { runtime: 'php', entry: 'backend/index.php', root: 'backend', mode: 'api', phpMode: 'sapi', routes: ['/api/'] }
+      : { runtime: 'typescript', entry: 'backend/index.ts', mode: 'api', routes: ['/api/'] },
+    databases: [
+      {
+        name: 'ledger',
+        engine: 'sqlite',
+        file: 'ledger.db',
+        persist: true,
+        seedSql: 'backend/schema.sql',
+        ...(next ? { schemaVersion: 2, migrations: [{ version: 2, sql: "ALTER TABLE customers ADD COLUMN phone TEXT DEFAULT ''" }] } : { schemaVersion: 1 }),
+      },
+    ],
+  };
+  const files = {
+    'manifest.json': written(JSON.stringify(manifest, null, 2)),
+    'permission.json': written(JSON.stringify({ permissions: {} })),
+    'index.html': written(
+      `<!doctype html><html lang="en"><head><title>Ledger</title><link rel="stylesheet" href="./page.css"></head><body><div id="app"></div><script type="module" src="./${react ? 'react.jsx' : 'vue.js'}"></script></body></html>`
+    ),
+    'page.css': source('page.css'),
+    'size.js': written(`export const size = ${JSON.stringify(size)};\n`),
+    'work.js': source('work.js'),
+    'backend/schema.sql': source('schema.sql'),
+    ...(react
+      ? { 'react.jsx': source('react.jsx'), 'backend/index.php': source('backend.php') }
+      : {
+          'vue.js': source('vue.js'),
+          'vue.mjs': new Uint8Array(fs.readFileSync(path.join(here, '../../node_modules/vue/dist/vue.runtime.esm-browser.prod.js'))),
+          'backend/index.ts': source('backend.ts'),
+        }),
+  };
+  return Buffer.from(zipSync(files, { level: 6, mtime: new Date('2026-01-01T00:00:00.000Z') }));
+}

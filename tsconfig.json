@@ -25,5 +25,5 @@
     "noFallthroughCasesInSwitch": true,
     "allowSyntheticDefaultImports": true
   },
-  "exclude": ["**/node_modules", "**/dist", "**/dist-desktop", "**/target"]
+  "exclude": ["**/node_modules", "**/dist", "**/dist-desktop", "**/target", "scripts/bench/apps/backend.ts"]
 }
