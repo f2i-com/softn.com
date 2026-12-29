@@ -54,7 +54,7 @@ export const GUEST_INDEXEDDB_SOURCE = String.raw`
   function soon(fn) { Promise.resolve().then(fn); }
   // The most requests of a transaction answered one after another in a turn.
   var STEPS_A_TURN = 200;
-  function report(error) { try { g.console.error(error); } catch (e) {} }
+  function report(error) { g.__softnReportError('event', error, 0); }
 
   // ---------------------------------------------------------------- what is kept, and where
   function fileKeys() { try { var keys = bridge.callSync('idb.keys'); return Array.isArray(keys) ? keys : []; } catch (e) { return []; } }
@@ -434,12 +434,12 @@ export const GUEST_INDEXEDDB_SOURCE = String.raw`
     event.currentTarget = target;
     var threw = null;
     var handler = target['on' + event.type];
-    if (typeof handler === 'function') { try { handler.call(target, event); } catch (e) { threw = threw || e; report(e); } }
+    if (typeof handler === 'function') { try { g.__softnHeld = handler.call(target, event); } catch (e) { threw = threw || e; report(e); } }
     var list = target._listeners && target._listeners[event.type] ? target._listeners[event.type].slice() : [];
     for (var i = 0; i < list.length && !event._now; i++) {
       try {
-        if (typeof list[i] === 'function') list[i].call(target, event);
-        else list[i].handleEvent(event);
+        // (An async one that fails later is told of: what is set to this name is, esm-linker.ts.)
+        g.__softnHeld = typeof list[i] === 'function' ? list[i].call(target, event) : list[i].handleEvent(event);
       } catch (e) { threw = threw || e; report(e); }
     }
     return threw;

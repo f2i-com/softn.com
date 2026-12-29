@@ -268,6 +268,21 @@ describe('the rest of what a browser gives', () => {
     expect(doc.call('after')).toEqual([500, false, 1, true]);
   });
 
+  it('a change of it whose handler fails is told of, thrown or later', async () => {
+    const doc = await page(`
+      const failures = [];
+      globalThis.__softnReportError = (phase, error) => failures.push(phase + ' ' + error.message);
+      const wide = matchMedia('(min-width: 600px)');
+      wide.onchange = () => { throw new Error('now'); };
+      wide.addEventListener('change', async () => { await 0; throw new Error('late'); });
+      window.addEventListener('resize', async () => { await 0; throw new Error('resize'); });
+      function read() { return failures.sort(); }
+    `);
+    doc.sync([['W', [500, 400, 0, 1, 1, 0]]]);
+    doc.call('__softnDocEvent', -1, 'softn:viewport', { v: [700, 400, 0, 0, 1, 0] }, []);
+    await expect.poll(() => doc.call('read')).toEqual(['event now', 'event now', 'unhandledrejection late', 'unhandledrejection late', 'unhandledrejection resize']);
+  });
+
   it('an element’s size, once the host has measured it', async () => {
     const doc = await page(`
       const told = [];

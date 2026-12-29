@@ -42,6 +42,8 @@ export const GUEST_WEB_APIS_SOURCE = String.raw`
     try { g[name] = value; return true; } catch (e) { return false; }
   }
   function later(fn) { g.setTimeout(fn, 0); }
+  // Something of the app's, called: what it throws, or its promise fails with, is told of.
+  var callApp = __softnShell.callApp;
 
   // ---------------------------------------------------------------------------
   // 0. Code compiled while the app runs
@@ -533,12 +535,12 @@ export const GUEST_WEB_APIS_SOURCE = String.raw`
     var Kind = EventClass || g.Event;
     var event = new Kind(type, fields || {});
     if (fields) for (var key in fields) { try { if (event[key] === undefined) event[key] = fields[key]; } catch (e) {} }
-    try { target.dispatchEvent(event); } catch (e) { g.console.error(e); }
+    target.dispatchEvent(event);
     // A handler set as a property is called here, except on a node of the document, whose own
     // dispatch calls it in its place among the listeners: an image on no page ran its onload
     // twice (a sprite drawn in it was drawn twice).
     var handler = typeof target.nodeType === 'number' ? null : target['on' + type];
-    if (typeof handler === 'function') { try { handler.call(target, event); } catch (e) { g.console.error(e); } }
+    if (typeof handler === 'function') callApp('on' + type + ' handler', handler, target, event);
     return event;
   }
 
@@ -1842,8 +1844,8 @@ export const GUEST_WEB_APIS_SOURCE = String.raw`
       }
       _deliver(data) {
         var event = new g.MessageEvent('message', { data: data });
-        try { this.dispatchEvent(event); } catch (e) { g.console.error(e); }
-        if (typeof this._onmessage === 'function') { try { this._onmessage.call(this, event); } catch (e) { g.console.error(e); } }
+        this.dispatchEvent(event);
+        if (typeof this._onmessage === 'function') callApp('onmessage handler', this._onmessage, this, event);
       }
       start() {
         if (this._started) return;
@@ -1930,11 +1932,11 @@ export const GUEST_WEB_APIS_SOURCE = String.raw`
     AppWorker.prototype.dispatchEvent = function (event) {
       var type = event && event.type;
       var handler = this['on' + type];
-      if (typeof handler === 'function') { try { handler.call(this, event); } catch (e) { g.console.error(e); } }
+      if (typeof handler === 'function') callApp('on' + type + ' handler', handler, this, event);
       var list = (this._listeners[type] || []).slice();
       for (var i = 0; i < list.length; i++) {
         if (list[i].once) this.removeEventListener(type, list[i].fn);
-        try { if (typeof list[i].fn === 'function') list[i].fn.call(this, event); else list[i].fn.handleEvent(event); } catch (e) { g.console.error(e); }
+        callApp(type + ' listener', list[i].fn, this, event);
       }
       return !event.defaultPrevented;
     };
@@ -2543,7 +2545,7 @@ export const GUEST_WEB_APIS_SOURCE = String.raw`
       var callback = pictures[event.token];
       delete pictures[event.token];
       if (!callback) return;
-      try { callback(typeof event.base64 === 'string' ? new BlobClass([fromBase64(event.base64)], { type: event.kind || 'image/png' }) : null); } catch (e) { g.console.error(e); }
+      callApp('toBlob callback', callback, undefined, typeof event.base64 === 'string' ? new BlobClass([fromBase64(event.base64)], { type: event.kind || 'image/png' }) : null);
     });
   }
 
@@ -3032,9 +3034,7 @@ export const GUEST_WEB_APIS_SOURCE = String.raw`
     try { g.HTMLElement = Upgradable; } catch (e) {}
 
     var nameOf = function (el) { return el && el.nodeType === 1 ? String(el.localName || '').toLowerCase() : ''; };
-    var guard = function (fn) {
-      try { fn(); } catch (e) { if (typeof g.__softnReportError === 'function') g.__softnReportError('event', e, 0); else g.console.error(e); }
-    };
+    var guard = function (fn) { callApp('custom element', fn); };
     // What an element is to be told (that it is on the page, or off it, or that an attribute
     // changed), in the order it happened to it, and the elements with something to be told: they
     // are told as the change that caused it ends, before the code that made it goes on.
@@ -3070,18 +3070,18 @@ export const GUEST_WEB_APIS_SOURCE = String.raw`
     var connect = function (el) {
       if (!made.has(el) || joined.has(el)) return;
       joined.add(el);
-      tellLater(el, function () { if (typeof el.connectedCallback === 'function') el.connectedCallback(); });
+      tellLater(el, function () { if (typeof el.connectedCallback === 'function') return el.connectedCallback(); });
     };
     var disconnect = function (el) {
       if (!joined.has(el)) return;
       joined.delete(el);
-      tellLater(el, function () { if (typeof el.disconnectedCallback === 'function') el.disconnectedCallback(); });
+      tellLater(el, function () { if (typeof el.disconnectedCallback === 'function') return el.disconnectedCallback(); });
     };
     var changed = function (el, name, before) {
       var definition = definitions[nameOf(el)];
       if (!definition || !made.has(el) || definition.observed.indexOf(name) < 0) return;
       var now = el.getAttribute(name);
-      tellLater(el, function () { if (typeof el.attributeChangedCallback === 'function') el.attributeChangedCallback(name, before, now, null); });
+      tellLater(el, function () { if (typeof el.attributeChangedCallback === 'function') return el.attributeChangedCallback(name, before, now, null); });
     };
     // The shadow root of each element that has one, open or closed: what is in it is
     // looked through with the element.

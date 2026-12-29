@@ -272,6 +272,32 @@ describe('the document a page’s code is given', () => {
       }`);
     expect(doc.call('send')).toEqual([['popstate:2', 'hashchange', 'resize', 'ping'], [true, true, true, true]]);
   });
+
+  // once was not heeded, an object's handleEvent not called, a load listener not taken off
+  // again, and a listener that threw stopped the others and the script that sent the event.
+  it('calls the window’s listeners as a browser does: once, an object’s, each one apart from the others’ errors', async () => {
+    const doc = await page(`
+      const heard = [];
+      const say = (e) => heard.push(e.type + (e.target === window && e.currentTarget === window));
+      const object = { handleEvent(e) { heard.push('object ' + e.type + (this === object)); } };
+      const gone = () => heard.push('gone');
+      function send() {
+        for (const type of ['popstate', 'resize', 'ping', 'load']) {
+          window.addEventListener(type, say, { once: true });
+          window.addEventListener(type, say, { once: true });
+          window.addEventListener(type, () => { throw new Error('oops'); });
+          window.addEventListener(type, object);
+          window.addEventListener(type, gone);
+          window.removeEventListener(type, gone);
+          for (let i = 0; i < 2; i++) window.dispatchEvent(new Event(type));
+        }
+        window.addEventListener('ping', (e) => e.preventDefault());
+        heard.push(window.dispatchEvent(new Event('ping', { cancelable: true })));
+        return heard;
+      }`);
+    const twice = (type: string) => [`${type}true`, `object ${type}true`, `object ${type}true`];
+    expect(doc.call('send')).toEqual([...['popstate', 'resize', 'ping', 'load'].flatMap(twice), 'object pingtrue', false]);
+  });
 });
 
 describe('the document, as a browser keeps it', () => {
@@ -678,6 +704,32 @@ describe('what an element holds, as the host measured it', () => {
     expect(doc.call('read')).toEqual([0, 0, 0, 0, 0, 0]);
     doc.sync([['B', [[4, 0, 0, 300, 100, 320, 900], [2, 0, 0, 300, 40]]]]);
     expect(doc.call('read')).toEqual([100, 900, 320, 40, 40, 300]);
+  });
+
+  // The host sends a box that only moved too, for getBoundingClientRect(). An observer told of
+  // it, whose app draws again as it is told and so moves the element, set itself off for good.
+  it('tells a ResizeObserver of another size, and of nothing else', async () => {
+    const doc = await page(`
+      const told = [], again = [];
+      const list = document.getElementById('list'), title = document.getElementById('title');
+      const size = (e) => e.target.id + ' ' + e.contentRect.width + 'x' + e.contentRect.height;
+      const first = new ResizeObserver((entries, me) => { told.push('once ' + entries.map(size)); me.disconnect(); });
+      first.observe(list);
+      new ResizeObserver((entries) => told.push(...entries.map(size))).observe(list);
+      new ResizeObserver((entries) => told.push(...entries.map(size))).observe(title);
+      function read() { const r = list.getBoundingClientRect(); return [told.splice(0), r.x, r.width, list.offsetWidth]; }
+      function late() { const o = new ResizeObserver((entries) => again.push(...entries.map(size))); o.observe(list); o.unobserve(list); o.observe(list); return again; }`);
+    doc.take();
+    const box = (...more: number[]) => { doc.sync([['B', [[4, ...more]]]]); return doc.call('read'); };
+    // (One that ends itself as it is told does not keep the next from hearing.)
+    expect(box(0, 0, 300, 100, 300, 100, 0, 0)).toEqual([['once list 300x100', 'list 300x100'], 0, 300, 300]);
+    expect(box(50, 70, 300, 100, 300, 100, 50, 70), 'moved').toEqual([[], 50, 300, 300]);
+    expect(box(50, 70, 300, 100, 300, 900, 50, 70), 'holds more').toEqual([[], 50, 300, 300]);
+    expect(box(50.4, 70, 300.00003, 99.99998), 'a width as it is read at another place').toEqual([[], 50.4, 300.00003, 300]);
+    expect(box(0, 0, 600, 200, 300, 100, 0, 0, 300, 100), 'drawn at twice its size by a transform').toEqual([[], 0, 600, 300]);
+    expect(box(0, 0, 300.015625, 100), 'the least a layout changes by').toEqual([['list 300.015625x100'], 0, 300.015625, 300]);
+    expect(box(0, 0, 300.015625, 0)).toEqual([['list 300.015625x0'], 0, 300.015625, 300]);
+    expect(doc.call('late'), 'each time it is observed').toEqual(['list 300.015625x0', 'list 300.015625x0']);
   });
 });
 

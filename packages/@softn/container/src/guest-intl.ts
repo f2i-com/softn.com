@@ -63,6 +63,16 @@ export const INTL_SOURCE = String.raw`
     if (said.e) throw new (typeof g[said.e[0]] === 'function' ? g[said.e[0]] : Error)(said.e[1]);
     return said.v;
   }
+  // What the engine writes otherwise than a browser, in American English too, is the browser's: money
+  // but for these four kinds (it writes A$5 as AUD 5), another country's digits, the names of time
+  // zones (EST as GMT-5), and an hour beside a weekday alone.
+  function engines(name, o) {
+    if (o === undefined || o === null) return true;
+    if (name === 'NumberFormat') return (o.currency === undefined || /^(?:USD|EUR|GBP|JPY)$/i.test(o.currency)) && (o.numberingSystem === undefined || o.numberingSystem === 'latn');
+    if (name !== 'DateTimeFormat') return true;
+    if (o.timeZoneName !== undefined || o.timeStyle === 'full' || o.timeStyle === 'long') return false;
+    return o.hour === undefined || (o.month !== 'narrow' && (o.weekday === undefined || o.day !== undefined));
+  }
   function american(locales) { return AMERICAN.test(locales === null ? mine : typeof locales === 'string' ? locales : ''); }
   function matches(locales, pattern) { var one = locales === null ? mine : locales; return typeof one === 'string' && pattern.test(one); }
   var BEYOND_PLAIN = /^(?:currency|unit|notation|compactDisplay|numberingSystem|signDisplay|currencyDisplay|currencySign|unitDisplay)/;
@@ -178,7 +188,7 @@ export const INTL_SOURCE = String.raw`
       var Made = new.target && new.target !== Format ? new.target : null;
       // The engine parts a text by its characters alone, so that is the browser's in every language.
       if (asked === null && american(asked)) locales = 'en-US';
-      if (name !== 'Segmenter' && american(asked)) return Made ? Reflect.construct(Class, [locales, options], Made) : new Class(locales, options);
+      if (name !== 'Segmenter' && american(asked) && engines(name, options)) return Made ? Reflect.construct(Class, [locales, options], Made) : new Class(locales, options);
       if (name === 'DisplayNames' && (options === undefined || options.type === undefined)) throw new TypeError('Required option "type" must not be undefined');
       var picked = chosen(options);
       if (name === 'NumberFormat' && matches(asked, SAME_NUMBERS) && plainNumber(picked)) {
@@ -210,7 +220,7 @@ export const INTL_SOURCE = String.raw`
     define(proto, 'toLocaleString', function toLocaleString(locales, options) {
       var value = read.call(this);
       var asked = wanted(locales);
-      if (american(asked)) return own.call(value, locales, options);
+      if (american(asked) && engines('NumberFormat', options)) return own.call(value, locales, options);
       var picked = chosen(options);
       if (matches(asked, SAME_NUMBERS) && plainNumber(picked)) return own.call(value, 'en-US', options);
       // The one it was last written by: a column of prices has one.
@@ -227,7 +237,7 @@ export const INTL_SOURCE = String.raw`
     define(Date.prototype, name, function (locales, options) {
       var t = Date.prototype.getTime.call(this);
       var asked = wanted(locales);
-      if (t !== t || american(asked)) return own.call(this, locales, options);
+      if (t !== t || (american(asked) && engines('DateTimeFormat', options))) return own.call(this, locales, options);
       return ask('Date', asked, chosen(options), name, [t]);
     });
   });

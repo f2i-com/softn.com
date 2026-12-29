@@ -2046,9 +2046,27 @@ var __softnShell = (function (win) {
     }
   }
 
+  // A function of the app's, called. What it throws is told of, and so is a promise it answers
+  // with that fails: nobody waits for that one, and an async window.onload that failed left the
+  // page empty without a word.
+  function callApp(what, fn, self, a, b) {
+    var said;
+    try {
+      if (typeof fn !== 'function') said = fn && typeof fn.handleEvent === 'function' ? fn.handleEvent(a) : undefined;
+      else said = b === undefined ? fn.call(self, a) : fn.call(self, a, b);
+      if (said && typeof said.then === 'function') said.then(undefined, function (reason) { failed('unhandledrejection', reason, what); });
+    } catch (error) { failed('event', error, what); }
+    return said;
+  }
+  function failed(phase, error, what) {
+    if (typeof globalThis.__softnReportError === 'function') globalThis.__softnReportError(phase, error, 0);
+    else console.error('[SoftN] ' + (phase === 'event' ? 'A ' + what + ' failed: ' : 'Unhandled promise rejection in ' + what + ': ') + (error && error.message ? error.message : error));
+  }
+
   function invoke(node, event, capture) {
     var r = rec(node);
-    event.currentTarget = node;
+    var self = node === atWindow ? win : node;
+    event.currentTarget = self;
     var all = r.listeners[event.type];
     if (!all || all.length === 0) return;
     var list = all.slice();
@@ -2059,37 +2077,10 @@ var __softnShell = (function (win) {
       if (all.indexOf(l) < 0) continue;
       if (l.once) drop(r, event.type, l);
       event._passive = !!l.passive;
-      try {
-        var ret;
-        if (l.inline) {
-          var handler = r.inline[event.type];
-          // A handler that answers false cancels the event.
-          if (typeof handler === 'function') {
-            ret = handler.call(node, event);
-            if (ret === false) {
-              event._passive = false;
-              event.preventDefault();
-            }
-          }
-        } else if (typeof l.fn === 'function') ret = l.fn.call(node, event);
-        else if (l.fn && typeof l.fn.handleEvent === 'function') ret = l.fn.handleEvent(event);
-        if (ret && typeof ret.then === 'function') {
-          ret.then(undefined, function (reason) {
-            if (typeof globalThis.__softnReportError === 'function') {
-              globalThis.__softnReportError('unhandledrejection', reason, 0);
-            } else {
-              console.error('[SoftN] Unhandled promise rejection in ' + event.type + ' listener: ' + (reason && reason.message ? reason.message : reason));
-            }
-          });
-        }
-      } catch (error) {
-        if (typeof globalThis.__softnReportError === 'function') {
-          globalThis.__softnReportError('event', error, 0);
-        } else {
-          console.error('[SoftN] A ' + event.type + ' listener failed: ' + (error && error.message ? error.message : error));
-        }
-      }
+      var said = callApp(event.type + ' listener', l.inline ? r.inline[event.type] : l.fn, self, event);
       event._passive = false;
+      // A handler that answers false cancels the event.
+      if (l.inline && said === false) event.preventDefault();
       if (event._stop === 2) return;
     }
   }
@@ -2102,7 +2093,8 @@ var __softnShell = (function (win) {
     // shown to what is outside it.
     var path = [];
     var seenAs = [];
-    var shown = target;
+    var own = target === atWindow ? win : target;
+    var shown = own;
     for (var n = target; n; ) {
       path.push(n);
       seenAs.push(shown);
@@ -2112,14 +2104,14 @@ var __softnShell = (function (win) {
       else n = null;
     }
     event._path = path;
-    event.target = target;
+    event.target = own;
     event._stop = 0;
     for (var i = path.length - 1; i > 0 && event._stop === 0; i--) {
       event.target = seenAs[i];
       event.eventPhase = seenAs[i] === path[i] ? 2 : 1;
       invoke(path[i], event, true);
     }
-    event.target = target;
+    event.target = own;
     // At the target, its capture listeners run first, then the rest, as
     // browsers run them now; a stop in the first keeps the rest from running.
     if (event._stop === 0) { event.eventPhase = 2; invoke(target, event, true); }
@@ -2133,7 +2125,7 @@ var __softnShell = (function (win) {
       event.eventPhase = atHost ? 2 : 3;
       invoke(path[j], event, false);
     }
-    event.target = target;
+    event.target = own;
     event._path = null;
     event.eventPhase = 0;
     event.currentTarget = null;
@@ -2610,12 +2602,12 @@ var __softnShell = (function (win) {
     hasPointerCapture() { return false; }
     getBoundingClientRect() { return boxRect(measured(this)); }
     getClientRects() { var box = measured(this); return box ? [boxRect(box)] : []; }
-    get offsetWidth() { var box = measured(this); return box ? Math.round(box.w) : 0; }
-    get offsetHeight() { var box = measured(this); return box ? Math.round(box.h) : 0; }
+    get offsetWidth() { var box = measured(this); return box ? Math.round(box.lw) : 0; }
+    get offsetHeight() { var box = measured(this); return box ? Math.round(box.lh) : 0; }
     get offsetTop() { var box = measured(this); return box ? Math.round(box.ot !== undefined ? box.ot : box.y) : 0; }
     get offsetLeft() { var box = measured(this); return box ? Math.round(box.ol !== undefined ? box.ol : box.x) : 0; }
-    get clientWidth() { var box = measured(this); return box ? Math.round(box.w) : 0; }
-    get clientHeight() { var box = measured(this); return box ? Math.round(box.h) : 0; }
+    get clientWidth() { var box = measured(this); return box ? Math.round(box.lw) : 0; }
+    get clientHeight() { var box = measured(this); return box ? Math.round(box.lh) : 0; }
     get scrollWidth() { var box = measured(this); return box ? Math.round(box.sw !== undefined ? box.sw : box.w) : 0; }
     get scrollHeight() { var box = measured(this); return box ? Math.round(box.sh !== undefined ? box.sh : box.h) : 0; }
   }
@@ -4200,7 +4192,7 @@ var __softnShell = (function (win) {
   var MICROTASK_DONE = Promise.resolve();
   function queueMicrotask(fn) {
     if (typeof fn !== 'function') throw new TypeError("Failed to execute 'queueMicrotask': parameter 1 is not of type 'Function'.");
-    MICROTASK_THEN.call(MICROTASK_DONE, fn);
+    MICROTASK_THEN.call(MICROTASK_DONE, function () { callApp('microtask', fn); });
   }
   // The callback is handed the clock performance.now() reads, as a browser
   // hands it: the loop everyone writes, "let last = performance.now()" and
@@ -4805,9 +4797,7 @@ var __softnShell = (function (win) {
       if (o._records.length === 0) continue;
       var records = o._records;
       o._records = [];
-      try { o._callback.call(o, records, o); } catch (error) {
-        console.error('[SoftN] A MutationObserver failed: ' + (error && error.message ? error.message : error));
-      }
+      callApp('MutationObserver', o._callback, o, records, o);
     }
   }
   class MutationObserver {
@@ -4878,33 +4868,41 @@ var __softnShell = (function (win) {
     _tell(nodes) {
       var entries = nodes.map(function (node) {
         var box = rec(node).box;
-        var rect = boxRect(box ? { x: 0, y: 0, w: box.w, h: box.h } : null);
+        var rect = boxRect(box ? { x: 0, y: 0, w: box.lw, h: box.lh } : null);
         var size = [{ inlineSize: rect.width, blockSize: rect.height }];
         return { target: node, contentRect: rect, borderBoxSize: size, contentBoxSize: size, devicePixelContentBoxSize: size };
       });
-      try { this._callback.call(this, entries, this); } catch (error) {
-        console.error('[SoftN] A ResizeObserver failed: ' + (error && error.message ? error.message : error));
-      }
+      callApp('ResizeObserver', this._callback, this, entries, this);
     }
   }
-  // Sizes the host measured, by id: [id, x, y, width, height].
+  // Sizes the host measured, by id: [id, x, y, width, height]. A ResizeObserver hears of those
+  // whose width or height is another than before, as in a browser: told of one that only moved,
+  // or that holds more than it did, an app that draws again as it is told set itself off for good.
+  // (A width read back from the page is not quite the same everywhere on it: the least a layout
+  // changes by is a 64th of a pixel.)
   function boxesMeasured(list) {
     var changed = [];
     for (var i = 0; i < list.length; i++) {
       var node = BY_ID.get(list[i][0]);
       var r = node && rec(node);
       if (!r) continue;
-      r.box = { x: list[i][1], y: list[i][2], w: list[i][3], h: list[i][4] };
+      var was = r.box;
+      r.box = { x: list[i][1], y: list[i][2], w: list[i][3], h: list[i][4], lw: list[i][3], lh: list[i][4] };
+      // Its size as laid out, where a transform draws it at another: a ResizeObserver, offsetWidth
+      // and clientWidth go by that one.
+      if (typeof list[i][9] === 'number') { r.box.lw = list[i][9]; r.box.lh = list[i][10]; }
       // How wide and tall what it holds is, where the host measured that too: a box that
       // scrolls holds more than it shows, and scrollHeight is the first of the two.
       if (typeof list[i][5] === 'number') r.box.sw = list[i][5];
       if (typeof list[i][6] === 'number') r.box.sh = list[i][6];
       if (typeof list[i][7] === 'number') r.box.ol = list[i][7];
       if (typeof list[i][8] === 'number') r.box.ot = list[i][8];
-      changed.push(node);
+      if (!was || Math.abs(was.lw - r.box.lw) > 0.004 || Math.abs(was.lh - r.box.lh) > 0.004) changed.push(node);
     }
-    for (var o = 0; o < resizeObservers.slice().length; o++) {
-      var observer = resizeObservers[o];
+    // As they were: one that ends itself as it is told does not keep the next from hearing.
+    var observers = changed.length > 0 ? resizeObservers.slice() : [];
+    for (var o = 0; o < observers.length; o++) {
+      var observer = observers[o];
       var seen = changed.filter(function (n) { return observer._nodes.indexOf(n) >= 0; });
       if (seen.length > 0) observer._tell(seen);
     }
@@ -4929,11 +4927,7 @@ var __softnShell = (function (win) {
       Promise.resolve().then(function () {
         if (self._nodes.indexOf(node) < 0) return;
         var rect = boxRect(rec(node).box);
-        try {
-          self._callback.call(self, [{ target: node, isIntersecting: true, intersectionRatio: 1, boundingClientRect: rect, intersectionRect: rect, rootBounds: null, time: Date.now() }], self);
-        } catch (error) {
-          console.error('[SoftN] An IntersectionObserver failed: ' + (error && error.message ? error.message : error));
-        }
+        callApp('IntersectionObserver', self._callback, self, [{ target: node, isIntersecting: true, intersectionRatio: 1, boundingClientRect: rect, intersectionRect: rect, rootBounds: null, time: Date.now() }], self);
       });
     }
     unobserve(node) { this._nodes = this._nodes.filter(function (n) { return n !== node; }); }
@@ -5003,7 +4997,7 @@ var __softnShell = (function (win) {
       e.matches = now;
       e.media = text;
       dispatch(list, e);
-      if (typeof list.onchange === 'function') list.onchange(e);
+      callApp('onchange handler', list.onchange, list, e);
     };
     mediaLists.push(list);
     // Told when the window changes, so a list can say it changed.
@@ -5023,18 +5017,13 @@ var __softnShell = (function (win) {
   // host's address is not changed.
   var entries = [];
   var entryAt = 0;
-  var windowListeners = { hashchange: [], popstate: [] };
-  function toWindow(type, e) {
-    var list = windowListeners[type].slice();
-    for (var i = 0; i < list.length; i++) {
-      try { list[i].call(win, e); } catch (error) {
-        console.error('[SoftN] A ' + type + ' listener failed: ' + (error && error.message ? error.message : error));
-      }
-    }
-    var inline = win && win['on' + type];
-    if (typeof inline === 'function') {
-      try { inline.call(win, e); } catch (error) { console.error('[SoftN] An on' + type + ' handler failed: ' + (error && error.message ? error.message : error)); }
-    }
+  // What listens at the window: the listeners of an object of this document's, called with the
+  // window as theirs (invoke and dispatch say so).
+  var atWindow = new EventTarget();
+  function toWindow(e) {
+    dispatch(atWindow, e);
+    if (e.type === 'hashchange' || e.type === 'popstate') callApp('on' + e.type + ' handler', win && win['on' + e.type], win, e);
+    return !e.defaultPrevented;
   }
   function moveTo(href, state, hashOnly) {
     var before = here.href;
@@ -5043,7 +5032,7 @@ var __softnShell = (function (win) {
       var e = new Event('hashchange');
       e.oldURL = before;
       e.newURL = here.href;
-      setTimeout(function () { toWindow('hashchange', e); }, 0);
+      setTimeout(function () { toWindow(e); }, 0);
     }
   }
   var history = {
@@ -5072,12 +5061,12 @@ var __softnShell = (function (win) {
         here = parseUrl(entry.href);
         var pop = new Event('popstate');
         pop.state = entry.state;
-        toWindow('popstate', pop);
+        toWindow(pop);
         if (from.split('#')[0] === entry.href.split('#')[0] && from !== entry.href) {
           var hash = new Event('hashchange');
           hash.oldURL = from;
           hash.newURL = entry.href;
-          toWindow('hashchange', hash);
+          toWindow(hash);
         }
       }, 0);
     },
@@ -5263,7 +5252,7 @@ var __softnShell = (function (win) {
   function event(id, type, props, path, told) {
     if (type === 'softn:viewport') {
       // innerWidth and matchMedia() follow; a resize is heard as one.
-      if (viewportChanged(props.v)) toResize();
+      if (viewportChanged(props.v)) toWindow(new Event('resize'));
       return 0;
     }
     if (type === 'softn:boxes') { boxesMeasured(props.boxes); return 0; }
@@ -5309,7 +5298,6 @@ var __softnShell = (function (win) {
     }
     return (e.defaultPrevented ? 1 : 0) | (e._stop ? 2 : 0) | (e._captureStop ? 4 : 0);
   }
-  var resizeListeners = [];
 
   // What is being dragged: data by type, as setData() put it.
   var dragging = null;
@@ -5326,17 +5314,9 @@ var __softnShell = (function (win) {
   DataTransfer.prototype.clearData = function (format) { if (format === undefined) this._data = {}; else delete this._data[kindOf(format)]; };
   DataTransfer.prototype.setDragImage = function () {};
   Object.defineProperty(DataTransfer.prototype, 'types', { get: function () { return Object.keys(this._data); } });
-  function toResize() {
-    var list = resizeListeners.slice();
-    var e = new Event('resize');
-    for (var i = 0; i < list.length; i++) {
-      try { list[i].call(win, e); } catch (error) { console.error('[SoftN] A resize listener failed: ' + (error && error.message ? error.message : error)); }
-    }
-  }
 
   // DOMContentLoaded and load, once the page has been drawn, as a browser
   // sends them after it has read the page and its scripts have run.
-  var windowLoad = [];
   function ready() {
     var d = rec(doc);
     if (d.ready === 'complete') return;
@@ -5346,48 +5326,33 @@ var __softnShell = (function (win) {
     // <body onload="…">: the page's <body> is a <div> here, marked by the parser.
     var body = doc.querySelector('[data-softn-body]');
     if (body) dispatch(body, new Event('load'));
-    var fire = windowLoad.slice();
-    windowLoad = [];
-    for (var i = 0; i < fire.length; i++) {
-      try { fire[i].call(win, new Event('load')); } catch (error) {
-        console.error('[SoftN] A load listener failed: ' + (error && error.message ? error.message : error));
-      }
-    }
+    toWindow(new Event('load'));
   }
 
-  // The window SoftN's engine gives logic keeps its own listeners for the
-  // browser's events; load and DOMContentLoaded are this document's.
+  // What the page's code listens for at the window is kept here (atWindow), and by the engine's
+  // window too: it hears the browser's events from the host (a key), but for those that are this
+  // document's to tell.
   if (win && typeof win.addEventListener === 'function') {
     var engineAdd = win.addEventListener;
+    var OURS = { load: 1, DOMContentLoaded: 1, hashchange: 1, popstate: 1, resize: 1 };
     try {
       win.addEventListener = function (type, fn, options) {
-        if (type === 'load') { windowLoad.push(fn); return; }
-        if (type === 'DOMContentLoaded') { addListener(doc, type, fn, options); return; }
-        if (type === 'hashchange' || type === 'popstate') { windowListeners[type].push(fn); return; }
-        if (type === 'resize') { resizeListeners.push(fn); listen('softn:viewport'); return; }
-        return engineAdd.call(win, type, fn, options);
+        addListener(type === 'DOMContentLoaded' ? doc : atWindow, String(type), fn, options);
+        if (type === 'resize') listen('softn:viewport');
+        if (!OURS[type]) engineAdd.call(win, type, fn, options);
       };
       var engineRemove = win.removeEventListener;
       win.removeEventListener = function (type, fn, options) {
-        var list = type === 'resize' ? resizeListeners : windowListeners[type];
-        if (list) { var at = list.indexOf(fn); if (at >= 0) list.splice(at, 1); return; }
-        if (typeof engineRemove === 'function') return engineRemove.call(win, type, fn, options);
+        removeListener(type === 'DOMContentLoaded' ? doc : atWindow, String(type), fn, options);
+        if (!OURS[type] && typeof engineRemove === 'function') engineRemove.call(win, type, fn, options);
       };
       // An event the page's own code sends the window reaches the listeners kept here: a
       // router says it has moved with dispatchEvent(new PopStateEvent('popstate')), and a
-      // chart is told to lay itself out again with dispatchEvent(new Event('resize')). Each
-      // went to the engine's window, which holds none of those listeners.
+      // chart is told to lay itself out again with dispatchEvent(new Event('resize')). (The
+      // engine's own stops at a listener that throws, and throws it on at who sent the event.)
       var engineDispatch = win.dispatchEvent;
       win.dispatchEvent = function (e) {
-        var type = e && e.type;
-        if (type === 'hashchange' || type === 'popstate') { toWindow(type, e); return !e.defaultPrevented; }
-        if (type === 'resize') {
-          var heard = resizeListeners.slice();
-          for (var i = 0; i < heard.length; i++) {
-            try { heard[i].call(win, e); } catch (error) { console.error('[SoftN] A resize listener failed: ' + (error && error.message ? error.message : error)); }
-          }
-          return !e.defaultPrevented;
-        }
+        if (e instanceof Event) return toWindow(e);
         return typeof engineDispatch === 'function' ? engineDispatch.call(win, e) : true;
       };
     } catch (error) {
@@ -5399,6 +5364,7 @@ var __softnShell = (function (win) {
     init: init, take: take, sync: sync, event: event, ready: ready,
     // A node on the page by the id the host knows it by (what a layer over the shell is told by id).
     byId: function (id) { return BY_ID.get(id) || null; },
+    callApp: callApp,
     xml: makeXml,
     inputNumber: inputNumber, inputText: inputText, stepsOf: function (field) { return stepsOf(field.type, rec(field)); },
     // A list as the document has it now: read again when the document has changed since.

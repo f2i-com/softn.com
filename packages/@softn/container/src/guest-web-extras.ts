@@ -893,7 +893,7 @@ const CHANNEL = String.raw`
           if (open.indexOf(other) < 0) return;
           var event = new g.MessageEvent('message', { data: data, origin: g.location ? g.location.origin : '' });
           other.dispatchEvent(event);
-          if (typeof other.onmessage === 'function') other.onmessage(event);
+          if (typeof other.onmessage === 'function') return other.onmessage(event);
         }, 0);
       });
     }

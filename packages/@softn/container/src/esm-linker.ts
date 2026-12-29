@@ -1167,6 +1167,8 @@ const MAX_HELD_CHARS = 1_000_000;
 const NOT_CALLED = new Set(['switch', 'catch', 'super', 'try', 'finally', 'throw', 'debugger', 'with', 'console']);
 /** Calls that answer with a promise, whoever wrote the code. */
 const PROMISED = new Set(['fetch', 'import', 'then', 'finally']);
+/** What a list, a map or a text is asked by, over and over: a method of the app's by such a name is not told from it where its answer is kept. */
+const ASKED_OF_LISTS = new Set(['get', 'set', 'has', 'add', 'delete', 'next', 'find', 'filter', 'map', 'reduce', 'some', 'every', 'slice', 'splice', 'concat', 'join', 'push', 'pop', 'shift', 'keys', 'values', 'entries', 'replace', 'split', 'match', 'test', 'exec', 'call', 'apply']);
 
 /**
  * The calls a script makes and drops the answer of (`load();`), each marked by `__softnHeld=`
@@ -1180,6 +1182,11 @@ const PROMISED = new Set(['fetch', 'import', 'then', 'finally']);
  * that name, of `fetch`, `import` or `Promise.…`, one that ends in `.then()`, and an `async`
  * function called where it is written. Text is only put in, never taken out (but for a `void`, which says
  * the same), so no line moves; a place that cannot be told for the start of a statement is left.
+ *
+ * A promise that is kept (`const loading = load();`, `this.loading = load()`) goes through
+ * `__softnKept(…)`, which gives it back: it is heard of if it fails and nothing had asked it
+ * anything by then. So are those of an `async` function given to `forEach` or to
+ * `new Promise`, which drop them (`__softnEach(…)`).
  */
 function heldCalls(tokens: Token[], code: string, asyncNames: ReadonlySet<string>, typed: boolean): SourceEdit[] {
   const edits: SourceEdit[] = [];
@@ -1194,8 +1201,8 @@ function heldCalls(tokens: Token[], code: string, asyncNames: ReadonlySet<string
   const open: number[] = [];
   let label = -1;
 
-  // The call that begins at k: what it calls last, and whether the chain ends with a call.
-  const callAt = (k: number): { last: string; calls: number; ends: boolean; own: boolean } | null => {
+  // The call that begins at k: what it calls last, whether the chain ends with a call, and what comes after it.
+  const callAt = (k: number): { last: string; calls: number; ends: boolean; own: boolean; after: number } | null => {
     let m = k;
     const made = tokens[m].type === 'keyword' && tokens[m].value === 'new';
     if (made) m++;
@@ -1253,11 +1260,38 @@ function heldCalls(tokens: Token[], code: string, asyncNames: ReadonlySet<string
       break;
     }
     if (made) calls--;
-    return calls > 0 ? { last, calls, ends, own } : null;
+    return calls > 0 ? { last, calls, ends, own, after: m } : null;
+  };
+  const answersPromise = (call: { last: string; calls: number; ends: boolean; own: boolean }): boolean =>
+    call.ends && (call.own ? call.calls === 1 || PROMISED.has(call.last) : PROMISED.has(call.last) || asyncNames.has(call.last));
+  const wrapped = (from: number, to: number, name: string): void => {
+    edits.push({ start: tokens[from].start, end: tokens[from].start, replacement: `${name}(` }, { start: tokens[to].end, end: tokens[to].end, replacement: ')' });
+  };
+  // `x = load()`, up to the end of what x is given: a promise that is kept.
+  const keptAt = (k: number): void => {
+    const next = tokens[k + 1];
+    if (!next || /[=>]/.test(code[tokens[k].end] ?? '') || !/(?:^|[^=!<>+\-*/%&|^?~]|\?\?|\|\||&&)$/.test(code.slice(Math.max(0, tokens[k].start - 2), tokens[k].start))) return;
+    const call = callAt(k + 1);
+    // (Promise.resolve() does not fail, and a framework keeps one to ask it over and over.)
+    if (!call || !answersPromise(call) || (call.own && call.last === 'resolve') || (ASKED_OF_LISTS.has(call.last) && !is(k + 2, '('))) return;
+    const end = tokens[call.after];
+    if (!end || (end.type === 'punct' && /^[;,)}\]]$/.test(end.value)) || (breakBetween(code, tokens[call.after - 1].end, end.start) && !goesOn(end))) wrapped(k + 1, call.after - 1, '__softnKept');
+  };
+  // `.forEach(async …)`, `new Promise(async …)`: nothing is done with what the function answers.
+  const eachAt = (k: number): void => {
+    if (!is(k + 1, '(') || !(tokens[k].value === 'forEach' ? dotted(k) : tokens[k - 1]?.value === 'new' && !dotted(k - 1))) return;
+    const close = closes.get(k + 1);
+    const first = tokens[k + 2];
+    if (close === undefined || close === k + 2) return;
+    let last = k + 2;
+    while (last < close && !is(last, ',')) last = (closes.get(last) ?? last) + 1;
+    if (first.value === 'async' ? last > k + 3 : last === k + 3 && first.type === 'ident' && asyncNames.has(first.value)) wrapped(k + 2, last - 1, '__softnEach');
   };
 
   for (let k = 0; k < tokens.length; k++) {
     const t = tokens[k];
+    if (t.value === '=' && t.type === 'punct') keptAt(k);
+    else if (t.value === 'forEach' || t.value === 'Promise') eachAt(k);
     const around = open.length > 0 ? open[open.length - 1] : -1;
     const inStatements = around < 0 || (tokens[around].value === '{' && tokens[around].brace === 'block');
     const prev = tokens[k - 1];
@@ -1316,7 +1350,7 @@ function heldCalls(tokens: Token[], code: string, asyncNames: ReadonlySet<string
     const call = callAt(at);
     if (!call) continue;
     const atTop = around < 0 || top.has(around);
-    const promised = call.ends && (call.own ? call.calls === 1 || PROMISED.has(call.last) : PROMISED.has(call.last) || asyncNames.has(call.last));
+    const promised = answersPromise(call);
     // At the top, a plain function called where it is written answers nothing: a bundle in one is left as it was.
     if (!promised && !(atTop && tokens[at].value !== '(')) continue;
     if (silent) edits.push({ start: t.start, end: t.end, replacement: HELD_NAME + '=' });
@@ -2267,6 +2301,29 @@ Object.defineProperty(globalThis, '__softnHeld', {
     });
   },
 });
+// A promise that is kept (const loading = load();), given back: heard of if it fails and nothing
+// had asked it anything by then. What waits for one (await, Promise.all, its then and catch)
+// reads one of these two of it first, and it is any other promise from then on.
+var __softnKept = (function () {
+  var plain = Promise.prototype, then = plain.then, kept = Object.create(plain);
+  ['then', 'constructor'].forEach(function (name) {
+    Object.defineProperty(kept, name, {
+      get: function () { if (Object.getPrototypeOf(this) === kept) Object.setPrototypeOf(this, plain); return plain[name]; },
+      set: function (value) { if (Object.getPrototypeOf(this) === kept) Object.setPrototypeOf(this, plain); this[name] = value; },
+    });
+  });
+  return function (answer) {
+    if (answer === null || typeof answer !== 'object' || Object.getPrototypeOf(answer) !== plain) return answer;
+    then.call(answer, undefined, function () {
+      // (After what else is due in this turn, as a browser waits.)
+      setTimeout(function () { if (Object.getPrototypeOf(answer) === kept) globalThis.__softnHeld = answer; }, 0);
+    });
+    Reflect.setPrototypeOf(answer, kept);
+    return answer;
+  };
+})();
+// A function whose answers are dropped (forEach(async …)), each heard of if it fails.
+function __softnEach(fn) { return typeof fn === 'function' ? function () { return __softnKept(fn.apply(this, arguments)); } : fn; }
 var __softnModules = (function () {
   var origin = '${VIRTUAL_ORIGIN}/';
   var factories = Object.create(null);

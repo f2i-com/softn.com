@@ -88,6 +88,54 @@ describe('a call whose answer is dropped', () => {
     expect(asyncNamesOf(['async function one() {} const two = async (x) => x, a = async () => 1; class C { async three(x) {} static async four() {} } async function* many() {}'])).toEqual(new Set(['one', 'two', 'three', 'four']));
   });
 
+  it('is marked where it is kept, or dropped by what the function is given to', () => {
+    const names = new Set(['load', 'get']);
+    const kept = (code: string, url = 'https://app.softn.local/m.js') => transformEsModule(code, url, names).factoryCode;
+    const marked: Array<[string, string]> = [
+      ['const a = load(1);', 'const a = __softnKept(load(1));'],
+      ['let a = load(), b = fetch(u)', 'let a = __softnKept(load()), b = __softnKept(fetch(u))'],
+      ['this.a = load().then((x) => { load(); })\nx()', 'this.a = __softnKept(load().then((x) => { __softnHeld=load(); }))\n__softnHeld=x()'],
+      ['a ??= api.load(); a ||= load()', 'a ??= __softnKept(api.load()); a ||= __softnKept(load())'],
+      ['class C { a = load(); }', 'class C { a = __softnKept(load()); }'],
+      ['const m = import("./x.js")', 'const m = __softnKept(__import("./x.js", __meta.url))'],
+      ['const a = (async () => 1)()', 'const a = __softnKept((async () => 1)())'],
+      ['a.forEach(async (x) => { await x; }, this)', 'a.forEach(__softnEach(async (x) => { await x; }), this)'],
+      ['a.forEach(load)', 'a.forEach(__softnEach(load))'],
+      ['a = new Promise(async (r) => r())', 'a = new Promise(__softnEach(async (r) => r()))'],
+    ];
+    for (const [code, want] of marked) expect(kept(code), code).toContain(want);
+    for (const code of [
+      'const a = await load();', 'const a = load', 'const a = load().catch(f)', 'const a = load() || b', 'const a = load().length', 'if (a == load()) b()', 'a += load()', 'a >= load()', 'const a = () => load()', 'const a = map.get(k)',
+      'const a = Promise.resolve()', 'const a = plain()', 'a.forEach((x) => x)', 'a.forEach(plain)', 'forEach(load)', 'new Promise(go)', 'const a = async () => load()',
+    ]) expect(kept(code), code).not.toMatch(/__softn(?:Kept|Each)/);
+    expect(kept('let a: Promise<void> = load<Row>();', 'https://app.softn.local/m.ts')).toContain('let a: Promise<void> = __softnKept(load<Row>());');
+  });
+
+  it('that is kept is told of when nothing had asked it anything as it failed, and only then', async () => {
+    const app = await open(page('', '').replace('<script></script>', '<script type="module" src="m.js"></script>'), { 'm.js': `addEventListener('unhandledrejection', (e) => console.log('heard ' + e.reason.message));
+      async function load(n) { await 0; throw new Error(n); }
+      const a = load('a'); const o = {}; o.b = load('b'); const c = load('c').then(() => 1); class D { d = load('d'); } new D();
+      ['e'].forEach(load); [1].forEach(async () => { throw new Error('f'); }); new Promise(async () => { throw new Error('g'); });
+      const late = load('late'); setTimeout(() => late.catch(() => {}), 30);
+      const h1 = load('no 1'); (async () => { try { await h1; } catch {} })(); const h2 = load('no 2'); h2.catch(() => {}); const h3 = load('no 3'); h3.then(null, () => {});
+      const h4 = load('no 4'); Promise.all([1, h4]).catch(() => {}); const h5 = load('no 5'); Promise.allSettled([h5]); const h6 = load('no 6'); (async () => h6)().catch(() => {}); const h7 = load('no 7'); h7.finally(() => {}).catch(() => {});
+      const own = load('no 8'); console.log((own instanceof Promise) + ' ' + (own.constructor === Promise) + ' ' + Object.keys(own).length); own.then = 1; console.log(own.then);
+      const fine = (async () => 'fine')(); console.log(await fine);` });
+    await expect.poll(() => app.logs().sort()).toEqual(['1', 'fine', ...['a', 'b', 'c', 'd', 'e', 'f', 'g', 'late'].map((n) => 'heard ' + n), 'true true 0']);
+    app.handle.dispose();
+  });
+
+  it('that is kept is told of in every kind of script', async () => {
+    const code = (n: string) => `{ const load = async () => { await 0; throw new Error('${n}'); }; const a = load(), b = load(); b.catch(() => {}); [1].forEach(load); }`;
+    const app = await open(`<!doctype html><html><body><script>addEventListener('unhandledrejection', (e) => console.log(e.reason.message)); ${code('classic')}</script>
+      <script type="module">${code('module')}</script><script type="module" src="m.ts"></script>
+      <script>var s = document.createElement('script'); s.src = 'added.js'; document.body.appendChild(s); new Worker('w.js').onmessage = (e) => console.log(e.data);</script></body></html>`, {
+      'm.ts': code('typed').replace('async () =>', 'async (): Promise<number> =>'), 'added.js': code('added'), 'w.js': `addEventListener('unhandledrejection', (e) => postMessage(e.reason.message)); ${code('worker')}`,
+    });
+    await expect.poll(() => app.logs().sort()).toEqual(['added', 'classic', 'module', 'typed', 'worker'].flatMap((n) => [n, n]));
+    app.handle.dispose();
+  });
+
   it('is marked in every kind of script', () => {
     expect(scriptForEval('load();')).toBe('__softnHeld=load();');
     expect(scriptForEval('"use strict"; let a = 1; load();')).toMatch(/^"use strict"; __softnGlobals\(.*\); let a = 1; __softnHeld=load\(\);$/);
@@ -111,6 +159,32 @@ describe('a call whose answer is dropped', () => {
     await expect.poll(heard).toEqual(['caught', ...['added', 'c7', 'm1', 'm3', 'm4', 'm5'].map((name) => `heard ${name} true`)]);
     for (const name of ['c6', 'c7', 'm1', 'm3', 'm4', 'm5', 'added']) expect(app.errors().filter((line) => line.includes(`Unhandled promise rejection: `) && line.includes(name)), name).toHaveLength(1);
     expect(app.errors().join()).not.toContain('m2');
+    app.handle.dispose();
+  });
+
+  // An async window.onload that failed left the page empty, and nothing said why.
+  it.each(Object.entries({
+    'window.onload': 'window.onload = F;', 'a load listener': 'addEventListener("load", F);', 'a resize listener': 'addEventListener("resize", F); dispatchEvent(new Event("resize"));',
+    'window.onpopstate': 'window.onpopstate = F; dispatchEvent(new PopStateEvent("popstate"));', 'a hashchange listener': 'addEventListener("hashchange", F); location.hash = "a";', 'an event of its own at the window': 'addEventListener("mine", F); dispatchEvent(new Event("mine"));',
+    'queueMicrotask': 'queueMicrotask(F);', 'requestIdleCallback': 'requestIdleCallback(F);', 'a MutationObserver': 'new MutationObserver(F).observe(document.body, { attributes: true }); document.body.title = "a";', 'a ResizeObserver': 'new ResizeObserver(F).observe(document.getElementById("box"));', 'an IntersectionObserver': 'new IntersectionObserver(F).observe(document.getElementById("box"));',
+    'an element of its own': 'customElements.define("x-a", class extends HTMLElement { connectedCallback() { return F(); } }); document.body.append(document.createElement("x-a"));',
+    'a message port': 'const c = new MessageChannel(); c.port1.onmessage = F; c.port2.postMessage(1);', 'a BroadcastChannel': 'const p = new BroadcastChannel("q"); p.onmessage = F; new BroadcastChannel("q").postMessage(1);', 'a FileReader': 'const r = new FileReader(); r.onload = F; r.readAsText(new Blob(["a"]));',
+    'an IndexedDB request': 'indexedDB.open("a").onsuccess = F;',
+    'a Worker’s page': 'new Worker(URL.createObjectURL(new Blob(["postMessage(1)"]))).onmessage = F;',
+  }))('that is one of %s is told of too, and so is what it throws', async (_kind, use) => {
+    for (const [F, name] of [['async () => { await 0; throw new Error("late"); }', 'late'], ['() => { throw new Error("now"); }', 'now']]) {
+      const app = await open(page(`addEventListener('unhandledrejection', (e) => console.log('heard ' + e.reason.message)); addEventListener('error', (e) => console.log('heard ' + e.error.message)); { const F = ${F}; ${use} }`, '<div id="box">a</div>'));
+      await expect.poll(app.logs).toEqual([`heard ${name}`]);
+      expect(app.errors().filter((line) => line.includes(name))).toHaveLength(1);
+      app.handle.dispose();
+    }
+  });
+
+  it('in a Worker’s own listener is told to the Worker', async () => {
+    const app = await open(page(`const w = new Worker('w.js'); w.onmessage = (e) => console.log(e.data); w.postMessage(1);`), {
+      'w.js': `addEventListener('unhandledrejection', (e) => postMessage('heard ' + e.reason.message)); onmessage = async () => { await 0; throw new Error('a'); }; addEventListener('message', async () => { await 0; throw new Error('b'); });`,
+    });
+    await expect.poll(app.logs).toEqual(['heard a', 'heard b']);
     app.handle.dispose();
   });
 
@@ -140,6 +214,11 @@ describe('dates, money and lists', () => {
     '(function () { try { new Intl.NumberFormat("de", { style: "currency" }); } catch (e) { return e.name + (e instanceof TypeError); } })()', '(function () { try { new Intl.DateTimeFormat("de", { timeZone: "Mars/Base" }); } catch (e) { return e.name + (e instanceof RangeError); } })()',
     '(function () { try { (1).toLocaleString("not a locale"); } catch (e) { return e.name; } })()', '(function () { try { new Intl.DateTimeFormat("de").format(NaN); } catch (e) { return e.name; } })()', '(function () { try { Intl.PluralRules("de"); } catch (e) { return e.name; } })()',
     'new Intl.NumberFormat("de", { maximumFractionDigits: "1", useGrouping: false }).format(12345.678)', 'new Intl.NumberFormat(new Intl.Locale("de-AT")).resolvedOptions().locale',
+    // American English is the engine's own to write, but for what it writes otherwise: A$5 was AUD 5, and EST was GMT-5.
+    ...['undefined', '"narrowSymbol"', '"name"', '"code"'].map((display) => `["AUD", "CAD", "NZD", "INR", "BRL", "CHF", "KWD", "USD", "EUR"].map((currency) => new Intl.NumberFormat("en-US", { style: "currency", currency, currencyDisplay: ${display} }).format(-1234.5)).join(" ")`),
+    '(1234.5).toLocaleString("en-US", { style: "currency", currency: "AUD" }) + (-2n).toLocaleString("en", { style: "currency", currency: "cad" })', '(-1234.5).toLocaleString("en-US", { numberingSystem: "arab" })',
+    ...['{ timeZoneName: "short" }', '{ timeZoneName: "long", hour: "numeric" }', '{ timeZoneName: "shortOffset" }', '{ timeStyle: "full" }', '{ weekday: "long", hour: "numeric" }', '{ month: "narrow", day: "numeric", hour: "numeric" }', '{ dateStyle: "medium", timeStyle: "short" }', '{ weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }']
+      .map((options) => `["America/New_York", "Australia/Sydney", "UTC"].map((timeZone) => new Date(1798643045678).toLocaleString("en-US", { timeZone, ...${options} }) + new Intl.DateTimeFormat("en-US", { timeZone, ...${options} }).format(0)).join(" ")`),
   ];
   // The same characters, whichever of its spaces each writes.
   const tidy = (value: unknown) => String(value).replace(/[\u202f\u00a0]/g, ' ');
@@ -256,6 +335,35 @@ describe('at the start', () => {
     const app = await open(page(`const box = document.getElementById('box'); console.log([box.offsetWidth, box.clientHeight, box.getBoundingClientRect().width].join());`, '<div id="box"></div>'));
     expect(app.logs()).toEqual(['300,20,300']);
     app.handle.dispose();
+  });
+
+  // A closed dialog was measured as it is, 0 by 0, and not again until the app asked: its first answer was that 0.
+  it('what was hidden is measured with what is in it as it is shown, each time', async () => {
+    let wide = 300;
+    const drawn = (el: Element) => !el.closest('dialog:not([open]), [hidden]');
+    vi.spyOn(Element.prototype, 'getClientRects').mockImplementation(function (this: Element) { return (drawn(this) ? [{}] : []) as unknown as DOMRectList; });
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) { const width = drawn(this) ? (this.id === 'text' ? wide - 20 : wide) : 0; return { left: 0, top: 0, width, height: width / 10, right: 0, bottom: 0, x: 0, y: 0, toJSON: () => '' } as DOMRect; });
+    const app = await open(page(`const d = document.getElementById('d'); const at = (id) => document.getElementById(id);
+      at('go').onclick = () => { d.showModal(); requestAnimationFrame(() => console.log('open ' + d.offsetWidth + ' ' + at('text').offsetWidth)); };
+      at('tab').onclick = () => { at('panel').hidden = !at('panel').hidden; requestAnimationFrame(() => console.log('panel ' + (at('panel').hidden || at('in').offsetHeight))); };`,
+    '<button id="go">Go</button><button id="tab">Tab</button><dialog id="d"><p id="text">Hello</p></dialog><div id="panel" hidden><b id="in">In</b></div>'));
+    app.get('#go').click();
+    await expect.poll(app.logs).toEqual(['open 300 280']);
+    app.get('#tab').click();
+    await expect.poll(app.logs).toContain('panel 30');
+    app.get('#tab').click();
+    await expect.poll(app.logs).toContain('panel true');
+    app.handle.dispose();
+    const again = await open(page(`const p = document.getElementById('panel'); const ask = [...document.querySelectorAll('b')];
+      document.getElementById('tab').onclick = () => { p.hidden = !p.hidden; if (!p.hidden) requestAnimationFrame(() => console.log(ask.shift().offsetWidth)); };`, '<button id="tab">Tab</button><div id="panel" hidden><b>1</b><b>2</b></div>'));
+    again.get('#tab').click();
+    await expect.poll(again.logs).toEqual(['300']);
+    again.get('#tab').click();
+    await settle();
+    wide = 500;
+    again.get('#tab').click();
+    await expect.poll(again.logs).toEqual(['300', '500']);
+    again.handle.dispose();
   });
 
   it('confirm() and prompt() say what a web page has for them', async () => {

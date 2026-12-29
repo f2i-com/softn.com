@@ -9,6 +9,11 @@ section here. Write the section before tagging. Headings are the tag
 ## Unreleased
 
 - **A calmer front page.** One app at a time, in a large picture with nothing laid over it, beside what SoftN is. Choose another by its name, or swipe on a phone. Under the picture is one line about it and one Play button. Before there were five pictures side by side, each with its own buttons.
+- **`ResizeObserver` in web apps** is told when an element's size changes, and no longer when it only moves, scrolls more inside or is drawn larger by a transform. An app that drew itself again each time could keep setting itself off.
+- **An error in an async handler is no longer lost.** `window.onload = async () => …` that failed left an empty page and no message. It is now in the console and reaches the app's `unhandledrejection` listeners. The same goes for `resize`, `popstate` and an app's own events at the window, observers, custom elements, message ports, file readers, IndexedDB and Workers, for an async function given to `forEach`, and for a failed promise kept in a variable that nothing waits for.
+- **A dialog, menu or tab that has just opened** has its size in the next frame. It was 0 if the app had not asked for it before.
+- **Money and time zones in American English** are written as a browser writes them: A$1,234.50 in place of AUD 1,234.50, and EST in place of GMT-5.
+- **Listeners at the window** follow `{ once: true }`, may be objects with `handleEvent`, and one that throws no longer stops the others or the script that sent the event.
 
 ## v0.0.69
 

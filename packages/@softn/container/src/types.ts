@@ -767,8 +767,8 @@ export interface SaveRequest {
   bytes: Uint8Array;
 }
 
-/** Measured bounding rect tuple: [id, x, y, width, height], plus optional scrollWidth, scrollHeight, offsetLeft, offsetTop. */
-export type MeasuredBoxTuple = [number, number, number, number, number, number?, number?, number?, number?];
+/** Measured bounding rect tuple: [id, x, y, width, height], plus optional scrollWidth, scrollHeight, offsetLeft, offsetTop, and offsetWidth, offsetHeight where a transform draws it at another size. */
+export type MeasuredBoxTuple = [number, number, number, number, number, number?, number?, number?, number?, number?, number?];
 
 /** Resource & execution limits applied to each container Worker. */
 export interface ContainerLimits {

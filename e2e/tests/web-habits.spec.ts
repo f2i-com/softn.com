@@ -70,6 +70,8 @@ const WRITTEN = `[
   new Intl.DateTimeFormat('fr-FR', { dateStyle: 'full', timeStyle: 'short', timeZone: 'Europe/Paris' }).format(0),
   new Intl.DateTimeFormat('ja-JP').formatToParts(0).map((p) => p.type + p.value).join(),
   new Intl.ListFormat('en-GB').format(['a', 'b', 'c']), new Intl.RelativeTimeFormat('es', { numeric: 'auto' }).format(-1, 'day'),
+  ...['AUD', 'CAD', 'INR', 'CHF', 'USD'].map((currency) => new Intl.NumberFormat('en-US', { style: 'currency', currency }).format(-1234.5)),
+  new Date(1798643045678).toLocaleTimeString('en-US', { timeZone: 'America/New_York', timeZoneName: 'short' }), new Date(1798643045678).toLocaleString('en-US', { timeZone: 'Australia/Sydney', timeStyle: 'full', dateStyle: 'full' }),
   new Intl.PluralRules('ar').select(3), ['z', 'ä', 'a'].sort(new Intl.Collator('sv').compare).join(), ['z', 'ä', 'a'].sort((a, b) => a.localeCompare(b, 'de')).join(),
   new Intl.DateTimeFormat('en-AU').resolvedOptions().locale, new Intl.NumberFormat().resolvedOptions().locale, Intl.NumberFormat.supportedLocalesOf(['en-AU', 'de']).join(),
   navigator.language, new Intl.DisplayNames('de', { type: 'region' }).of('AU'), (12n).toLocaleString('hi-IN-u-nu-deva'),
@@ -149,6 +151,41 @@ test('the sizes of what the page has are there when its script starts', async ({
 say([box.offsetWidth, box.clientHeight, box.getBoundingClientRect().width].join());`,
     '<div id="box" class="wide"></div>', '<body>', '<style>.wide { width: 300px; height: 20px }</style>'));
   await expect.poll(() => lines(page)).toEqual(['300,20,300']);
+});
+
+test('a ResizeObserver hears of another size, and not of an element that moved, holds more, or is drawn larger', async ({ page }) => {
+  // The app draws again each time it is told: told of what that moved, it never came to rest.
+  await openBundle(page, 'habits.softn', app(`const box = document.getElementById('box'), above = document.getElementById('above'); let told = 0;
+new ResizeObserver(() => { told++; above.style.height = told * 7.3 + 'px'; box.style.left = told * 11.7 + 'px'; box.insertAdjacentHTML('beforeend', '<p>line</p>'); }).observe(box);
+const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+(async () => {
+  await wait(500); say('drawn ' + told);
+  box.style.transform = 'scale(1.002)'; await wait(100); box.style.transform = 'scale(2)'; await wait(300); say('larger ' + told + ' ' + box.offsetWidth + ' ' + (box.getBoundingClientRect().width > box.offsetWidth * 1.9));
+  box.style.width = '150px'; await wait(300); say('narrower ' + told);
+})();`, '<div id="above"></div><div style="width:601px"><div id="box" style="position:relative;width:33.33%;height:20px;overflow:auto"></div></div>'));
+  await expect.poll(() => lines(page)).toEqual(['drawn 1', 'larger 1 200 true', 'narrower 2']);
+});
+
+test('an async window.onload that fails is told to the app, and to who looks after it', async ({ page }) => {
+  const said: string[] = [];
+  page.on('console', (message) => { if (message.type() === 'error') said.push(message.text()); });
+  await openBundle(page, 'habits.softn', app(`addEventListener('unhandledrejection', (e) => say('heard ' + e.reason.message));
+window.onload = async () => { const r = await fetch('./none.json'); if (!r.ok) throw new Error('no such file'); };`));
+  await expect.poll(() => lines(page)).toEqual(['heard no such file']);
+  expect(said.join('\n')).toContain('no such file');
+});
+
+test('a dialog just opened, and a menu just shown, have their sizes in the next frame', async ({ page }) => {
+  await openBundle(page, 'habits.softn', app(`const at = (id) => document.getElementById(id);
+at('go').onclick = () => { at('d').showModal(); requestAnimationFrame(() => say('dialog ' + at('d').offsetWidth + ' ' + at('text').offsetWidth)); };
+at('more').onclick = () => { at('menu').style.display = 'block'; requestAnimationFrame(() => say('menu ' + at('menu').getBoundingClientRect().height)); };
+say('ready');`,
+  '<button id="go">Go</button><button id="more">More</button><dialog id="d" style="width:300px;padding:0;border:0;box-sizing:border-box"><p id="text" style="width:120px">Hello</p></dialog><div id="menu" style="display:none;height:80px">Menu</div>'));
+  await expect.poll(() => lines(page)).toEqual(['ready']);
+  await clickIn(page, '#more');
+  await expect.poll(() => lines(page)).toEqual(['ready', 'menu 80']);
+  await clickIn(page, '#go');
+  await expect.poll(() => lines(page)).toEqual(['ready', 'menu 80', 'dialog 300 120']);
 });
 
 test('confirm() says what a web page has for it', async ({ page }) => {

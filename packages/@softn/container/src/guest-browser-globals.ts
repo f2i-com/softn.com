@@ -600,10 +600,8 @@ export const GUEST_BROWSER_GLOBALS_SOURCE = String.raw`
   g.__softnStorageChanged = function (key, oldValue, newValue) {
     if (!doc || typeof g.StorageEvent !== 'function') return;
     var e = new g.StorageEvent('storage', { key: key, oldValue: oldValue, newValue: newValue, url: g.location ? String(g.location.href) : '', storageArea: g.localStorage || null });
-    try { doc.dispatchEvent(e); } catch (error) { g.console.error('[SoftN] A storage listener failed: ' + (error && error.message ? error.message : error)); }
-    if (typeof g.onstorage === 'function') {
-      try { g.onstorage.call(g, e); } catch (error) { g.console.error('[SoftN] A storage listener failed: ' + (error && error.message ? error.message : error)); }
-    }
+    doc.dispatchEvent(e);
+    if (typeof g.onstorage === 'function') __softnShell.callApp('onstorage handler', g.onstorage, g, e);
   };
   var shellApi = typeof __softnShell !== 'undefined' ? __softnShell : null;
   var plainScrollSync = g.__softnDocSync;
@@ -670,7 +668,7 @@ export const GUEST_BROWSER_GLOBALS_SOURCE = String.raw`
         // asked for, a callback that came late (after a long turn, or the app hidden) had none,
         // and work that takes its turns by it did nothing.
         var started = Date.now();
-        callback({ didTimeout: false, timeRemaining: function () { return Math.max(0, 50 - (Date.now() - started)); } });
+        return callback({ didTimeout: false, timeRemaining: function () { return Math.max(0, 50 - (Date.now() - started)); } });
       }, 1);
     };
     g.cancelIdleCallback = function (id) { g.clearTimeout(id); };

@@ -1074,7 +1074,7 @@ export const GUEST_EXTENSIONS_SOURCE = String.raw`
       listeners.set(name, group);
       host.callSync('xdb.watch', name, '1');
     }
-    var handler = function () { listener(); };
+    var handler = function () { __softnShell.callApp('db.subscribe listener', listener); };
     group.add(handler);
     return function () {
       if (group.delete(handler) && group.size === 0) {
@@ -1201,12 +1201,12 @@ export const GUEST_EXTENSIONS_SOURCE = String.raw`
       var arr = this._listeners[type];
       var ev = Object.assign({ type: type, target: this, currentTarget: this }, detail || {});
       var prop = this['on' + type];
-      if (typeof prop === 'function') { try { prop.call(this, ev); } catch (_) {} }
+      if (typeof prop === 'function') __softnShell.callApp('on' + type + ' handler', prop, this, ev);
       if (!arr || !arr.length) return;
       var copy = arr.slice();
       for (var i = 0; i < copy.length; i++) {
         if (copy[i].once) this.removeEventListener(type, copy[i].fn);
-        try { copy[i].fn.call(this, ev); } catch (_) {}
+        __softnShell.callApp(type + ' listener', copy[i].fn, this, ev);
       }
     };
     GuestAudio.prototype.load = function () {};

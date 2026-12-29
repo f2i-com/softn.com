@@ -100,6 +100,8 @@ const TREE_PROPERTIES = new Set(['selectedIndex', 'chosen', 'focus', 'blur', 'sc
 
 /** The most elements an app makes for one drawing whose sizes it is told without asking. */
 const MAX_NEW_MEASURED = 400;
+/** Elements that are never drawn as a box, hidden or not. */
+const NEVER_DRAWN = /^(?:script|style|link|meta|title|base|template|source|track|param|option|optgroup|datalist|area|noscript|br|wbr)$/;
 
 /** The most images an app has the page load for it that are not on the page (`new Image()`). */
 const MAX_PRELOADED_IMAGES = 2048;
@@ -342,6 +344,12 @@ export class HostDomPatcher {
   private readonly measuredIds = new Set<number>();
   /** The elements made since the last drawing, for an app that reads sizes; null for one that never does. */
   private newIds: Set<number> | null = null;
+  /**
+   * What was not drawn when it was measured (a closed dialog, a menu, a tab's panel), the outermost
+   * of each, by id, and whether it is drawn now. Each is measured with what is in it as it is shown:
+   * an app that asked the size of a dialog it had just opened was told 0, as it was while closed.
+   */
+  private readonly hidden = new Map<number, boolean>();
   private static readonly MAX_MEASURED_IDS = 2000;
   private cachedOriginBox: { left: number; top: number; at: number } | null = null;
   private readonly dirtyStyleSheets = new Set<Element>();
@@ -355,6 +363,8 @@ export class HostDomPatcher {
   private readonly scrolledSince = new Set<Element>();
   private scrollSettle: ReturnType<typeof setTimeout> | null = null;
   private resizeObserver: ResizeObserver | null = null;
+  /** The size each measured element was laid out at when the browser last said, to its fraction of a pixel. */
+  private readonly laidOut = new WeakMap<Element, readonly [number, number]>();
   private measureScheduled = false;
   /** Images on no page, by the name a canvas draws each by, the least lately asked for first; and the name last asked for. */
   private readonly imageCache = new Map<string, HTMLImageElement>();
@@ -1750,7 +1760,7 @@ export class HostDomPatcher {
       }
     }
 
-    if (layoutAffected && (this.measuredIds.size > 0 || this.newIds?.size)) {
+    if (layoutAffected && (this.measuredIds.size > 0 || this.newIds?.size || this.hidden.size > 0)) {
       this.scheduleBoxMeasure();
     }
   }
@@ -3910,7 +3920,8 @@ export class HostDomPatcher {
 
   private installResizeObserver(): void {
     if (typeof ResizeObserver !== 'function') return;
-    this.resizeObserver = new ResizeObserver(() => {
+    this.resizeObserver = new ResizeObserver((entries) => {
+      for (const { target, borderBoxSize } of entries) if (borderBoxSize?.[0]) this.laidOut.set(target, [borderBoxSize[0].inlineSize, borderBoxSize[0].blockSize]);
       this.cachedOriginBox = null;
       this.scheduleBoxMeasure();
     });
@@ -3920,7 +3931,14 @@ export class HostDomPatcher {
     const rect = node.getBoundingClientRect();
     // With how much it holds, for scrollHeight: a box and what scrolls inside it differ.
     const htmlEl = node as HTMLElement;
-    return [
+    // Its size as laid out, where a transform draws it at another: what offsetWidth and a
+    // ResizeObserver go by. (offsetWidth is a whole number: the browser's own observer has the fraction.)
+    const { offsetWidth, offsetHeight } = htmlEl;
+    const apart = (a: readonly [number, number], width: number, height: number, by: number): boolean => Math.abs(a[0] - width) >= by || Math.abs(a[1] - height) >= by;
+    const exact = this.laidOut.get(node);
+    const known = exact !== undefined && !apart(exact, offsetWidth, offsetHeight, 1);
+    const size: readonly [number, number] = known ? exact : [offsetWidth, offsetHeight];
+    const box: MeasuredBoxTuple = [
       id,
       rect.left - origin.left,
       rect.top - origin.top,
@@ -3931,6 +3949,8 @@ export class HostDomPatcher {
       typeof htmlEl.offsetLeft === 'number' ? htmlEl.offsetLeft : 0,
       typeof htmlEl.offsetTop === 'number' ? htmlEl.offsetTop : 0,
     ];
+    if ((offsetWidth || offsetHeight) && apart(size, rect.width, rect.height, known ? 0.004 : 1)) box.push(size[0], size[1]);
+    return box;
   }
 
   /**
@@ -3943,9 +3963,39 @@ export class HostDomPatcher {
     const boxes: MeasuredBoxTuple[] = [];
     for (const [id, node] of this.nodes) {
       if (boxes.length >= HostDomPatcher.MAX_MEASURED_IDS) break;
-      if (node instanceof Element && node.isConnected) boxes.push(this.boxOf(id, node, origin));
+      if (!(node instanceof Element) || !node.isConnected) continue;
+      const box = this.boxOf(id, node, origin);
+      boxes.push(box);
+      this.heedHidden(box, node);
     }
     return boxes;
+  }
+
+  /** Remember an element that is not drawn, where the one around it is. */
+  private heedHidden([id, , , width, height]: MeasuredBoxTuple, node: Element): void {
+    if (width || height || this.hidden.size >= MAX_NEW_MEASURED || this.hidden.has(id) || NEVER_DRAWN.test(node.localName) || node.getClientRects().length > 0) return;
+    const parent = node.parentElement;
+    if (!parent || (parent.getClientRects().length === 0 && getComputedStyle(parent).display !== 'contents')) return;
+    if (getComputedStyle(node).display !== 'contents') this.hidden.set(id, false);
+  }
+
+  /** What was hidden and is drawn now, with what is in it, for measuring. */
+  private shownNow(): Array<[number, Element]> {
+    const shown: Array<[number, Element]> = [];
+    for (const [id, was] of this.hidden) {
+      const node = this.nodes.get(id);
+      if (!(node instanceof Element)) { this.hidden.delete(id); continue; }
+      const drawn = node.isConnected && node.getClientRects().length > 0;
+      if (drawn === was) continue;
+      this.hidden.set(id, drawn);
+      if (!drawn) continue;
+      for (const el of [node, ...node.querySelectorAll(`[${NODE_ID_ATTR}]`)]) {
+        if (shown.length >= MAX_NEW_MEASURED) return shown;
+        const own = el === node ? id : Number(el.getAttribute(NODE_ID_ATTR));
+        if (this.nodes.get(own) === el && !this.measuredIds.has(own)) shown.push([own, el]);
+      }
+    }
+    return shown;
   }
 
   /**
@@ -3968,14 +4018,22 @@ export class HostDomPatcher {
   measureNow(): void {
     if (!this.measureScheduled) return;
     this.measureScheduled = false;
-    if (this.disposed || (this.measuredIds.size === 0 && !this.newIds?.size)) return;
+    if (this.disposed || (this.measuredIds.size === 0 && !this.newIds?.size && this.hidden.size === 0)) return;
     const boxes: MeasuredBoxTuple[] = [];
     const origin = this.origin();
     for (const id of this.newIds ?? []) {
       const node = this.nodes.get(id);
-      if (node instanceof Element && node.isConnected && !this.measuredIds.has(id)) boxes.push(this.boxOf(id, node, origin));
+      if (!(node instanceof Element) || !node.isConnected || this.measuredIds.has(id)) continue;
+      const box = this.boxOf(id, node, origin);
+      boxes.push(box);
+      this.heedHidden(box, node);
     }
     this.newIds?.clear();
+    for (const [id, node] of this.shownNow()) {
+      const box = this.boxOf(id, node, origin);
+      boxes.push(box);
+      this.heedHidden(box, node);
+    }
     // Also observe up to 2 ancestor wrappers of any measured <canvas> (e.g. R3F events.connected div)
     // so controllers reading element.clientWidth/clientHeight never observe 0 on first interaction.
     for (const id of [...this.measuredIds]) {
@@ -4006,7 +4064,9 @@ export class HostDomPatcher {
           prev[5] !== tuple[5] ||
           prev[6] !== tuple[6] ||
           prev[7] !== tuple[7] ||
-          prev[8] !== tuple[8]
+          prev[8] !== tuple[8] ||
+          prev[9] !== tuple[9] ||
+          prev[10] !== tuple[10]
         ) {
           this.lastMeasuredBoxes.set(id, tuple);
           boxes.push(tuple);
@@ -4121,6 +4181,7 @@ export class HostDomPatcher {
     this.measuredIds.clear();
     this.sweptMeasured.clear();
     this.lastMeasuredBoxes.clear();
+    this.hidden.clear();
     this.listenedEvents.clear();
     this.toldLater.length = 0;
     this.offPage.clear();

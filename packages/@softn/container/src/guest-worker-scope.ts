@@ -82,7 +82,8 @@ export const GUEST_WORKER_SCOPE_SOURCE = String.raw`
     if (typeof handler === 'function') {
       try {
         // onerror is given what went wrong, and says true to take it.
-        if (type !== 'error') handler.call(g, event);
+        // (An async one that fails is told of: what is set to this name is, esm-linker.ts.)
+        if (type !== 'error') g.__softnHeld = handler.call(g, event);
         else if (handler.call(g, event.message, event.filename, event.lineno, event.colno, event.error) === true) event.preventDefault();
       } catch (e) { tellError(e); }
     }
@@ -91,8 +92,7 @@ export const GUEST_WORKER_SCOPE_SOURCE = String.raw`
       var entry = list[i];
       if (entry.once) g.removeEventListener(type, entry.fn);
       try {
-        if (typeof entry.fn === 'function') entry.fn.call(g, event);
-        else entry.fn.handleEvent(event);
+        g.__softnHeld = typeof entry.fn === 'function' ? entry.fn.call(g, event) : entry.fn.handleEvent(event);
       } catch (e) { tellError(e); }
     }
     return !event.defaultPrevented;
