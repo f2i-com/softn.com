@@ -2723,7 +2723,7 @@
               "rows": [
                 [
                   "`zipp-dotnet`",
-                  "`dotnet-v0.0.4`",
+                  "`dotnet-v0.0.5`",
                   "`dedicated-worker`",
                   "Managed .NET WinForms / CIL (`.exe`, `.dll`) plus lazy Classic VB6 submodule (`optionalModules: [\"vb6\"]`). Native non-CLR Windows executables are rejected."
                 ],

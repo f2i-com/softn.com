@@ -2,7 +2,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { openBriefFold } from '../helpers/agentStart';
-import { clickButtonIn, keepShadowRoots, seeIn, textIn } from '../helpers/container';
+import { clickButtonIn, keepShadowRoots, placesIn, seeIn, textIn } from '../helpers/container';
 import { BUILDER_OPEN, openCreateDialog } from '../helpers/editors';
 
 // The combined site must include both visual designers and signed player packs.
@@ -37,6 +37,18 @@ async function verifyPlayer(page: Page, flash: boolean, counterButton = 'Increme
   }
   await page.close();
 }
+
+test('a program runs at its own size in .NET Visual Studio', async ({ page }) => {
+  test.setTimeout(120_000);
+  await page.setViewportSize({ width: 1440, height: 860 });
+  await page.goto('/editors/mqvb/');
+  await page.getByRole('button', { name: 'Launch Analytics Studio' }).click();
+  await page.getByTitle(/^Build & Run/).click();
+  await expect(page.locator('.wf-window')).toBeVisible({ timeout: 60_000 });
+  // The preview and the window in it made each other smaller, to half the size.
+  await expect.poll(async () => (await placesIn(page, '.wf-window')).length).toBe(1);
+  expect((await page.locator('.wf-window').boundingBox())?.width).toBe(642);
+});
 
 test('Builder restores a local draft and reopens editable files without dropping other assets', async ({ page }) => {
   test.setTimeout(120_000);

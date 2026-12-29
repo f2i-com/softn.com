@@ -178,3 +178,18 @@ export async function openBundle(page: Page, name: string, buffer: Buffer): Prom
   await page.getByRole('button', { name: 'Open a file', exact: true }).click();
   await (await chooser).setFiles({ name, mimeType: 'application/octet-stream', buffer });
 }
+
+/** Every size and place the first element that matches is drawn at for a second. One that keeps still has one. */
+export function placesIn(page: Page, selector: string): Promise<string[]> {
+  return page.evaluate(async (wanted) => {
+    const roots = [document, ...((window as unknown as WithRoots).__softnRoots ?? [])];
+    const places = new Set<string>();
+    for (const end = performance.now() + 1000; performance.now() < end; ) {
+      const element = roots.map((root) => root.querySelector(wanted)).find((found) => found?.isConnected);
+      const box = element?.getBoundingClientRect();
+      if (box) places.add([box.x, box.y, box.width, box.height].map((side) => side.toFixed(1)).join(' '));
+      await new Promise(requestAnimationFrame);
+    }
+    return [...places];
+  }, selector);
+}

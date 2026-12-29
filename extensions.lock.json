@@ -3,8 +3,8 @@
   "lockVersion": 1,
   "registry": {
     "repository": "https://github.com/f2i-com/zipp-extensions",
-    "minSequence": 25,
-    "registrySha256": "fd696fd7c9ac81f6f8aced27b9690de136a023f34c5bc63b0cfe255b8eb03bf4"
+    "minSequence": 26,
+    "registrySha256": "70ec8f577c4989f68a414971ca3164b15c7ba05a3d9d0d22d84e7dd7176a3a06"
   },
   "license": "LicenseRef-ZIPP-Runtime-Proprietary",
   "licenseVersion": "1.1",
@@ -32,15 +32,15 @@
   "runtimes": {
     "zipp-dotnet": {
       "enabled": false,
-      "version": "0.0.4",
+      "version": "0.0.5",
       "adapterApiVersion": 1,
-      "tag": "dotnet-v0.0.4",
+      "tag": "dotnet-v0.0.5",
       "source": "github-release",
-      "archiveFile": "zipp-dotnet-0.0.4.zip",
-      "archiveBytes": 2633679,
-      "archiveSha256": "2cbf2e830ee2667da3a69cb67e7953d4b0aa02f70f354dc74dde658ff1e2a9a3",
-      "manifestSha256": "1b425ac951f55fd81fd97fc3dab1ea7e6acf58d1a9d9de6d8404cf2d3bd3550a",
-      "sumsSha256": "6fa70e58240d81fc521e83a9a46b33d2a3fecd3270d405b142c379deab09cc8b",
+      "archiveFile": "zipp-dotnet-0.0.5.zip",
+      "archiveBytes": 2631657,
+      "archiveSha256": "bb7113b66069f0ad4a143a151d388c1a6514e332000624e9344d8b8e405cc22d",
+      "manifestSha256": "7aa30c28422ea723aa842c0cc6e3f44875de30cfd7af54e8b770bba9e6319a11",
+      "sumsSha256": "7ef09cf4583be00c71a7ace898703c8f63c17753c53dff1717ee6a936f2e93ff",
       "signatureKeyId": "zipp-ext-release-2026-1",
       "optionalModules": [
         "vb6"
@@ -70,7 +70,7 @@
         "userCodeUnencumbered": true
       },
       "experimental": false,
-      "notes": "Signed CI release dotnet-v0.0.4 (Licence v1.1). Includes lazy Classic VB6 submodule; Roslyn compiler and ZBC sidecar excluded by default."
+      "notes": "Signed CI release dotnet-v0.0.5 (Licence v1.1). Includes lazy Classic VB6 submodule; Roslyn compiler and ZBC sidecar excluded by default."
     },
     "zipp-flash": {
       "enabled": false,

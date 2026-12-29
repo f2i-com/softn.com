@@ -2,7 +2,7 @@
 
 SoftN supports optional proprietary sibling runtime extensions distributed as verified WebAssembly release archives from **`https://github.com/f2i-com/zipp-extensions`**:
 
-- `zipp-dotnet` — `.NET` WinForms / CIL + lazy-loaded Classic `VB6` submodule (`dotnet-v0.0.4`, `dedicated-worker`)
+- `zipp-dotnet` — `.NET` WinForms / CIL + lazy-loaded Classic `VB6` submodule (`dotnet-v0.0.5`, `dedicated-worker`)
 - `zipp-flash` — Player-only Flash `.swf` (AVM1/AVM2) & `.zbc` runtime (`flash-v0.0.7`, internal `zipp-vm` `v0.0.50`, `worker-with-canvas-host` dedicated Web Worker transferring binary DrawLists to a zero-WASM Canvas 2D host; authoring IDE & decompiler excluded)
 - `zipp-android` — Dedicated-worker APK runtime with DEX and JAR inspection (`android-v0.0.6`, `worker-with-canvas-host`, internal `zipp-vm` `v0.0.50`)
 - `zipp-ios` — **Experimental** ARM64 runtime for authorised, unencrypted binaries only (`ios-v0.0.3`, `dedicated-worker`, requires explicit host permission)

@@ -52,7 +52,7 @@ The `softn-editor/1` handshake checks the sender window, origin, editor and prot
 
 ## Adapter fixes and release boundary
 
-SoftN pins signed registry sequence 25 with [.NET 0.0.4](https://github.com/f2i-com/zipp-extensions/releases/tag/dotnet-v0.0.4), [Flash 0.0.7](https://github.com/f2i-com/zipp-extensions/releases/tag/flash-v0.0.7), [Android 0.0.6](https://github.com/f2i-com/zipp-extensions/releases/tag/android-v0.0.6) and experimental iOS 0.0.3. See [installation and profiles](ZIPP_EXTENSIONS.md).
+SoftN pins signed registry sequence 26 with [.NET 0.0.5](https://github.com/f2i-com/zipp-extensions/releases/tag/dotnet-v0.0.5), [Flash 0.0.7](https://github.com/f2i-com/zipp-extensions/releases/tag/flash-v0.0.7), [Android 0.0.6](https://github.com/f2i-com/zipp-extensions/releases/tag/android-v0.0.6) and experimental iOS 0.0.3. See [installation and profiles](ZIPP_EXTENSIONS.md).
 
 - Android and Flash embed ZIPP v0.0.50. The offline authoring smoke test compares each loaded module’s version with its signed manifest.
 - Android now forwards text and composition, checkpoints and restores app-scoped state when persistence is enabled, schedules active-thread ticks and reports raw DEX/JAR as inspection only.
