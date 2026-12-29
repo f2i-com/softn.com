@@ -313,13 +313,14 @@ describe('DB-01: databases that were saved before', () => {
     const t = transport(app, { onConsole: (_level, text) => void said.push(text) });
     expect([await notes(t, 'app'), await notes(t, 'app.db')]).toEqual([['mine'], ['other']]);
     expect(said.filter((text) => /saved more than once/.test(text))).toHaveLength(1);
+    expect(t.undecidedDatabases).toEqual(['app']);
     // Neither is written over by the other, whatever is changed in them.
     await (await sql(t, 'app')).run("INSERT INTO notes(t) VALUES ('more')");
     expect(await t.flushAndAck({ dbKey: 'app' })).toMatchObject({ dbKey: 'app', revision: 6 });
     expect(onDisk('app.db')).toEqual(byFile);
     expect((await t.listDatabaseVersions()).map(({ dbKey, current, setAside, revision }) => [dbKey, current, setAside, revision])).toEqual([
       ['app', true, false, 6],
-      ['app.db', false, false, 9],
+      ['app.db', true, false, 9],
     ]);
     expect(await t.exportDatabaseVersion('app', 'app.db')).toEqual(byFile.bytes);
     await expect(t.exportDatabaseVersion('app', 'nothing.db')).rejects.toThrow(/no copy/);
@@ -428,7 +429,7 @@ describe('DB-01: choosing one of the copies of a database', () => {
       const said: string[] = [];
       const next = transport(app, { onConsole: (_level, text) => void said.push(text) });
       expect([await notes(next), await notes(next, 'app.db')]).toEqual([there, there]);
-      expect(said).toEqual([]);
+      expect([said, next.undecidedDatabases]).toEqual([[], []]);
       const versions = await next.listDatabaseVersions();
       expect(versions.map(({ dbKey, current, setAside }) => [dbKey, current, setAside])).toEqual([[chosen, true, false], [left, false, true]]);
       // It goes on being the one, and the other can still be chosen.
@@ -480,6 +481,13 @@ describe('DB-01: choosing one of the copies of a database', () => {
     await t.recoverDatabase('app', 'app.db', { leaveUnsaved: true });
     idb.beforeCommit = null;
     expect(onDisk('app')).toMatchObject({ revision: 6 });
+  });
+
+  it('says of each whether it is as it was saved', async () => {
+    const bytes = onDisk('app')!.bytes.slice();
+    bytes[bytes.length - 1] ^= 1;
+    put({ ...onDisk('app')!, dbKey: 'app', bytes });
+    expect((await transport(app).listDatabaseVersions()).map(({ dbKey, sound }) => [dbKey, sound])).toEqual([['app', false], ['app.db', true]]);
   });
 
   it('chooses none when it is cut off', async () => {
@@ -876,15 +884,19 @@ describe('DB-05: the newest save is the one that counts', () => {
   });
 });
 
-describe('DB-05: writes that end in another order than they began', () => {
+describe.each(['the worker', 'the page'])('DB-05: writes that end in another order than they began, digested by %s', (digester) => {
   type Session = { handleBackendMessage(msg: BackendToHostMsg): void };
   const persist = (t: LocalBackendTransport, content: string, size = 64, dbKey = 'app.db') =>
     (t as unknown as Session).handleBackendMessage({
       type: 'sqlite-persist',
       dbKey,
-      bytes: Uint8Array.from(content.padEnd(size, '.'), (letter) => letter.charCodeAt(0)),
-      meta: { revision: 0, checksum: content, schemaVersion: 1 },
+      bytes: imageOf(content, size),
+      meta: { revision: 0, checksum: digester === 'the worker' ? content : '', schemaVersion: 1 },
     });
+  const imageOf = (content: string, size: number) => Uint8Array.from(content.padEnd(size, '.'), (letter) => letter.charCodeAt(0));
+  /** What an image is known by: a worker's word is taken, the page makes its own. */
+  const sum = (content: string, size = 64) =>
+    digester === 'the worker' ? content : createHash('sha256').update(imageOf(content, size)).digest('hex');
   const state = (t: LocalBackendTransport) => t.getPersistenceStatus('app.db') as SqlitePersistenceStatus;
   /** Holds each write back until it is let go, or made to fail. */
   function held() {
@@ -915,8 +927,8 @@ describe('DB-05: writes that end in another order than they began', () => {
     expect(events.map((event) => event.state)).toEqual(['saving', 'storage-limit-reached']);
     persist(t, 'smaller', 2048);
     await write('end');
-    expect(state(t)).toMatchObject({ state: 'saved', revision: 2, checksum: 'smaller' });
-    expect(onDisk('app.db')).toMatchObject({ revision: 2, checksum: 'smaller' });
+    expect(state(t)).toMatchObject({ state: 'saved', revision: 2, checksum: sum('smaller', 2048) });
+    expect(onDisk('app.db')).toMatchObject({ revision: 2, checksum: sum('smaller', 2048) });
     expect(events[events.length - 1]).toEqual(state(t));
   });
 
@@ -928,7 +940,10 @@ describe('DB-05: writes that end in another order than they began', () => {
     persist(t, 'large', 12288);
     expect(state(t).state).toBe('storage-limit-reached');
     persist(t, 'one');
-    expect(state(t)).toMatchObject({ state: 'saved', revision: 1 });
+    // (The page has to digest it to know.)
+    if (digester === 'the page') await until();
+    expect(state(t)).toMatchObject({ state: 'saved', revision: 1, checksum: sum('one') });
+    expect(onDisk('app.db')!.revision).toBe(1);
     // Changed, and changed back while that is being written: it has to be written back too.
     persist(t, 'two');
     await until(5);
@@ -936,8 +951,8 @@ describe('DB-05: writes that end in another order than they began', () => {
     await write('end');
     expect(state(t).state).toBe('saving');
     await write('end');
-    expect(state(t)).toMatchObject({ state: 'saved', checksum: 'one' });
-    expect(onDisk('app.db')!.checksum).toBe('one');
+    expect(state(t)).toMatchObject({ state: 'saved', checksum: sum('one') });
+    expect(onDisk('app.db')!.checksum).toBe(sum('one'));
   });
 
   it('writes the newest of several quick ones, and answers for each with that', async () => {
@@ -945,11 +960,11 @@ describe('DB-05: writes that end in another order than they began', () => {
     const write = held();
     for (const content of ['one', 'two', 'three', 'four']) persist(t, content);
     await write('end');
-    expect(state(t)).toMatchObject({ state: 'saving', revision: 1, checksum: 'four' });
+    expect(state(t)).toMatchObject({ state: 'saving', revision: 1, checksum: digester === 'the worker' ? 'four' : undefined });
     await write('end');
-    expect(state(t)).toMatchObject({ state: 'saved', checksum: 'four' });
-    expect(onDisk('app.db')!.checksum).toBe('four');
-    expect(events.filter((event) => event.state === 'saved').map((event) => event.checksum)).toEqual(['four']);
+    expect(state(t)).toMatchObject({ state: 'saved', checksum: sum('four') });
+    expect(onDisk('app.db')!.checksum).toBe(sum('four'));
+    expect(events.filter((event) => event.state === 'saved').map((event) => event.checksum)).toEqual([sum('four')]);
   });
 
   it('is saved by a newer one when an older one fails', async () => {
@@ -962,8 +977,8 @@ describe('DB-05: writes that end in another order than they began', () => {
     await write('fail');
     expect(events.some((event) => event.state === 'unsaved-changes')).toBe(false);
     await write('end');
-    expect(await save).toMatchObject({ state: 'saved', checksum: 'two' });
-    expect(state(t)).toMatchObject({ state: 'saved', checksum: 'two' });
+    expect(await save).toMatchObject({ state: 'saved', checksum: sum('two') });
+    expect(state(t)).toMatchObject({ state: 'saved', checksum: sum('two') });
   });
 
   it('is gone when it is removed while it is being written, and is not when it is made again', async () => {
@@ -985,8 +1000,8 @@ describe('DB-05: writes that end in another order than they began', () => {
     persist(t, 'three');
     await write('end');
     await write('end');
-    expect(state(t)).toMatchObject({ state: 'saved', checksum: 'three' });
-    expect(onDisk('app.db')!.checksum).toBe('three');
+    expect(state(t)).toMatchObject({ state: 'saved', checksum: sum('three') });
+    expect(onDisk('app.db')!.checksum).toBe(sum('three'));
   });
 
   it('does not count the space of an image that was not kept', async () => {
@@ -1041,7 +1056,7 @@ describe('DB-05: writes that end in another order than they began', () => {
     t.dispose();
     await write('end');
     expect(events.map((event) => event.state)).toEqual(['saving']);
-    expect(onDisk('app.db')!.checksum).toBe('one');
+    expect(onDisk('app.db')!.checksum).toBe(sum('one'));
   });
 
   it('still gives way to another tab, also with the image it had before', async () => {
@@ -1115,7 +1130,7 @@ describe('a tab that is behind', () => {
   });
 
   it('is told the same in Web Storage', async () => {
-    const store = Object.assign(Object.create(null), localStorage) && localStorage;
+    const store = localStorage;
     const t = transport(app, { storage: store });
     const db = await sql(t, 'app');
     for (const t2 of ['one', 'two']) {
@@ -1210,6 +1225,7 @@ describe('storage that cannot be read when the app is opened', () => {
     await expect(t.flushAndAck()).rejects.toMatchObject({ code: 'unreadable' });
     idb.shut(false);
     await expect(t.flushAndAck()).rejects.toMatchObject({ code: 'unreadable' });
+    await expect(t.saveAll()).rejects.toMatchObject({ code: 'unreadable' });
     await closed(t);
     expect(localStorage.length).toBe(0);
     const again = transport(app);
@@ -1507,6 +1523,98 @@ describe('two declared databases that could go on from one', () => {
     const t = transport([{ name: 'app', file: 'other/app.db', seedSql: NOTES }, { name: 'data', file: 'app.db', seedSql: NOTES }]);
     expect(await (await sql(t, 'app.db')).run('SELECT t FROM notes')).toEqual(['mine']);
     expect(await (await sql(t, 'other/app.db')).run('SELECT t FROM notes')).toEqual([]);
+  });
+});
+
+describe('saving all an app’s backend has, for who copies it', () => {
+  /** What the backend's own side says when the files it wrote have changed. */
+  const wrote = (t: LocalBackendTransport, overlayJson: string) =>
+    (t as unknown as { handleBackendMessage: (msg: BackendToHostMsg) => void }).handleBackendMessage({ type: 'php-overlay-persist', overlayJson });
+
+  it('waits until its databases and its files are in the browser’s storage', async () => {
+    const t = transport([{ name: 'notes', file: 'notes.db', seedSql: NOTES }]);
+    const db = await sql(t, 'notes');
+    await db.run("INSERT INTO notes(t) VALUES ('kept')");
+    let release = () => {};
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    idb.beforeCommit = (keys) => (keys[0].endsWith('php-overlay') ? held : undefined);
+    wrote(t, '{"writes":{"photo.txt":"YQ=="}}');
+    let done = false;
+    const saved = t.saveAll().then(() => { done = true; });
+    await until(30);
+    expect(done).toBe(false);
+    idb.beforeCommit = null;
+    release();
+    await saved;
+    expect(onDisk('notes.db')).toBeDefined();
+    expect(idb.disk.get('durability:php-overlay')).toBe('{"writes":{"photo.txt":"YQ=="}}');
+  });
+
+  it('does not say so of files that were not kept, until they are', async () => {
+    const t = transport([{ name: 'notes', file: 'notes.db', seedSql: NOTES }]);
+    await t.ready;
+    idb.beforeCommit = (keys) => { if (keys[0].endsWith('php-overlay')) throw new DOMException('full', 'QuotaExceededError'); };
+    wrote(t, '{"writes":{"photo.txt":"YQ=="}}');
+    await expect(t.saveAll()).rejects.toThrow('could not keep the files');
+    idb.beforeCommit = null;
+    wrote(t, 'x'.repeat(16 * 1024 * 1024 + 1));
+    await expect(t.saveAll()).rejects.toThrow('could not keep the files');
+    wrote(t, '{"writes":{}}');
+    await t.saveAll();
+  });
+
+  it('does not say so when the worker holds them back for their size', async () => {
+    const t = transport([{ name: 'notes', file: 'notes.db', seedSql: NOTES }]);
+    await t.ready;
+    const session = (t as unknown as { inlineSession: Record<string, unknown> & { persistRustOverlayIfChanged(): void } }).inlineSession;
+    let overlay = JSON.stringify({ writes: { 'a.txt': 'YQ==' }, deleted: [], dirs: [] });
+    session.rustEngine = { exportRustOverlayJson: () => overlay };
+    session.persistRustOverlayIfChanged();
+    await t.saveAll();
+    const small = overlay;
+    overlay = JSON.stringify({ writes: { 'a.txt': 'YQ==', 'photo.jpg': 'A'.repeat(17 * 1024 * 1024) }, deleted: [], dirs: [] });
+    session.persistRustOverlayIfChanged();
+    await expect(t.saveAll()).rejects.toThrow('could not keep the files');
+    // As they were before: that is what is kept already, and now it is so again.
+    overlay = small;
+    session.persistRustOverlayIfChanged();
+    await t.saveAll();
+    session.rustEngine = null;
+  });
+});
+
+describe('who digests what is saved', () => {
+  const digestOf = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
+  async function saved(): Promise<string[]> {
+    const said: string[] = [];
+    const handle = LocalBackendTransport.prototype as unknown as { handleBackendMessage(msg: BackendToHostMsg): void };
+    const real = handle.handleBackendMessage;
+    vi.spyOn(handle, 'handleBackendMessage').mockImplementation(function (this: unknown, msg) {
+      if (msg.type === 'sqlite-persist') said.push(msg.meta!.checksum);
+      return real.call(this, msg);
+    });
+    const t = transport([{ name: 'app', file: 'app.db', seedSql: NOTES }]);
+    await (await sql(t, 'app')).run("INSERT INTO notes(t) VALUES ('kept')");
+    expect(await t.flushAndAck()).toMatchObject({ state: 'saved', checksum: digestOf(onDisk('app.db')!.bytes) });
+    expect(onDisk('app.db')!.checksum).toBe(digestOf(onDisk('app.db')!.bytes));
+    vi.restoreAllMocks();
+    return said;
+  }
+
+  it('is the page, with the browser’s own SHA-256', async () => {
+    const said = await saved();
+    expect(said.length).toBeGreaterThan(0);
+    expect(new Set(said)).toEqual(new Set(['']));
+  });
+
+  it('is the worker, for a page that has none', async () => {
+    vi.stubGlobal('crypto', { getRandomValues: crypto.getRandomValues.bind(crypto) });
+    for (const sum of await saved()) expect(sum).toMatch(/^[0-9a-f]{64}$/);
+  });
+
+  it('is asked of the storage to be on the disk before it is called saved', async () => {
+    await saved();
+    expect(idb.durability('durability:sqlite:app.db')).toBe('strict');
   });
 });
 

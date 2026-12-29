@@ -24,7 +24,7 @@ import { drawnNow, outlineOf, pickAt, tracePage, type Picked, type TracedPage } 
 import { PickOverlay } from './pickOverlay';
 import { PickPanel } from './PickPanel';
 import { editorPlace, editorWidth, noteEditorPlace, noteEditorWidth } from './place';
-import { EditSession, type FileEntry } from './session';
+import { EditSession, type CopyStart, type FileEntry } from './session';
 import { isComponentTag } from './pickFields';
 import { elementAtCaret, movedPlace, readElement } from './sourceEdits';
 import './EditPane.css';
@@ -743,6 +743,7 @@ export default function EditPane({ tabId, tab, host, shown }: EditPaneProps): Re
       ) : (
         <>
           <p className="softn-edit-whose">{whose}</p>
+          {session?.whose() === 'theirs' && <CopyStarts session={session} />}
           {session?.earlier() && (
             // Changes the person made to this app when it was theirs alone.
             // It has since been opened from the directory or by a link, which
@@ -921,9 +922,58 @@ export default function EditPane({ tabId, tab, host, shown }: EditPaneProps): Re
             </button>
           </>
         )}
+        {!notice && status.kind === 'busy' && session?.makingCopy && (
+          <button type="button" className="softn-edit-btn" onClick={() => session.stopCopy()}>
+            Stop
+          </button>
+        )}
+        {!notice && status.choose === 'copy' && session && (
+          // Their data could not come into their own copy, and none was made as if it had.
+          <>
+            <button type="button" className="softn-edit-btn" onClick={() => void session.flush()}>
+              Try again
+            </button>
+            <button type="button" className="softn-edit-btn" onClick={() => session.startCopyWith('nothing')}>
+              Make it without my data
+            </button>
+          </>
+        )}
       </div>
       <KeyWatch active={picking && shown} onEscape={() => setPicking(false)} />
     </aside>
+  );
+}
+
+/**
+ * What the person's own copy of someone else's app starts with, chosen before the first change
+ * makes it. Not asked where there is nothing to choose between.
+ */
+function CopyStarts({ session }: { session: EditSession }): React.ReactElement | null {
+  const [has, setHas] = useState<Awaited<ReturnType<EditSession['copyStarts']>> | null>(null);
+  useEffect(() => {
+    let left = false;
+    // Not read: it is said when the copy is made, which reads it again.
+    session.copyStarts().then((found) => { if (!left) setHas(found); }, () => {});
+    return () => { left = true; };
+  }, [session]);
+  if (!has || (!has.mine && !has.samples)) return null;
+  const choices: Array<[CopyStart, string]> = [
+    ...(has.mine ? [['mine', `My data: ${has.mine}`]] as Array<[CopyStart, string]> : []),
+    ...(has.samples ? [['samples', 'The sample data it comes with']] as Array<[CopyStart, string]> : []),
+    ['nothing', 'Nothing'],
+  ];
+  const start = choices.some(([value]) => value === session.copyStart) ? session.copyStart : choices[0][0];
+  return (
+    <fieldset className="softn-edit-whose softn-edit-start">
+      <legend>Your copy starts with</legend>
+      {choices.map(([value, words]) => (
+        <label key={value}>
+          <input type="radio" name="softn-edit-start" checked={start === value} onChange={() => session.startCopyWith(value)} />
+          {words}
+        </label>
+      ))}
+      {start === 'mine' && has.leftBehind.length > 0 && <p>Not {has.leftBehind.join(' or ')}: that stays with this app.</p>}
+    </fieldset>
   );
 }
 

@@ -408,16 +408,20 @@ export async function recordPermissionGrant(origin: string, perms: Record<string
   }
 }
 
-/** Note that the person starts this version afresh (lib/bringForward), so that its next open does not ask again. */
-export async function noteStartedAfresh(id: string): Promise<void> {
+/**
+ * Note how this version stands to the ones before it (lib/bringForward): the person starts it
+ * afresh and is not asked again, it went on with another's data, or they went back to another.
+ */
+export async function noteVersion(id: string, note: Pick<CachedApp, 'startedAfresh' | 'continuedFrom' | 'wentBackTo'>): Promise<void> {
   try {
     const db = await getDB();
     const tx = db.transaction('softn-apps', 'readwrite');
     const store = tx.objectStore('softn-apps');
     const app = await store.get(id);
-    if (app) await store.put({ ...app, startedAfresh: true });
+    const now = app && { ...app, ...note };
+    if (now) await store.put(now);
     await tx.done;
   } catch {
-    console.warn('[SoftN Web] Failed to note a fresh start for app:', id);
+    console.warn('[SoftN Web] Failed to note which version an app went on from:', id);
   }
 }

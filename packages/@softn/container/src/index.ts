@@ -180,3 +180,4 @@ export {
   type ExtensionSessionHandle,
   type MountExtensionSessionParams,
 } from './runtimes';
+export type { ContainerDiagnostics, RequestTrace, RunningVersions, SaveState, SaveTrace, StatementTrace } from './diagnostics';

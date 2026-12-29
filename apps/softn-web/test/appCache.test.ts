@@ -202,16 +202,9 @@ describe("an app's data in both of its stores", () => {
     ).toBe('3 records');
     expect(cache.describeSnapshotCounts({ records: 1, values: 1 })).toBe('1 record and 1 saved value');
 
-    // Both stores come across; a key the destination already has is kept.
-    const copied = cache.copyAppData(ORIGIN, OTHER);
-    expect(copied).toMatchObject({ ok: true, copied: 2, total: 3, skipped: 1 });
-    expect(store.map.get(`softn:${OTHER}:pocket:battery:zelda`)).toBe('AAAA');
-    expect(store.map.get(`xdb:${OTHER}:notes`)).toBe('theirs');
-
     expect(cache.removeAppData(ORIGIN)).toBe(3);
     expect(cache.hasStoredData(ORIGIN)).toBe(false);
     expect(store.map.get(`xdb:${OTHER}:notes`)).toBe('theirs');
-    expect(store.map.get(`softn:${OTHER}:pocket:battery:zelda`)).toBe('AAAA');
   });
 
   it("is seen by hasStoredData when only the script's own keys exist", async () => {

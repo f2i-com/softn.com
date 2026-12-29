@@ -2,12 +2,15 @@ import React, { Component, useCallback, useEffect, useId, useLayoutEffect, useMe
 import type { AppAssetResolver, AppUpdateResult, ComposedBundleSource, EditMarks, LiveApp, PythonProject } from '@softn/core';
 import { PermissionBar, type ConsentRequest } from '@softn/runtime-shell/PermissionBar';
 import { requestedCapabilities } from '@softn/runtime-shell/consent';
+import { DatabaseNotice, useDatabaseSaves, type DatabaseAccess } from '@softn/runtime-shell/DatabaseNotice';
 import { WebContainerView } from '@softn/runtime-shell/WebContainerView';
+import type { SoftNContainerHandle } from '@softn/container';
 import { createUiBackendBridge, hasEmbeddedBackend } from '@softn/runtime-shell/uiBackendBridge';
 import { LoadProgress } from '@softn/runtime-shell/LoadProgress';
 import { graphicsProblem } from '@softn/runtime-shell/failure';
 import { containerStoragePrefix, handKeysToContainer } from '../lib/appCacheStorage';
 import { buildRunnerInitialState, savedSyncRoomKey } from '../lib/runnerState';
+import { whileRunning } from '../lib/runningApps';
 import { getLoadedUiAppSurface, preloadUiAppSurface, type LoadedUiAppSurface } from '../lib/uiSurfaceLoader';
 import { SlowOpen } from './SlowOpen';
 import './AppRunner.css';
@@ -93,6 +96,9 @@ interface AppRunnerProps {
   edited?: boolean;
   /** Optional hosted ZIPP safe-sandbox backend URL for server-hosted container apps. */
   backendUrl?: string;
+  /** The version whose data this one went on with, and going back to it: offered where this one fails. */
+  earlier?: string;
+  onGoBack?: () => void;
 }
 
 interface ErrorBoundaryState {
@@ -147,7 +153,7 @@ function RunnerErrorCard({ title, hint, detail, action }: { title: string; hint:
 
 /** Error boundary for the SoftN renderer */
 class RunnerErrorBoundary extends Component<
-  { children: React.ReactNode },
+  { children: React.ReactNode; goBack?: React.ReactNode },
   ErrorBoundaryState
 > {
   state: ErrorBoundaryState = { error: null };
@@ -170,9 +176,12 @@ class RunnerErrorBoundary extends Component<
               hint="Something in the app failed while it was running. Try again; if it keeps happening, close it from the bar above and open it again, or tell its author."
               detail={this.state.error.message}
               action={
-                <button type="button" className="softn-runner-retry-btn" onClick={() => this.setState({ error: null })}>
-                  Try again
-                </button>
+                <>
+                  <button type="button" className="softn-runner-retry-btn" onClick={() => this.setState({ error: null })}>
+                    Try again
+                  </button>
+                  {this.props.goBack}
+                </>
               }
             />
           </div>
@@ -183,7 +192,7 @@ class RunnerErrorBoundary extends Component<
   }
 }
 
-export function AppRunner({ tabId, source, appName, appId, active, initialPage, permissions, importResolver, assetResolver, logicBasePath, preIncludedLogicPaths, python, textFiles, parseProblem, executionPreference, themeMode, permissionConfig, consent, onPageChange, onReady, onCancelOpen, serverUrl, serverToken, serverCollections, storageEndpoint, live, onUpdate, editMarks, onShownPage, webContainer, bundleData, edited, backendUrl, agentOffer, bundleVersion }: AppRunnerProps): React.ReactElement {
+export function AppRunner({ tabId, source, appName, appId, active, initialPage, permissions, importResolver, assetResolver, logicBasePath, preIncludedLogicPaths, python, textFiles, parseProblem, executionPreference, themeMode, permissionConfig, consent, onPageChange, onReady, onCancelOpen, serverUrl, serverToken, serverCollections, storageEndpoint, live, onUpdate, editMarks, onShownPage, webContainer, bundleData, edited, backendUrl, agentOffer, bundleVersion, earlier, onGoBack }: AppRunnerProps): React.ReactElement {
   const [barHeight, setBarHeight] = useState(0);
   // What the app is waiting on the permission bar for, and whether allowing
   // will start it again, as its renderer says: the bar says both before it
@@ -271,7 +280,8 @@ export function AppRunner({ tabId, source, appName, appId, active, initialPage, 
   // went on saying the app was waiting, and after Allow the app's own backend
   // went on refusing it as "withheld until permissions are approved". Before
   // the new run's own effects, which are where it speaks.
-  const rendererKey = `${appId ?? appName}\n${page?.path ?? ''}`;
+  const [restarts, setRestarts] = useState(0);
+  const rendererKey = `${appId ?? appName}\n${page?.path ?? ''}\n${restarts}`;
   const emptied = !source;
   useLayoutEffect(() => {
     setConsentStatus(NOTHING_WAITING);
@@ -344,8 +354,7 @@ export function AppRunner({ tabId, source, appName, appId, active, initialPage, 
   const containerGrants = useMemo(() => (consent ? [] : requestedCapabilities(permissionConfig ?? { permissions: {} })), [consent, permissionConfig]);
 
   // Embedded sandboxed backend bridge for classic `.ui` apps that declare `manifest.backend` + SQLite.
-  const uiManifest = useMemo(() => {
-    if (webContainer) return null;
+  const manifest = useMemo(() => {
     const raw = textFiles?.get('manifest.json');
     if (!raw) return null;
     try {
@@ -356,7 +365,8 @@ export function AppRunner({ tabId, source, appName, appId, active, initialPage, 
     } catch {
       return null;
     }
-  }, [webContainer, textFiles]);
+  }, [textFiles]);
+  const uiManifest = webContainer ? null : manifest;
 
   const consentPendingRef = useRef(false);
   consentPendingRef.current = Boolean(consent) || consentStatus.waiting.length > 0;
@@ -367,6 +377,19 @@ export function AppRunner({ tabId, source, appName, appId, active, initialPage, 
   if (openedWith.current.bundleData !== bundleData) openedWith.current = { bundleData, textFiles };
   const changed = edited === true || openedWith.current.textFiles !== textFiles;
 
+  // What that backend saves in its databases, and the notice when that fails. (A web container's view has its own.)
+  const { heard, forget, unsaved, slow } = useDatabaseSaves();
+  const [databases, setDatabases] = useState<DatabaseAccess | null>(null);
+  const [backendRun, setBackendRun] = useState(0);
+  const [backendFailure, setBackendFailure] = useState('');
+  const container = useRef<SoftNContainerHandle | null>(null);
+  const onConsole = useCallback((level: 'log' | 'info' | 'warn' | 'error', text: string) => {
+    // eslint-disable-next-line no-console -- the app's own printing, at the level it printed at
+    console[level]('[SoftN app]', text);
+  }, []);
+  const onContainer = useCallback((handle: SoftNContainerHandle | null) => {
+    container.current = handle;
+  }, []);
   const uiBackendBridge = useMemo(() => {
     if (webContainer || !hasEmbeddedBackend(uiManifest)) return null;
     return createUiBackendBridge({
@@ -383,15 +406,43 @@ export function AppRunner({ tabId, source, appName, appId, active, initialPage, 
           : bundleData,
       persistStorage: true,
       isConsentPending: () => consentPendingRef.current,
+      onConsole,
+      onPersistenceChange: heard,
+      onDatabases: (started) => {
+        setDatabases(started);
+        // It started at a later request, after one it did not start for.
+        if (started) setBackendFailure('');
+      },
+      onStartFailed: setBackendFailure,
     });
-  }, [webContainer, uiManifest, runtimeAppId, textFiles, bundleData, changed]);
+    // `backendRun`: the person had the app start again, on what is saved.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [webContainer, uiManifest, runtimeAppId, textFiles, bundleData, changed, heard, onConsole, backendRun]);
 
   useEffect(() => {
     uiBackendBridge?.activate();
     return () => {
       uiBackendBridge?.dispose();
+      forget();
+      setBackendFailure('');
     };
-  }, [uiBackendBridge]);
+  }, [uiBackendBridge, forget]);
+
+  // Whoever copies what this app keeps has it saved first (lib/carryData).
+  const saveNow = useRef<() => Promise<unknown>>(async () => {});
+  saveNow.current = async () => {
+    await (webContainer ? container.current?.saveNow() : databases?.saveAll?.());
+  };
+  useEffect(() => whileRunning(runtimeAppId, () => saveNow.current()), [runtimeAppId]);
+
+  // An update that went wrong is one the person can go back from: the version before it is here
+  // still, with the data as it was.
+  const goBack = earlier !== undefined && onGoBack ? (
+    <button type="button" className="softn-runner-retry-btn" onClick={onGoBack}>
+      Go back to version {earlier}
+    </button>
+  ) : undefined;
+  const goBackHint = goBack ? ` Version ${earlier} is still on this device, with your data as it was before the update.` : '';
 
   const [hostSiteTheme, setHostSiteTheme] = useState<'light' | 'dark' | 'auto'>(() => {
     if (typeof document === 'undefined') return 'auto';
@@ -495,7 +546,7 @@ export function AppRunner({ tabId, source, appName, appId, active, initialPage, 
 
   const normalPlayer = (
       <div className="softn-runner-app" style={APP_BOX_STYLE} data-softn-theme-box={themeBox}>
-        <RunnerErrorBoundary>
+        <RunnerErrorBoundary goBack={goBack}>
           {webContainer && containerSource && (bundleData || textFiles) ? (
             <WebContainerView
               source={containerSource}
@@ -520,10 +571,10 @@ export function AppRunner({ tabId, source, appName, appId, active, initialPage, 
               onConsole={agentOffer ? (level, text) => {
                 const why = level === 'error' && graphicsProblem(text);
                 if (why) setGraphicsFailure({ bytes: bundleData, why });
-                // eslint-disable-next-line no-console -- preserve the container's normal diagnostics
-                console[level]('[SoftN app]', text);
-              } : undefined}
+                onConsole(level, text);
+              } : onConsole}
               onReady={onReady}
+              onHandle={onContainer}
               loading={(status) => {
                 const pct = typeof status?.percent === 'number' ? Math.max(4, Math.min(100, status.percent)) : 8;
                 return (
@@ -546,8 +597,9 @@ export function AppRunner({ tabId, source, appName, appId, active, initialPage, 
                 <div className="softn-runner-error-wrap" role="alert">
                   <RunnerErrorCard
                     title="This app couldn’t start"
-                    hint="This web app could not be opened or did not start. The reason is below."
+                    hint={`This web app could not be opened or did not start. The reason is below.${goBackHint}`}
                     detail={err.message}
+                    action={goBack}
                   />
                 </div>
               )}
@@ -598,8 +650,9 @@ export function AppRunner({ tabId, source, appName, appId, active, initialPage, 
                   <div className="softn-runner-error-wrap" role="alert">
                     <RunnerErrorCard
                       title="This app couldn’t start"
-                      hint="The runtime could not run this app’s markup or logic. If you made it, the reason below says where; otherwise tell whoever shared it."
+                      hint={`The runtime could not run this app’s markup or logic. If you made it, the reason below says where; otherwise tell whoever shared it.${goBackHint}`}
                       detail={err.message}
+                      action={goBack}
                     />
                   </div>
                 )}
@@ -666,6 +719,25 @@ export function AppRunner({ tabId, source, appName, appId, active, initialPage, 
           for the reason the bar above is: the app cannot paint or hide it. */}
       <div ref={noticeRef}>
         {!webContainer && uiSurface && <uiSurface.XDBStorageNotice appId={runtimeAppId} problemsOnly />}
+        {backendFailure && goBack && (
+          <section className="softn-runner-failed" aria-label="Saved data">
+            <p role="alert">
+              <strong>This version could not start with your data.</strong>{goBackHint} The reason: {backendFailure}
+            </p>
+            {goBack}
+          </section>
+        )}
+        {uiBackendBridge && (
+          <DatabaseNotice
+            saves={{ unsaved, slow }}
+            access={databases}
+            onReopen={() => {
+              setBackendRun((n) => n + 1);
+              setRestarts((n) => n + 1);
+            }}
+            appRootRef={hostRef}
+          />
+        )}
       </div>
       {/* The app's own box, below the bar and never over it. Without
           containment a bundle's `position: fixed` element was positioned

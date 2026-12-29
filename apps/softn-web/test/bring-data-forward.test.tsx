@@ -9,7 +9,8 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { copyAppData, holdsNothingOfItsOwn, removeAppData, type CachedApp } from '../src/lib/appCache';
+import { holdsNothingOfItsOwn, type CachedApp } from '../src/lib/appCache';
+import { carryData } from '../src/lib/carryData';
 import { Launcher } from '../src/components/Launcher';
 
 const record = (id: string, extra: Record<string, unknown> = {}) => ({ id, collection: 'notes', data: { t: id }, created_at: 't', updated_at: 't', deleted: false, ...extra });
@@ -55,12 +56,11 @@ describe('holdsNothingOfItsOwn', () => {
 });
 
 describe('bringing data forward into a build that holds only its seeds', () => {
-  it('ends with the older build\'s records and seed marks', () => {
+  it('ends with the older build\'s records and seed marks', async () => {
     localStorage.setItem('xdb:V1:notes', JSON.stringify([record('s1'), record('mine')]));
     localStorage.setItem('xdb:V1::seeded:notes', JSON.stringify(['s1', 's2']));
     seedOnly('V2');
-    removeAppData('V2');
-    expect(copyAppData('V1', 'V2')).toMatchObject({ ok: true, skipped: 0 });
+    expect(await carryData('V1', 'V2', { policy: 'update' })).toMatchObject({ ok: true, skipped: 0 });
     expect(JSON.parse(localStorage.getItem('xdb:V2:notes')!).map((r: { id: string }) => r.id)).toEqual(['s1', 'mine']);
     expect(JSON.parse(localStorage.getItem('xdb:V2::seeded:notes')!)).toEqual(['s1', 's2']);
   });
@@ -118,5 +118,21 @@ describe('the offer on Home', () => {
     expect(onAdoptData.mock.calls[0].map((app: CachedApp) => app.version)).toEqual(['1', '3']);
     // An earlier version's data can be exported from its chip.
     expect(container.querySelector('[aria-label="Export the data of version 1"]')).not.toBeNull();
+  });
+
+  it('says of a version that went on with another’s data which one, and when', () => {
+    const now = { ...build('2.0.0', 'V2', 20), continuedFrom: { origin: 'V1', version: '1.0.0', at: new Date(2026, 11, 29, 12).getTime() } };
+    const show = (app: CachedApp) => act(() => root.render(
+      <Launcher
+        apps={[app, build('1.0.0', 'V1', 10)]} running={[]} onResume={vi.fn()} onOpenFile={vi.fn()} onOpenFolder={vi.fn()} onOpenCached={vi.fn()}
+        onRemove={vi.fn()} onChange={vi.fn()} onExportData={vi.fn()} onImportData={vi.fn()} onAdoptData={vi.fn()} onOpenUrl={vi.fn()}
+      />
+    ));
+    show(build('2.0.0', 'V2', 20));
+    expect(container.querySelector('.softn-launcher-went-on')).toBeNull();
+    show(now);
+    const on = new Date(now.continuedFrom.at).toLocaleDateString(undefined, { dateStyle: 'medium' });
+    expect(container.querySelector('.softn-launcher-went-on')?.textContent)
+      .toBe(`Version 2.0.0 went on with the data of version 1.0.0 on ${on}. The earlier version keeps its own.`);
   });
 });

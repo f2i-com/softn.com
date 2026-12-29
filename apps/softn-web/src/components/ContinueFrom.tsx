@@ -4,8 +4,12 @@ import React, { useEffect, useRef, useState } from 'react';
 export interface ContinueRequest {
   /** The earlier version, as its manifest calls it. */
   version: string;
+  /** The person went back to that version from this one, and this one is at the address still: which of the two, and nothing is copied. */
+  wentBack?: boolean;
+  /** What would come along, and what this version does to it, in sentences. */
+  preview?: () => Promise<string[]>;
   /** Bring its data (true) or start afresh. Answers with what went wrong, where something did. */
-  answer: (bring: boolean) => Promise<string | undefined>;
+  answer: (bring: boolean, signal?: AbortSignal) => Promise<string | undefined>;
 }
 
 const STYLES = `
@@ -25,6 +29,7 @@ const STYLES = `
   .softn-continue > div { width: min(27rem, 100%); }
   .softn-continue h2 { margin: 0; font: 700 1.5rem/1.2 var(--display, var(--body)); letter-spacing: -.02em; text-wrap: balance; }
   .softn-continue p { margin: .75rem 0 0; color: var(--dim); font-size: .95rem; line-height: 1.55; }
+  .softn-continue ul { margin: .75rem 0 0; padding-left: 1.1rem; color: var(--dim); font-size: .95rem; line-height: 1.55; }
   .softn-continue p[role=alert] { color: var(--paper); }
   .softn-continue-choices { display: flex; flex-wrap: wrap; gap: .625rem; margin-top: 1.25rem; }
   .softn-continue button {
@@ -66,14 +71,27 @@ export function ContinueFrom({
 }): React.ReactElement {
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string>();
+  const [coming, setComing] = useState<string[]>([]);
+  const bringing = useRef<AbortController | null>(null);
   const first = useRef<HTMLButtonElement>(null);
+  const { preview, wentBack } = request;
+  useEffect(() => {
+    let left = false;
+    // Not read: it is said when they ask for it, and it is read again.
+    preview?.().then((said) => { if (!left) setComing(said); }, () => {});
+    return () => { left = true; };
+  }, [preview]);
+  // Its tab was closed meanwhile. What had come goes again.
+  useEffect(() => () => bringing.current?.abort(), []);
   useEffect(() => {
     if (active) first.current?.focus();
   }, [active]);
   const answer = (bring: boolean): void => {
     setBusy(true);
     setProblem(undefined);
-    void request.answer(bring).then((failed) => {
+    const call = (bringing.current = new AbortController());
+    void request.answer(bring, call.signal).then((failed) => {
+      if (bringing.current === call) bringing.current = null;
       setProblem(failed);
       setBusy(false);
     });
@@ -90,18 +108,29 @@ export function ContinueFrom({
     >
       <style dangerouslySetInnerHTML={{ __html: STYLES }} />
       <div>
-        <h2 id={`softn-continue-${tabId}`}>{appName} has been updated</h2>
-        <p>
-          {earlier} saved data on this device. Continue with it, or start fresh? The earlier data stays in Home either way.
-        </p>
+        <h2 id={`softn-continue-${tabId}`}>{wentBack ? `You went back to version ${request.version}` : `${appName} has been updated`}</h2>
+        {wentBack ? (
+          <p>
+            This address has the newer {version ? `version ${version}` : 'version'}. Each of the two has its own saved data on this device.
+          </p>
+        ) : (
+          <p>
+            {earlier} saved data on this device. Continue with it, or start fresh? The earlier data stays in Home either way, and you can go back to it.
+          </p>
+        )}
+        {coming.length > 0 && <ul>{coming.map((said) => <li key={said}>{said}</li>)}</ul>}
         {problem && <p role="alert">{problem}</p>}
         <div className="softn-continue-choices">
           <button ref={first} type="button" disabled={busy} onClick={() => answer(true)}>
-            {busy ? 'One moment…' : 'Continue with my data'}
+            {busy ? 'One moment…' : wentBack ? `Open version ${request.version}` : 'Continue with my data'}
           </button>
-          <button type="button" disabled={busy} onClick={() => answer(false)}>
-            Start fresh
-          </button>
+          {busy && !wentBack ? (
+            <button type="button" onClick={() => bringing.current?.abort()}>Cancel</button>
+          ) : (
+            <button type="button" disabled={busy} onClick={() => answer(false)}>
+              {wentBack ? `Use version ${version ?? 'this one'}` : 'Start fresh'}
+            </button>
+          )}
         </div>
       </div>
     </section>

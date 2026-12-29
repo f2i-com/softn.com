@@ -93,12 +93,15 @@ describe('frontend/backend format decoupling', () => {
     // The archive is read, and what it holds is what the backend would run: it stops here, with no engine to run it.
     const bundleBytes = vi.fn(async () => new Uint8Array([1, 2, 3]));
     const open = vi.spyOn(ContainerArchive, 'open').mockRejectedValue(new Error('opened'));
-    const bridge = createUiBackendBridge({ appId: 'written-ui-backend', manifest, bundleBytes, isolation: 'inline' })!;
+    const onStartFailed = vi.fn();
+    const bridge = createUiBackendBridge({ appId: 'written-ui-backend', manifest, bundleBytes, isolation: 'inline', onStartFailed })!;
     try {
       expect(await bridge.netFetchHandler('https://api.example.com/data', { method: 'GET' })).toBeNull();
       expect(bundleBytes).not.toHaveBeenCalled();
       await expect(bridge.netFetchHandler('/api/orders', { method: 'GET' })).rejects.toThrow('opened');
       expect(bundleBytes).toHaveBeenCalledTimes(1);
+      // The host is told as well: the app itself runs on, and shows what it makes of an answer that did not come.
+      expect(onStartFailed.mock.calls).toEqual([['opened']]);
       expect(open).toHaveBeenCalledWith(new Uint8Array([1, 2, 3]));
     } finally {
       bridge.dispose();

@@ -11,6 +11,7 @@
  */
 
 import { sha256 } from '@softn/bundle-format/sha256';
+import { RequestLog, type RequestTrace } from './diagnostics';
 import { base64ToBytes, bytesToBase64 } from './archive';
 import type {
   BackendWorkerSession,
@@ -84,6 +85,7 @@ export interface PersistedSqliteRecord {
   tabId: string;
   bytes: Uint8Array;
   supersedes?: Record<string, string>;
+  phpText?: 'utf-8';
 }
 
 export interface PersistedSqliteMeta extends KeptDatabaseMeta {
@@ -158,6 +160,8 @@ interface BlobWrites {
   expected?: HeldImage | null;
   explicitStorage?: Storage;
   metaKey?: string;
+  /** Whether the storage has this image already. */
+  already?: (record: PersistedSqliteRecord) => boolean;
   /** Asked before it is written: the person may have let go of it while it waited. */
   wanted?: () => boolean;
   /** Breaks off what is being written, if that can still be. */
@@ -260,8 +264,8 @@ function parsedMeta(text: string | null): PersistedSqliteMeta | null {
   }
 }
 
-function metaText({ revision, checksum, schemaVersion, updatedAt, tabId, supersedes }: PersistedSqliteRecord): string {
-  return JSON.stringify({ revision, checksum, schemaVersion, updatedAt, tabId, ...(supersedes ? { supersedes } : {}) });
+function metaText({ revision, checksum, schemaVersion, updatedAt, tabId, supersedes, phpText }: PersistedSqliteRecord): string {
+  return JSON.stringify({ revision, checksum, schemaVersion, updatedAt, tabId, supersedes, phpText });
 }
 
 function readFallbackStorage(
@@ -386,6 +390,7 @@ async function readPersistedBlobs(storagePrefix: string, explicitStorage?: Stora
                 updatedAt: typeof val.updatedAt === 'number' ? val.updatedAt : undefined,
                 tabId: typeof val.tabId === 'string' ? val.tabId : undefined,
                 ...(val.supersedes ? { supersedes: val.supersedes } : {}),
+                ...(val.phpText ? { phpText: val.phpText } : {}),
               };
             } else if (val instanceof Uint8Array) {
               dbs[dbKey] = val;
@@ -445,6 +450,7 @@ async function keptImages(
     tabId: meta.tabId ?? '',
     bytes,
     ...(meta.supersedes ? { supersedes: meta.supersedes } : {}),
+    ...(meta.phpText ? { phpText: meta.phpText } : {}),
   });
   const idb = explicitStorage ? null : await openSqliteIdb();
   if (idb) {
@@ -592,7 +598,8 @@ async function writePersistedBlobOnce(
           reject(err);
         };
         try {
-          const tx = idb.transaction(SQLITE_IDB_STORE, 'readwrite');
+          // "Saved" is to hold through a power cut too. (For an image of 45 MB that took 4% longer.)
+          const tx = idb.transaction(SQLITE_IDB_STORE, 'readwrite', isVersionedSqliteRecord(value) ? { durability: 'strict' } : {});
           slot.abort = () => {
             try { tx.abort(); } catch { /* It has ended, or is being committed. */ }
           };
@@ -739,6 +746,20 @@ async function removePersistedBlobOnce(key: string, explicitStorage?: Storage, m
   }
 }
 
+/** The browser's own SHA-256, which a page that is not served securely does not have. */
+const nativeDigest = (): SubtleCrypto | undefined => globalThis.crypto?.subtle;
+
+/** A database's record with its digest, which the worker leaves to the page where the page has the quick way. */
+async function digested(record: PersistedSqliteRecord): Promise<PersistedSqliteRecord> {
+  let digest: Uint8Array;
+  try {
+    digest = new Uint8Array(await nativeDigest()!.digest('SHA-256', record.bytes as BufferSource));
+  } catch {
+    digest = sha256(record.bytes);
+  }
+  return { ...record, checksum: bytesToHex(digest) };
+}
+
 /**
  * Put something in the place of what waits to be written under a key, and start writing if
  * nothing is. One at a time, and of those that wait only the newest.
@@ -761,14 +782,16 @@ function writeBlobs(key: string, next: Partial<BlobWrites>): BlobWrites {
           );
           continue;
         }
-        const nextVal = entry.pending!;
-        const nextStore = entry.explicitStorage;
-        const nextExpected = entry.expected;
-        const nextMetaKey = entry.metaKey;
+        let nextVal = entry.pending!;
+        const { explicitStorage: nextStore, expected: nextExpected, metaKey: nextMetaKey, already } = entry;
         const batchWaiters = entry.waiters.splice(0);
         entry.pending = undefined;
         try {
-          await writePersistedBlobOnce(key, nextVal, nextStore, nextExpected, nextMetaKey, entry);
+          const undigested = isVersionedSqliteRecord(nextVal) && !nextVal.checksum;
+          if (undigested) nextVal = await digested(nextVal as PersistedSqliteRecord);
+          if (!undigested || !already?.(nextVal as PersistedSqliteRecord)) {
+            await writePersistedBlobOnce(key, nextVal, nextStore, nextExpected, nextMetaKey, entry);
+          }
           for (const w of batchWaiters) w.resolve(nextVal);
         } catch (err) {
           const error = err instanceof Error ? err : new Error(String(err));
@@ -795,7 +818,7 @@ function savePersistedBlob(
   key: string,
   value: BlobValue,
   explicitStorage?: Storage,
-  options?: Pick<BlobWrites, 'expected' | 'metaKey' | 'wanted'>
+  options?: Pick<BlobWrites, 'expected' | 'metaKey' | 'already' | 'wanted'>
 ): Promise<BlobValue> {
   const writer = isVersionedSqliteRecord(value) ? value.tabId : undefined;
   const slot = coalescedBlobWrites.get(key);
@@ -811,6 +834,7 @@ function savePersistedBlob(
       explicitStorage,
       expected: options?.expected,
       metaKey: options?.metaKey,
+      already: options?.already,
       wanted: options?.wanted,
       waiters: [...(slot?.waiters ?? []), { resolve, reject }],
     });
@@ -909,7 +933,7 @@ export class LocalBackendTransport implements BackendTransport {
   /** Whose a saved database is. Two copies of an app in one page are two, as two tabs are: under one name, each took the other's for its own and wrote over it. */
   private readonly instanceId = `${TAB_INSTANCE_ID}-${++transportsMade}`;
   private endDisposing: (() => void) | null = null;
-  private readonly persistStorage: boolean;
+  readonly persistStorage: boolean;
   private readonly seedOnly: boolean;
   private readonly maxPersistedSqliteDbs: number;
   private readonly maxSingleSqliteBytes: number;
@@ -931,7 +955,11 @@ export class LocalBackendTransport implements BackendTransport {
     { resolve: (val: unknown) => void; reject: (err: Error) => void }
   >();
   private readonly wsHandlers = new Map<string, (event: BackendWsEvent) => void>();
+  /** The app's requests, while somebody looks (`diagnostics.ts`). */
+  private requestLog: RequestLog | null = null;
   private readonly saves = new Map<string, DatabaseSave>();
+  /** The last write of each of the backend's other things: whether it was kept. */
+  private readonly keeping = new Map<string, Promise<boolean>>();
   /** Why what the storage has could not be read at the start, when it could not. Nothing is written over it then. */
   private unread: string | undefined;
   /** Databases the app removed that the storage may have still, each with what was in it. */
@@ -1110,10 +1138,10 @@ export class LocalBackendTransport implements BackendTransport {
           save.size = bytes.byteLength;
         }
       }
-      for (const { config, key, apart, older, superseded } of this.names.declared) {
-        const others = [...(apart ? [apart] : []), ...older.filter((copy) => !superseded.includes(copy))];
+      for (const database of this.names.declared) {
+        const others = DatabaseNames.undecided(database);
         if (others.length === 0) continue;
-        this.onConsole?.('warn', `[backend] The database "${config.name}" was saved more than once, with different data: the app opens "${key}", and "${others.join('", "')}" is kept as it is.`);
+        this.onConsole?.('warn', `[backend] The database "${database.config.name}" was saved more than once, with different data: the app opens "${database.key}", and "${others.join('", "')}" is kept as it is.`);
       }
       for (const { key, files } of this.names.contested) {
         this.onConsole?.('warn', `[backend] The saved database "${key}" could be ${files.join(' or ')}: none of them goes on from it, and it is kept as it is.`);
@@ -1140,6 +1168,7 @@ export class LocalBackendTransport implements BackendTransport {
         backend: options.backend,
         databases: options.databases,
         seedOnly: this.seedOnly,
+        hostDigests: nativeDigest() !== undefined,
         textFiles: options.textFiles,
         binaryFiles: options.binaryFiles,
         initialPersistedDbs: persisted.dbs,
@@ -1193,7 +1222,7 @@ export class LocalBackendTransport implements BackendTransport {
         return;
       }
       // Still accept final SQLite/overlay persistence flushes emitted during graceful worker dispose.
-      if (msg.type !== 'sqlite-persist' && msg.type !== 'sqlite-remove' && msg.type !== 'php-overlay-persist' && msg.type !== 'rust-overlay-persist') {
+      if (msg.type !== 'sqlite-persist' && msg.type !== 'sqlite-remove' && msg.type !== 'php-overlay-persist' && msg.type !== 'rust-overlay-persist' && msg.type !== 'overlay-not-kept') {
         return;
       }
     }
@@ -1228,6 +1257,10 @@ export class LocalBackendTransport implements BackendTransport {
         this.onConsole?.(msg.level, msg.text);
         return;
 
+      case 'request-trace':
+        this.requestLog?.engine(msg.reqId, msg.trace);
+        return;
+
       case 'sqlite-persist':
         if (this.persistStorage) this.keepDatabase(msg);
         return;
@@ -1251,15 +1284,15 @@ export class LocalBackendTransport implements BackendTransport {
       }
 
       case 'php-overlay-persist':
-        if (this.persistStorage && !this.unread && msg.overlayJson.length <= 16 * 1024 * 1024) {
-          void savePersistedBlob(`${this.storagePrefix}php-overlay`, msg.overlayJson, this.storage).catch(() => undefined);
-        }
+        if (this.persistStorage) this.keep('php-overlay', msg.overlayJson);
         return;
 
       case 'rust-overlay-persist':
-        if (this.persistStorage && !this.unread && msg.overlayJson.length <= 16 * 1024 * 1024) {
-          void savePersistedBlob(`${this.storagePrefix}rust-overlay`, msg.overlayJson, this.storage).catch(() => undefined);
-        }
+        if (this.persistStorage) this.keep('rust-overlay', msg.overlayJson);
+        return;
+
+      case 'overlay-not-kept':
+        this.keeping.set(msg.overlay, Promise.resolve(false));
         return;
 
       case 'response': {
@@ -1267,8 +1300,8 @@ export class LocalBackendTransport implements BackendTransport {
         if (!pending) return;
         this.pendingFetch.delete(msg.reqId);
         try {
-          if (this.cookieJar.ingestResponseHeaders(msg.headers) && this.persistStorage && !this.unread) {
-            void savePersistedBlob(`${this.storagePrefix}cookies`, this.cookieJar.serialize(), this.storage).catch(() => undefined);
+          if (this.cookieJar.ingestResponseHeaders(msg.headers) && this.persistStorage) {
+            this.keep('cookies', this.cookieJar.serialize());
           }
         } catch {
           // A request taken off the pending list is answered whatever its headers hold.
@@ -1338,19 +1371,25 @@ export class LocalBackendTransport implements BackendTransport {
           ? LOCAL_ENCODER.encode(req.body)
           : req.body;
 
+    const log = this.requestLog;
+    const from = log ? performance.now() : 0;
+    log?.begin(reqId, method, path, req.query ?? '');
     const response = await new Promise<BackendHttpResponse>((resolve, reject) => {
       const timer = setTimeout(() => {
         if (this.pendingFetch.delete(reqId)) {
+          log?.end(reqId, null, performance.now() - from);
           reject(new Error(`Local backend request timed out after ${DEFAULT_LOCAL_FETCH_TIMEOUT_MS}ms`));
         }
       }, DEFAULT_LOCAL_FETCH_TIMEOUT_MS);
       this.pendingFetch.set(reqId, {
         resolve: (resp) => {
           clearTimeout(timer);
+          log?.end(reqId, resp.status, performance.now() - from);
           resolve(resp);
         },
         reject: (err) => {
           clearTimeout(timer);
+          log?.end(reqId, null, performance.now() - from);
           reject(err);
         },
       });
@@ -1371,6 +1410,42 @@ export class LocalBackendTransport implements BackendTransport {
       await this.flushAndAck();
     }
     return response;
+  }
+
+  /** Records the app's requests until what it answers is called. One at a time: the last to ask has it. */
+  recordRequests(changed: () => void): () => void {
+    const log = new RequestLog(changed, this.persistStorage);
+    this.requestLog = log;
+    this.post({ type: 'trace', on: true });
+    return () => {
+      if (this.requestLog !== log) return;
+      this.requestLog = null;
+      if (!this.disposed) this.post({ type: 'trace', on: false });
+    };
+  }
+
+  /** What the app's own databases are kept under, once it has started. */
+  get declaredDatabases(): string[] {
+    return this.names.declared.map(({ key }) => key);
+  }
+
+  tracedRequests(): readonly RequestTrace[] {
+    return this.requestLog?.requests() ?? [];
+  }
+
+  /** Keeps what the backend has beside its databases: the files it wrote, and its cookies. */
+  private keep(name: 'php-overlay' | 'rust-overlay' | 'cookies', value: string): void {
+    // Files past this size are not kept: what was kept of them before stays.
+    const kept = this.unread || value.length > 16 * 1024 * 1024
+      ? Promise.resolve(false)
+      : savePersistedBlob(`${this.storagePrefix}${name}`, value, this.storage).then(() => true, () => false);
+    this.keeping.set(name, kept);
+  }
+
+  /** All the backend has, as the browser's storage is to have it: its databases, the files it wrote and its cookies. Rejects when any of it is not kept. */
+  async saveAll(): Promise<void> {
+    await this.flushAndAck();
+    if ((await Promise.all(this.keeping.values())).includes(false)) throw new Error('This browser could not keep the files the app wrote.');
   }
 
   /** The newest image of a database is not kept. What the storage held before, it holds still. */
@@ -1415,7 +1490,8 @@ export class LocalBackendTransport implements BackendTransport {
     const byteLength = bytes.byteLength;
     // The image that is kept already (a CREATE TABLE IF NOT EXISTS each start runs, a row
     // set to what it was): not a save, which the app's other tabs would have to give way to.
-    if (checksum && save.writing === 0 && !save.unsure && save.committed?.checksum === checksum) {
+    const already = (sum: string) => sum !== '' && !save.unsure && save.committed?.checksum === sum;
+    if (save.committed && save.writing === 0 && already(checksum)) {
       save.newest = Promise.resolve(save.committed);
       if (failed(save.status)) this.setPersistenceStatus(save, save.committed);
       return;
@@ -1447,7 +1523,7 @@ export class LocalBackendTransport implements BackendTransport {
     save.revision = Math.max(save.revision + 1, msg.meta?.revision ?? 0);
     const updatedAt = Date.now();
     const committedRevision = save.committed?.revision ?? 0;
-    this.setPersistenceStatus(save, { dbKey, state: 'saving', revision: committedRevision, checksum, schemaVersion, byteLength, updatedAt });
+    this.setPersistenceStatus(save, { dbKey, state: 'saving', revision: committedRevision, checksum: checksum || undefined, schemaVersion, byteLength, updatedAt });
     const supersedes = this.names.supersededBy(dbKey);
     const record: PersistedSqliteRecord = {
       format: 'softn-sqlite-v1',
@@ -1459,17 +1535,19 @@ export class LocalBackendTransport implements BackendTransport {
       tabId: this.instanceId,
       bytes,
       ...(supersedes ? { supersedes } : {}),
+      ...(msg.meta?.phpText ? { phpText: msg.meta.phpText } : {}),
     };
     save.newest = savePersistedBlob(`${this.storagePrefix}sqlite:${dbKey}`, record, this.storage, {
       expected: this.heldBefore(dbKey),
       metaKey: `${this.storagePrefix}sqlite-meta:${dbKey}`,
+      already: (made) => already(made.checksum),
       wanted: () => !save.letGo,
     }).then(
       (value) => {
         save.writing--;
         // This image, or a newer one that has this one's changes in it too.
         const written = value as PersistedSqliteRecord;
-        const saved: SqlitePersistenceStatus = {
+        const saved: SqlitePersistenceStatus = already(written.checksum) ? save.committed! : {
           dbKey,
           state: 'saved',
           revision: written.revision,
@@ -1506,6 +1584,8 @@ export class LocalBackendTransport implements BackendTransport {
         return status;
       }
     );
+    const traced = this.requestLog?.saving(dbKey, byteLength);
+    if (traced) void save.newest.then(traced);
   }
 
   /** What the storage has of a database, as far as this app knows, for its next image to take the place of. */
@@ -1713,6 +1793,22 @@ export class LocalBackendTransport implements BackendTransport {
     return { database, copies: [database.key, ...(database.apart ? [database.apart] : []), ...database.older] };
   }
 
+  /** The names of the databases with copies that differ, which nobody has chosen between. */
+  get undecidedDatabases(): string[] {
+    return this.names.declared.filter((database) => DatabaseNames.undecided(database).length > 0).map(({ config }) => config.name);
+  }
+
+  /** Its copies of the app's databases, for a host to show and to choose from. Once it has started. */
+  get databaseVersions(): DatabaseVersions {
+    return {
+      undecided: this.undecidedDatabases,
+      list: () => this.listDatabaseVersions(),
+      export: (name, dbKey) => this.exportDatabaseVersion(name, dbKey),
+      recover: (name, dbKey, options) => this.recoverDatabase(name, dbKey, options),
+      letGo: (dbKeys) => this.letGo(dbKeys),
+    };
+  }
+
   /**
    * Every copy the storage has of the app's databases. There is more than one of a database that
    * an older SoftN saved under two names, or that the app has called something else before.
@@ -1725,12 +1821,14 @@ export class LocalBackendTransport implements BackendTransport {
       const { database, copies } = this.copiesOf(config.name);
       const images = await keptImages(this.storagePrefix, copies, this.storage);
       const chosen = images.get(database.key)?.supersedes ?? {};
-      for (const [dbKey, { revision, updatedAt, bytes }] of images) {
+      for (const [dbKey, { revision, updatedAt, bytes, checksum }] of images) {
+        const digest = bytesToHex(sha256(bytes));
         versions.push({
           name: config.name,
           dbKey,
-          current: dbKey === database.key,
-          setAside: database.superseded.includes(dbKey) || chosen[dbKey] === bytesToHex(sha256(bytes)),
+          current: dbKey === database.key || dbKey === database.apart,
+          setAside: database.superseded.includes(dbKey) || chosen[dbKey] === digest,
+          sound: !checksum || checksum === digest,
           revision,
           byteLength: bytes.byteLength,
           ...(updatedAt ? { updatedAt } : {}),
@@ -1746,16 +1844,6 @@ export class LocalBackendTransport implements BackendTransport {
     const image = (await keptImages(this.storagePrefix, this.copiesOf(name).copies, this.storage)).get(dbKey);
     if (!image) throw new Error(`There is no copy "${dbKey}" of the database "${name}"`);
     return image.bytes;
-  }
-
-  /** Its copies of the app's databases, for a host to show and to choose from. Once it has started. */
-  get databaseVersions(): DatabaseVersions {
-    return {
-      list: () => this.listDatabaseVersions(),
-      export: (name, dbKey) => this.exportDatabaseVersion(name, dbKey),
-      recover: (name, dbKey, options) => this.recoverDatabase(name, dbKey, options),
-      letGo: (dbKeys) => this.letGo(dbKeys),
-    };
   }
 
   /**

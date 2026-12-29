@@ -42,7 +42,7 @@ import {
   cacheApp,
   computeAppOrigin,
   getCachedAppByOrigin,
-  noteStartedAfresh,
+  noteVersion,
   getCachedApps,
   isSecureAppOrigin,
   recordPermissionGrant,
@@ -52,7 +52,8 @@ import {
 } from './appCache';
 import { usableBackendUrl } from './hostedBackend';
 import { findPlaceholder, findRunningTab } from './tabIdentity';
-import { bringDataForward, buildToContinueFrom } from './bringForward';
+import { bringDataForward, buildToContinueFrom, wentOnFrom, whatWouldCome } from './bringForward';
+import { recoverInterruptedCarry } from './carryMark';
 import { describePreviousBuild, previousBuildFor, type PreviousBuild } from './consentDiff';
 import type { ContinueRequest } from '../components/ContinueFrom';
 import { hasDraft } from './editIndex';
@@ -91,6 +92,8 @@ export interface OpenTab {
   consent?: ConsentRequest;
   /** An earlier build kept data: asked in place of the app, which starts once it is answered. */
   continueFrom?: ContinueRequest;
+  /** The version whose data this one went on with, still on this device as it was then: what the person can go back to. */
+  earlier?: string;
   importResolver?: DisposableImportResolver;
   /** Turns a bundle-relative asset path into a URL the browser can load. */
   assetResolver?: AssetResolver;
@@ -172,6 +175,8 @@ export interface OpenBundleHost {
   hideOpening: (tabId: string) => void;
   /** The cache's records changed; Home lists them. */
   appsChanged: (apps: CachedApp[]) => void;
+  /** Close `tabId`, and open this saved app in its place. */
+  openInstead?: (tabId: string, app: CachedApp) => void;
   /** Something to tell the person about an open that went ahead: a line of the runtime's own, over the app in `tabId`. */
   notify?: (text: string, tabId: string) => void;
   /** Make the app openable without a network, in the background. */
@@ -449,6 +454,10 @@ export async function openBundle(host: OpenBundleHost, request: OpenBundleReques
     // copy — hangs off this rather than off manifest.name, which the bundle
     // chooses for itself and could therefore choose to be someone else's.
     const appOrigin = await origin;
+    // Data that was being copied into it when the page went, and is not all there (./carryData).
+    await recoverInterruptedCarry(appOrigin, async () => (await getCachedAppByOrigin(appOrigin)) !== null).catch((problem) => {
+      throw new Error(`Copying your data into this app was cut short, and what had arrived cannot be cleared now. Try again in a moment. (${problem instanceof Error ? problem.message : String(problem)})`);
+    });
     // Before the running-tab check as well: a closed placeholder means the
     // user dismissed this load, not that they asked for whatever copy of
     // the app is already open.
@@ -639,7 +648,14 @@ export async function openBundle(host: OpenBundleHost, request: OpenBundleReques
     // An update that is opened for the first time, at its address in the directory: what the
     // version before it saved is still here, and the app has not started, so nothing of its own
     // is in the way yet (lib/bringForward).
-    const earlier = cachedRecord && !edited && !agentOffer?.requested ? await buildToContinueFrom(updatedApps, cachedRecord) : null;
+    //
+    // One the person went back from is at that address still. It is theirs to choose again, and
+    // to open from Home, where they press this version itself.
+    const asks = cachedRecord && !edited && !agentOffer?.requested ? cachedRecord : null;
+    const wentBackTo = asks?.wentBackTo ? updatedApps.find((app) => app.origin === asks.wentBackTo) : undefined;
+    if (wentBackTo && cachedAppId) await noteVersion(cachedAppId, { wentBackTo: undefined });
+    const chosen = cachedAppId ? undefined : wentBackTo;
+    const earlier = chosen ?? (asks ? await buildToContinueFrom(updatedApps, asks) : null);
     // The record stays — it is the memory of an app that was opened, and
     // Home shows it — but the warm-up and the resolver were minted for a
     // tab that no longer exists, so they go the way the failure path
@@ -779,20 +795,29 @@ export async function openBundle(host: OpenBundleHost, request: OpenBundleReques
           : null;
     const continueFrom: ContinueRequest | undefined = earlier && cachedRecord ? {
       version: earlier.version,
-      answer: async (bring) => {
-        try {
+      ...(chosen ? { wentBack: true } : { preview: () => whatWouldCome(earlier, cachedRecord) }),
+      answer: async (bring, signal) => {
+        if (chosen) {
           if (bring) {
-            const result = await bringDataForward(earlier.origin!, appOrigin);
+            host.openInstead?.(tabId, chosen);
+            return undefined;
+          }
+          await noteVersion(cachedRecord.id, { wentBackTo: undefined });
+        } else try {
+          if (bring) {
+            const result = await bringDataForward(earlier, cachedRecord, signal);
+            if (result.code === 'CANCELLED') return 'Stopped. Nothing was changed.';
             if (!result.ok) return `Your data could not be brought along. ${result.error ?? ''} Nothing was changed.`.replace(/ {2,}/g, ' ');
             // The samples this version adds to the ones the person has.
             await seedAgain?.();
           } else {
-            await noteStartedAfresh(cachedRecord.id);
+            await noteVersion(cachedRecord.id, { startedAfresh: true });
           }
         } catch (err) {
           return `Your data could not be brought along (${err instanceof Error ? err.message : String(err)}). Nothing was changed.`;
         }
-        host.setOpenTabs((prev) => prev.map((t) => (t.id === tabId ? { ...t, continueFrom: undefined } : t)));
+        const from = bring ? earlier : wentOnFrom(updatedApps, cachedRecord);
+        host.setOpenTabs((prev) => prev.map((t) => (t.id === tabId ? { ...t, continueFrom: undefined, earlier: from?.version } : t)));
         return undefined;
       },
     } : undefined;
@@ -813,6 +838,7 @@ export async function openBundle(host: OpenBundleHost, request: OpenBundleReques
         ? undefined
         : { config: permissionConfig, capabilities: requested, appName, appIcon: icon || undefined, previous: previousBuild, onAllow, onAsking },
       ...(continueFrom ? { continueFrom } : {}),
+      earlier: wentOnFrom(updatedApps, cachedRecord)?.version,
       importResolver,
       assetResolver: containerCheck.isWebContainer ? undefined : createAssetResolver(binaryFiles, textFiles),
       warmup,

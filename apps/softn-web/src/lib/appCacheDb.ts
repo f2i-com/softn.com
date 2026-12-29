@@ -78,6 +78,13 @@ export interface CachedApp {
   /** The person chose to start this version without what the one before it saved, and is not asked again. */
   startedAfresh?: boolean;
   /**
+   * The version whose data this one went on with, and when. That one keeps the data as it was
+   * then, and is what the person goes back to if this one turns out wrong (lib/bringForward).
+   */
+  continuedFrom?: { origin: string; version: string; at: number };
+  /** The person went back from this version to that one. Its address in the directory leads here, so it asks which of the two. */
+  wentBackTo?: string;
+  /**
    * Whether this app can be opened without a network, as last established by
    * lib/offlineInstall.ts. Absent until an install has run. The bundle's own
    * bytes are on this record and never in doubt; what is in doubt is the code

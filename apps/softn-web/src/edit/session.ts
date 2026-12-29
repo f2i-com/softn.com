@@ -25,11 +25,12 @@
  * person is told, and chooses.
  */
 
-import { classifyAsset, composePage, createLiveApp, isUnsafeEntryName, readManifest, type AppUpdateResult, type LiveApp } from '@softn/core';
+import { classifyAsset, composePage, createLiveApp, getXDB, isUnsafeEntryName, parseXDBFile, readManifest, seedXDBBundleData, type AppUpdateResult, type LiveApp, type XDBBundleData } from '@softn/core';
 import { extractPermissions, processBundle, readZip, requestedCapabilities } from '@softn/runtime-shell/bundleProcessor';
 import { unwrapContainerZipEntries } from '@softn/runtime-shell/containerBundle';
 import { declarationKey, grantRecord } from '@softn/runtime-shell/consent';
-import { cacheApp, copyAppData, forgetSyncNotes, getCachedApps, recordPermissionGrant, renameCachedApp } from '../lib/appCache';
+import { cacheApp, computeAppOrigin, getCachedApps, recordPermissionGrant, removeAppDataAsync, renameCachedApp } from '../lib/appCache';
+import { carryData, describeInventory, inventoryOf } from '../lib/carryData';
 import { creditOf } from '../lib/changeApp';
 import { planOpenAppUpdate, updateOpenApp, type OpenAppUpdate, type RevisedTabFields } from '../lib/liveUpdate';
 import type { OpenTab } from '../lib/openBundle';
@@ -44,9 +45,19 @@ export interface EditStatus {
   /** held: where the problem is, when it says. */
   file?: string;
   line?: number;
-  /** held: another tab changed the app, and the person chooses whose changes stand (`takeTheirs`, `keepMine`). */
-  choose?: 'tabs';
+  /**
+   * held: the person chooses. `tabs`: another tab changed the app, and whose changes stand
+   * (`takeTheirs`, `keepMine`). `copy`: their data could not come into their own copy, and it is
+   * tried again or made without (`flush`, `startCopyWith`).
+   */
+  choose?: 'tabs' | 'copy';
 }
+
+/** What the person's own copy of someone else's app starts with: what they saved in it, the records its bundle comes with, or nothing. */
+export type CopyStart = 'mine' | 'samples' | 'nothing';
+
+/** The person's own copy was not made, as their data could not come into it. Nothing was changed. */
+class DataStays extends Error {}
 
 /** A file of the app, for the editor's list. */
 export interface FileEntry {
@@ -88,10 +99,11 @@ export interface EditStore {
    */
   renameApp(origin: string, name: string): Promise<string | undefined>;
   /**
-   * Save `bytes` as an app of the person's own, with the records `from` holds
-   * copied to it and, when `allowed`, the same things allowed, as an answer
-   * to `declaration`. Resolves with its identity, or null when it could not
-   * be saved.
+   * Save `bytes` as an app of the person's own, starting with what `start`
+   * says and, when `allowed`, the same things allowed, as an answer to
+   * `declaration`. Resolves with its identity and what of the person's data
+   * stayed with `from`, or null when it could not be saved. Throws, with
+   * nothing made, when the data was asked for and could not all come.
    */
   saveCopy(copy: {
     bytes: Uint8Array;
@@ -103,9 +115,28 @@ export interface EditStore {
     allowed: boolean;
     declaration: string;
     from: string;
+    start: CopyStart;
+    /** The app's files, for the records it comes with. */
+    files: ReadonlyMap<string, string>;
+    signal?: AbortSignal;
     /** The app in the directory it is a copy of. */
     remixOf?: string;
-  }): Promise<string | null>;
+  }): Promise<{ origin: string; leftBehind: string[] } | null>;
+}
+
+/** The records a bundle comes with, by their collections. */
+function samplesOf(files: ReadonlyMap<string, string>): XDBBundleData[] {
+  try {
+    const { files: listed } = JSON.parse(files.get('manifest.json') ?? '{}') as { files?: { xdb?: unknown } };
+    if (!Array.isArray(listed?.xdb)) return [];
+    return listed.xdb.flatMap((path: unknown) => {
+      const text = typeof path === 'string' ? files.get(path) : undefined;
+      const data = text === undefined ? null : parseXDBFile(String(path), text);
+      return data && data.records.length > 0 ? [data] : [];
+    });
+  } catch {
+    return [];
+  }
 }
 
 /** The person's library in this browser, and the editor's own store beside it. */
@@ -118,20 +149,41 @@ export const libraryStore: EditStore = {
   // Both names of each: the one it is shown under, and its bundle's own where the person has renamed it.
   libraryNames: async () => (await getCachedApps()).flatMap((app) => (app.ownName !== undefined ? [app.name, app.ownName] : [app.name])),
   renameApp: async (origin, name) => (await renameCachedApp(origin, name))?.ownName,
-  saveCopy: async ({ bytes, name, version, description, icon, requested, allowed, declaration, from, remixOf }) => {
-    const record = await cacheApp(bytes, { name, version, description, remixOf }, icon, undefined, requested);
-    if (!record?.origin) return null;
-    // What the person allowed the app, their copy of it is allowed too: it
-    // asks for the same things, and it is theirs. What a later edit adds is
-    // asked for like anything new.
-    if (allowed && requested.length > 0) await recordPermissionGrant(record.origin, grantRecord(requested), declaration);
-    // Their records in it come along. Where the app stood with sync does not:
-    // the room it was in is the published app's, with other people in it, and
-    // what it had queued to send is not the copy's to send.
-    const carried = copyAppData(from, record.origin);
-    if (!carried.ok) console.warn('[SoftN Web] Your copy starts without the data the app had saved:', carried.error);
-    forgetSyncNotes(record.origin);
-    return record.origin;
+  saveCopy: async ({ bytes, name, version, description, icon, requested, allowed, declaration, from, start, files, signal, remixOf }) => {
+    const origin = await computeAppOrigin(bytes);
+    let saved = false;
+    const save = async (): Promise<void> => {
+      const record = await cacheApp(bytes, { name, version, description, remixOf }, icon, undefined, requested);
+      if (record?.origin !== origin) throw new Error('It could not be saved in this browser.');
+      saved = true;
+      // What the person allowed the app, their copy of it is allowed too: it
+      // asks for the same things, and it is theirs. What a later edit adds is
+      // asked for like anything new.
+      if (allowed && requested.length > 0) await recordPermissionGrant(origin, grantRecord(requested), declaration);
+    };
+    if (start === 'mine') {
+      // What they saved in it comes along: all of it, its databases with it, and before the copy
+      // is in the library, so that no copy there has a part of it and looks as if that were all.
+      // Where the app stood with sync does not, nor who they were signed in as: the room it was
+      // in is the published app's, with other people in it (../lib/carryData).
+      const carried = await carryData(from, origin, { policy: 'copy', signal, commit: save });
+      if (carried.ok) return { origin, leftBehind: carried.leftBehind };
+      if (carried.code === 'NOT_SAVED') return null;
+      throw new DataStays(carried.error);
+    }
+    const samples = samplesOf(files);
+    try {
+      // Marked as added, a bundle's records are not added again (core's seedXDBBundleData).
+      for (const { collection, records } of start === 'nothing' ? samples : []) {
+        localStorage.setItem(`xdb:${origin}::seeded:${collection}`, JSON.stringify(records.map(({ id }) => id)));
+      }
+      await save();
+    } catch {
+      await removeAppDataAsync(origin);
+      return null;
+    }
+    if (start === 'samples') for (const data of samples) seedXDBBundleData(getXDB(origin), data);
+    return saved ? { origin, leftBehind: [] } : null;
   },
 };
 
@@ -358,6 +410,9 @@ export class EditSession {
   version = 0;
   /** The name of the copy this session made of someone else's app, once it has. */
   copied: string | null = null;
+  /** What such a copy is to start with. */
+  copyStart: CopyStart = 'mine';
+  private copying: AbortController | null = null;
 
   private base = new Map<string, string>();
   private good = new Map<string, string>();
@@ -801,7 +856,7 @@ export class EditSession {
       }
       return;
     }
-    let copy: { name: string; asks: boolean } | null = null;
+    let copy: { name: string; asks: boolean; leftBehind: string[] } | null = null;
     if (tab.mine === false) {
       copy = await this.makeCopy(tab);
       if (copy === null) return;
@@ -824,8 +879,9 @@ export class EditSession {
     }
     // The copy started as it took the change: that it started is not news beside what it is.
     const made = `This makes your own copy, “${copy.name}”, in your library.`;
+    const stayed = copy.leftBehind.length > 0 ? ` Your data came along, but not ${copy.leftBehind.join(' or ')}.` : '';
     const asked = copy.asks ? ' It asks before it uses what the app was allowed: your copy syncs as itself, not as the app it was made from.' : '';
-    this.say(status.kind === 'ok' ? { kind: 'ok', text: `${made} It is running as your copy, with your change.${asked}` } : { ...status, text: `${made} ${status.text}` });
+    this.say(status.kind === 'ok' ? { kind: 'ok', text: `${made} It is running as your copy, with your change.${stayed}${asked}` } : { ...status, text: `${made} ${status.text}` });
   }
 
   /** Hand `next` to the running app, and say what became of it. */
@@ -1110,7 +1166,7 @@ export class EditSession {
    * for the change before this resolves with the copy's name. Null when no
    * copy could be made; nothing is changed then.
    */
-  private async makeCopy(tab: OpenTab): Promise<{ name: string; asks: boolean } | null> {
+  private async makeCopy(tab: OpenTab): Promise<{ name: string; asks: boolean; leftBehind: string[] } | null> {
     this.say({ kind: 'busy', text: 'Making your own copy…' });
     const origin = tab.appId;
     const bundle = tab.bundleData;
@@ -1148,19 +1204,37 @@ export class EditSession {
     // so it is opened as any app is, and asks.
     const allowed = !tab.consent;
     const asks = allowed && requested.includes('sync');
-    const copy = await this.store.saveCopy({
-      bytes,
-      name,
-      version: typeof manifest.version === 'string' ? manifest.version : '',
-      description: typeof manifest.description === 'string' ? manifest.description : undefined,
-      icon: tab.icon,
-      requested,
-      allowed: allowed && !asks,
-      declaration: declarationKey(declared),
-      from: origin,
-      remixOf: creditOf(tab),
-    });
-    if (copy === null) return this.refuseCopy();
+    const copying = (this.copying = new AbortController());
+    let made: Awaited<ReturnType<EditStore['saveCopy']>>;
+    try {
+      this.changed();
+      made = await this.store.saveCopy({
+        bytes,
+        name,
+        version: typeof manifest.version === 'string' ? manifest.version : '',
+        description: typeof manifest.description === 'string' ? manifest.description : undefined,
+        icon: tab.icon,
+        requested,
+        allowed: allowed && !asks,
+        declaration: declarationKey(declared),
+        from: origin,
+        start: this.copyStart,
+        files: base,
+        signal: copying.signal,
+        remixOf: creditOf(tab),
+      });
+    } catch (problem) {
+      if (!(problem instanceof DataStays)) return this.refuseCopy();
+      // Never made as if it had everything: the person says whether it is made without.
+      this.say(copying.signal.aborted
+        ? { kind: 'held', text: 'Stopped. No copy was made, and nothing was changed.', choose: 'copy' }
+        : { kind: 'held', text: `Your data could not come into your own copy, so none was made. ${sentence(problem.message)}`, choose: 'copy' });
+      return null;
+    } finally {
+      this.copying = null;
+    }
+    if (made === null) return this.refuseCopy();
+    const { origin: copy, leftBehind } = made;
 
     // The manifest's new name is the only thing the copy says differently.
     // What the person typed in that file keeps their words otherwise, and a
@@ -1225,7 +1299,30 @@ export class EditSession {
     }
     // The copy is handed the change once it is up.
     for (let waited = 0; waited < 20_000 && live.shown === null && !this.closed && this.tab(); waited += 25) await wait(25);
-    return { name, asks };
+    return { name, asks, leftBehind };
+  }
+
+  /** Whether a copy is being made that can still be called off, and calling it off. */
+  get makingCopy(): boolean {
+    return this.copying !== null;
+  }
+  stopCopy(): void {
+    this.copying?.abort();
+  }
+  /** What the person's own copy is to start with. After one that was not made, it is made so now. */
+  startCopyWith(start: CopyStart): void {
+    this.copyStart = start;
+    const waiting = this.status.choose === 'copy';
+    this.changed();
+    if (waiting) void this.flush();
+  }
+  /** What there is for a copy to start with: what the person saved in the app, in words ('' for nothing), and whether it comes with records. */
+  async copyStarts(): Promise<{ mine: string; leftBehind: string[]; samples: boolean }> {
+    const origin = this.tab()?.appId;
+    const samples = samplesOf(this.base).length > 0;
+    if (!origin) return { mine: '', leftBehind: [], samples };
+    const found = await inventoryOf(origin, 'copy');
+    return { mine: describeInventory(found), leftBehind: found.leftBehind, samples };
   }
 
   private refuseCopy(): null {

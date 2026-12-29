@@ -180,6 +180,19 @@ describe('runtime frame controls', () => {
     expect(rule![1]).toMatch(/text-decoration: none/);
   });
 
+  it('offers the version the app went on from, and names it', () => {
+    const run = vi.fn();
+    const back = () => [...container.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((item) => item.textContent?.startsWith('Go back to version'));
+    act(() => root.render(<FrameBar {...props} />));
+    act(() => menuButton().click());
+    expect(back()).toBeUndefined();
+    act(() => root.render(<FrameBar {...props} goBack={{ version: '1.0.0', run }} />));
+    expect(back()?.textContent).toBe('Go back to version 1.0.0With your data as it was before the update');
+    act(() => back()!.click());
+    expect(run).toHaveBeenCalledWith('one');
+    expect(container.querySelector('[role="menu"]')).toBeNull();
+  });
+
   it('says of an app the directory does not have only that publishing it gives it a link', () => {
     const onPublish = vi.fn();
     act(() => root.render(<FrameBar {...props} tab={{ id: 'x', name: 'Linked' }} onPublish={onPublish} />));

@@ -46,5 +46,7 @@ export { LoadProgress, FEATURE_LABELS } from './LoadProgress';
 export type { LoadProgressProps } from './LoadProgress';
 export * from './containerBundle';
 export { containerRuntimeUrl, hostedContainerOptions } from './containerHost';
+export { DatabaseNotice, useDatabaseSaves } from './DatabaseNotice';
+export type { DatabaseAccess, DatabaseNoticeProps, DatabaseSaves } from './DatabaseNotice';
 export { WebContainerView } from './WebContainerView';
 export type { WebContainerViewProps } from './WebContainerView';

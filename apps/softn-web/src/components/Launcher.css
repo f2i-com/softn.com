@@ -353,6 +353,7 @@
   margin-bottom: 0.4375rem;
 }
 .softn-launcher-chips { display: flex; flex-wrap: wrap; gap: 0.375rem; }
+.softn-launcher-went-on { margin: 0.4375rem 0 0; font-size: 0.75rem; color: var(--dim); }
 .softn-launcher-chip {
   display: inline-flex;
   align-items: stretch;

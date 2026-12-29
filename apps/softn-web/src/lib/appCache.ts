@@ -34,9 +34,6 @@ export type { AppDataStore, AppStorageBackup, DataTransferResult } from './appCa
 export {
   appDataStores,
   captureAppStorageBackup,
-  copyAppData,
-  copyContainerIndexedDb,
-  forgetSyncNotes,
   hasContainerIndexedDbData,
   hasStoredData,
   hasStoredDataAsync,
@@ -72,7 +69,7 @@ export {
   getCachedApps,
   groupByApp,
   isDirectorySlug,
-  noteStartedAfresh,
+  noteVersion,
   recordPermissionGrant,
   removeCachedApp,
   renameCachedApp,

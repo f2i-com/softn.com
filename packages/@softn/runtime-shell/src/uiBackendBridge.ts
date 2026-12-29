@@ -16,7 +16,10 @@ import type {
   DatabaseConfig,
   LocalBackendTransport,
 } from '@softn/container/backend';
+import type { SqlitePersistenceStatus } from '@softn/container';
+import { backendRoutes, isBackendPath } from './backendRoutes';
 import { hostedContainerOptions } from './containerHost';
+import type { DatabaseAccess } from './DatabaseNotice';
 
 export interface UiBackendManifest {
   backend?: BackendConfig;
@@ -44,6 +47,12 @@ export interface UiBackendBridgeOptions {
   /** Worker vs inline isolation; defaults to `'worker'` in browsers. */
   isolation?: 'worker' | 'inline';
   onConsole?: (level: 'log' | 'info' | 'warn' | 'error', text: string) => void;
+  /** How each save of its databases ends, of the backend that runs now. */
+  onPersistenceChange?: (status: SqlitePersistenceStatus) => void;
+  /** Its databases, once the backend has started; null when it is stopped. */
+  onDatabases?: (databases: DatabaseAccess | null) => void;
+  /** The backend did not start, and why: a database it could not change to this version's layout, say. The app itself runs on. */
+  onStartFailed?: (why: string) => void;
 }
 
 export interface UiBackendBridge {
@@ -120,11 +129,7 @@ export function createUiBackendBridge(options: UiBackendBridgeOptions): UiBacken
 
   // Quick pre-check before starting the backend worker so unrelated external HTTPS calls
   // (like `https://api.github.com/...`) don't boot the PHP/JS/SQLite worker unnecessarily.
-  const routes = Array.isArray(backend.routes) && backend.routes.length > 0
-    ? backend.routes.filter((r): r is string => typeof r === 'string' && r.trim().length > 0)
-    : (backend.mode ?? (backend.runtime === 'php' ? 'ssr' : 'api')) === 'ssr'
-      ? ['/']
-      : ['/api/', '/ws'];
+  const routes = backendRoutes(backend);
   const interceptOrigins = new Set(
     (Array.isArray(backend.interceptOrigins) ? backend.interceptOrigins : [])
       .filter((o): o is string => typeof o === 'string')
@@ -150,13 +155,7 @@ export function createUiBackendBridge(options: UiBackendBridgeOptions): UiBacken
         return false;
       }
     }
-    const cleanPath = trimmed.startsWith('/') ? trimmed : `/${trimmed}`;
-    return routes.some((prefix) => {
-      if (prefix === '/') return true;
-      const norm = prefix.startsWith('/') ? prefix : `/${prefix}`;
-      const bare = norm.endsWith('/') ? norm.slice(0, -1) : norm;
-      return cleanPath === bare || cleanPath.startsWith(`${bare}/`) || cleanPath.startsWith(`${bare}?`);
-    });
+    return isBackendPath(routes, trimmed);
   }
 
   async function ensureTransport() {
@@ -228,6 +227,9 @@ export function createUiBackendBridge(options: UiBackendBridgeOptions): UiBacken
         isolation: options.isolation ?? 'worker',
         engineModule,
         onConsole: options.onConsole,
+        onPersistenceChange: (status) => {
+          if (!disposed && gen === generation) options.onPersistenceChange?.(status);
+        },
       });
       if (disposed || gen !== generation) {
         transport.dispose();
@@ -249,6 +251,13 @@ export function createUiBackendBridge(options: UiBackendBridgeOptions): UiBacken
         if (liveTransport === transport) liveTransport = null;
         throw new Error('Backend bridge was disposed while starting.');
       }
+      options.onDatabases?.({
+        flush: () => transport.flushAndAck(),
+        saveAll: () => transport.saveAll(),
+        export: (dbKey) => transport.exportDatabase(dbKey),
+        versions: transport.databaseVersions,
+        diagnostics: container.containerDiagnostics({ pageEngine: null, backend: backend.runtime }, transport),
+      });
       return {
         transport,
         match: container.matchBackendTarget,
@@ -260,8 +269,9 @@ export function createUiBackendBridge(options: UiBackendBridgeOptions): UiBacken
     // Only this start is forgotten when it fails. A start the bridge was
     // disposed during fails after a newer one has begun, and forgetting that
     // one started a third: two backends ran, and the second was never stopped.
-    starting.catch(() => {
+    starting.catch((error) => {
       if (transportPromise === starting) transportPromise = null;
+      if (!disposed && gen === generation) options.onStartFailed?.(error instanceof Error ? error.message : String(error));
     });
     return starting;
   }
@@ -336,6 +346,7 @@ export function createUiBackendBridge(options: UiBackendBridgeOptions): UiBacken
     dispose() {
       disposed = true;
       generation++;
+      if (liveTransport) options.onDatabases?.(null);
       liveTransport?.dispose();
       liveTransport = null;
       transportPromise = null;

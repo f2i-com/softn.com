@@ -9,18 +9,11 @@
  * app from the directory asks before it starts (openBundle, components/ContinueFrom).
  */
 
-import { carryAppSync } from '@softn/core/web-host';
-import {
-  captureAppStorageBackup,
-  copyAppData,
-  copyContainerIndexedDb,
-  hasContainerIndexedDbData,
-  holdsNothingOfItsOwn,
-  removeAppDataAsync,
-  restoreAppStorageBackup,
-  type CachedApp,
-  type DataTransferResult,
-} from './appCache';
+import { hasContainerIndexedDbData, holdsNothingOfItsOwn, type CachedApp } from './appCache';
+
+// The bringing itself is loaded when somebody is asked about it: most opens are not an update.
+type Bringing = typeof import('./bringData');
+const bringing = (): Promise<Bringing> => import('./bringData');
 
 const holdsData = async (origin: string): Promise<boolean> =>
   !holdsNothingOfItsOwn(origin) || (await hasContainerIndexedDbData(origin));
@@ -41,27 +34,9 @@ export async function buildToContinueFrom(apps: readonly CachedApp[], app: Cache
   return null;
 }
 
-/**
- * Copy what one build saved into another, in place of what the other holds (its bundle's sample
- * records). Whole or not at all: where any of it cannot be copied, the other is as it was. The
- * earlier build keeps its own, to go back to if the update turns out wrong.
- */
-export async function bringDataForward(from: string, to: string): Promise<DataTransferResult> {
-  const backup = await captureAppStorageBackup(to);
-  await removeAppDataAsync(to);
-  const result = copyAppData(from, to);
-  if (result.ok) {
-    // A web container's databases, which are not in localStorage.
-    try {
-      await copyContainerIndexedDb(from, to);
-    } catch (err) {
-      result.ok = false;
-      result.error = `Its databases could not be copied (${err instanceof Error ? err.message : String(err)}).`;
-      await removeAppDataAsync(to);
-    }
-  }
-  if (!result.ok) await restoreAppStorageBackup(backup);
-  // And the room it was in, so the update goes back to it as the older build did.
-  else void carryAppSync(from, to, { move: false });
-  return result;
-}
+export const bringDataForward = async (...of: Parameters<Bringing['bringDataForward']>): ReturnType<Bringing['bringDataForward']> => (await bringing()).bringDataForward(...of);
+export const whatWouldCome = async (...of: Parameters<Bringing['whatWouldCome']>): ReturnType<Bringing['whatWouldCome']> => (await bringing()).whatWouldCome(...of);
+
+/** The version this one went on from, while it is still in the library. */
+export const wentOnFrom = (apps: readonly CachedApp[], app: CachedApp | null | undefined): CachedApp | undefined =>
+  app?.continuedFrom && apps.find(({ origin }) => origin === app.continuedFrom?.origin);

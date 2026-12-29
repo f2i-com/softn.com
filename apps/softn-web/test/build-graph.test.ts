@@ -263,8 +263,13 @@ describe.skipIf(!built)('softn-web build graph', () => {
       expect(editor.includes(only), `the editor's chunks have no "${only}"`).toBe(true);
     }
     // Nothing the pane needs beyond what the runtime starts with is precached
-    // either: a chunk it split off another's would be, under a name of no one's.
-    for (const file of paneClosure) expect(precached.has(file), `${file}, which only the editor needs, is precached`).toBe(false);
+    // either: a chunk it split off another's would be, under a name of no one's. What copies an
+    // app's data is not the editor's alone: an update opened without a network goes on with it.
+    const copying = Object.keys(manifest).find((key) => /\/carryData-[^/]+\.js$/.test(manifest[key].file))!;
+    expect(closure.has(copying), 'the copying of data is in the entry closure').toBe(false);
+    const copyingToo = [...staticClosure(manifest, [copying]).values()].map((chunk) => chunk.file);
+    for (const file of copyingToo) expect(precached.has(file), `an update cannot go on with its data offline: ${file}`).toBe(true);
+    for (const file of paneClosure) if (!copyingToo.includes(file)) expect(precached.has(file), `${file}, which only the editor needs, is precached`).toBe(false);
     const editorBytes = paneClosure.reduce((sum, file) => sum + sizeOf(file), 0);
     process.stdout.write(
       `[build-graph] live-edit chunks (on Edit, not precached):\n  ${sizes.join('\n  ')}\n` +

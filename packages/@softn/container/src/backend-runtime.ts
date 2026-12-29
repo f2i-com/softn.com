@@ -16,7 +16,9 @@
 import { base64ToBytes, bytesToBase64, isBackendPrivatePath, mimeTypeFor } from './archive';
 import { parseCookieHeader, statusTextFor } from './backend-transport';
 import type { KeptDatabaseMeta } from './database-identity';
+import { EngineTraceRecorder, type EngineTrace } from './diagnostics';
 import { evaluateHtaccessChain, parseHtaccess, type HtaccessVfsProbe, type ParsedHtaccess } from './htaccess';
+import { latin1Packed, phpText } from './php-text';
 import {
   loadXdbWasm,
   XdbSqlManager,
@@ -50,6 +52,8 @@ export type HostToBackendMsg =
       backend?: BackendConfig;
       databases?: DatabaseConfig[];
       seedOnly?: boolean;
+      /** The page digests the images it is handed (`XdbSqlManagerOptions.hostDigests`). */
+      hostDigests?: boolean;
       textFiles: Record<string, string>;
       binaryFiles: Record<string, Uint8Array>;
       initialPersistedDbs?: Record<string, Uint8Array>;
@@ -122,6 +126,8 @@ export type HostToBackendMsg =
       look?: boolean;
     }
   | { type: 'flush' }
+  /** Whether each request is to be told of (`diagnostics.ts`). */
+  | { type: 'trace'; on: boolean }
   | { type: 'dispose' };
 
 /** What the worker did for a save that was asked for (`flush-ack`). The images are on their way, not kept yet. */
@@ -163,7 +169,11 @@ export type BackendToHostMsg =
   | { type: 'sqlite-remove'; dbKey: string }
   | { type: 'php-overlay-persist'; overlayJson: string }
   | { type: 'rust-overlay-persist'; overlayJson: string }
+  /** The files the app wrote are too large to keep: what was kept of them before stays. */
+  | { type: 'overlay-not-kept'; overlay: 'php-overlay' | 'rust-overlay' }
   | { type: 'console'; level: 'log' | 'info' | 'warn' | 'error'; text: string }
+  /** Ahead of the request's `response`. */
+  | { type: 'request-trace'; reqId: number; trace: EngineTrace }
   | { type: 'disposed' }
   | { type: 'error'; message: string };
 
@@ -520,24 +530,6 @@ function encodeUtf8(text: string): Uint8Array {
   return UTF8_ENCODER.encode(text);
 }
 
-/**
- * Bytes as zipp-php takes the text of a request: one character per byte (0x00..0xFF), which
- * `json_decode()` and `mb_*()` read back as UTF-8.
- */
-function latin1Packed(bytes: Uint8Array): string {
-  const parts: string[] = [];
-  for (let i = 0; i < bytes.byteLength; i += 8192) {
-    parts.push(String.fromCharCode(...bytes.subarray(i, i + 8192)));
-  }
-  return parts.join('');
-}
-
-/** Text for zipp-php as its UTF-8 bytes (ASCII as it is). */
-function phpText(text: string): string {
-  // eslint-disable-next-line no-control-regex
-  return /[^\u0000-\u007f]/.test(text) ? latin1Packed(UTF8_ENCODER.encode(text)) : text;
-}
-
 const MAX_RESPONSE_HEADERS = 128;
 const MAX_RESPONSE_HEADER_BYTES = 8192;
 const HEADER_NAME_RE = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
@@ -679,9 +671,29 @@ export class BackendWorkerSession {
   /** The Rust backend's open WebSockets, closed when its engine is started again. */
   private readonly rustWsIds = new Set<string>();
   private disposed = false;
+  private tracing = false;
+  /** Of the request that is being answered. Each is, from start to end, in one turn: every statement run meanwhile is its own. */
+  private recorder: EngineTraceRecorder | null = null;
 
   constructor(postToHost: (msg: BackendToHostMsg) => void) {
-    this.postToHost = postToHost;
+    this.postToHost = (msg) => {
+      if (msg.type === 'response') this.endTrace(msg.reqId);
+      postToHost(msg);
+    };
+  }
+
+  private beginTrace(): void {
+    if (!this.tracing || !this.sqlManager) return;
+    const recorder = new EngineTraceRecorder();
+    this.recorder = recorder;
+    this.sqlManager.observe = (...statement) => recorder.statement(...statement);
+  }
+
+  private endTrace(reqId: number): void {
+    if (!this.recorder) return;
+    this.postToHost({ type: 'request-trace', reqId, trace: this.recorder.end() });
+    this.recorder = null;
+    if (this.sqlManager) this.sqlManager.observe = null;
   }
 
   private scheduleSqlFlush(): void {
@@ -715,6 +727,7 @@ export class BackendWorkerSession {
     if (length <= MAX_OVERLAY_TOTAL_BYTES) return false;
     if (!this.overlayTooLarge) {
       this.overlayTooLarge = true;
+      this.postToHost({ type: 'overlay-not-kept', overlay: this.phpApp ? 'php-overlay' : 'rust-overlay' });
       this.postToHost({
         type: 'console',
         level: 'warn',
@@ -736,7 +749,11 @@ export class BackendWorkerSession {
       case 'init':
         await this.init(msg);
         return;
+      case 'trace':
+        this.tracing = msg.on;
+        return;
       case 'fetch':
+        this.beginTrace();
         await this.handleFetch(msg);
         return;
       case 'ws-open':
@@ -886,6 +903,8 @@ export class BackendWorkerSession {
       this.sqlManager = new XdbSqlManager({
         bindings: xdbBindings,
         seedOnly: msg.seedOnly,
+        phpStrings: this.backend?.runtime === 'php',
+        hostDigests: msg.hostDigests,
         databases: msg.databases,
         textFiles: this.textFiles,
         binaryFiles: this.binaryFiles,
@@ -1976,6 +1995,8 @@ export class BackendWorkerSession {
   private handleFlushAck(msg: Extract<HostToBackendMsg, { type: 'flush-ack' }>, flushedKeys = new Set<string>(), waitedMs = 0): void {
     if (this.disposed) return;
     const target = msg.handleId ?? msg.dbKey;
+    // All it has: the files it wrote with it, posted before the answer is.
+    if (target === undefined) this.persistRustOverlayIfChanged();
     try {
       if (!this.sqlManager && target !== undefined) throw new Error(`There is no SQLite database "${target}" to save`);
       const outcome = this.sqlManager?.flush(target) ?? { dbKey: null, kept: true, flushed: [], failures: [] };

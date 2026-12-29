@@ -505,7 +505,13 @@ export function importAppData(
  * Full async import replacing both localStorage and v2 container IndexedDB (SQLite, IDB, session)
  * atomically with rollback via `captureAppStorageBackup` if any write fails.
  */
-export async function importAppDataAsync(
+export async function importAppDataAsync(...of: Parameters<typeof importAll>): Promise<DataTransferResult> {
+  // Not under a copy of the app that is answering another one just now.
+  const { undisturbed } = await import('../connections/hold');
+  return undisturbed([of[1].origin], () => importAll(...of));
+}
+
+async function importAll(
   snapshot: AppDataSnapshot,
   app: Pick<CachedApp, 'origin'>,
   options: { allowDifferentApp?: boolean } = {}

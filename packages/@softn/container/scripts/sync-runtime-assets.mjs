@@ -20,6 +20,7 @@ import {
   ensureReleaseEngine,
   releaseOptions,
 } from '../../core/scripts/fetch-zipp-release.mjs';
+import { XDB_REPOSITORY, XDB_SOURCE_FILE, readSums, xdbPin, xdbSource } from './xdb-release.mjs';
 
 function minifyEsmGlue(source, label) {
   try {
@@ -377,22 +378,10 @@ if (stagedRust) {
 // Embedded XDB SQLite WASM (`xdb-wasm.wasm`, `xdb-wasm.wasm.br`, `xdb-wasm.glue.js`):
 // Fetch SHA256SUMS-verified release assets from f2i-com/xdb.org (cached in .xdb-release/<tag>/),
 // with explicit local override via XDB_WASM_DIR/XDB_REPO (or SOFTN_ALLOW_LOCAL_FALLBACK=1 outside CI).
-const XDB_REPOSITORY = 'https://github.com/f2i-com/xdb.org';
+// Which release, and the checksum its list must have: xdb-release.mjs.
 const XDB_API = XDB_REPOSITORY.replace('https://github.com/', 'https://api.github.com/repos/');
-const DEFAULT_XDB_RELEASE = 'v0.1.8';
-const DEFAULT_XDB_SUMS_SHA256 = '25db8d5d18ff621239544289a03a329688616a9bb7d7d184d4f59e0ce309dbc2';
-const XDB_RELEASE_TAG = process.env.XDB_RELEASE || DEFAULT_XDB_RELEASE;
-if (!/^v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(XDB_RELEASE_TAG)) {
-  throw new Error(`Invalid XDB_RELEASE tag "${XDB_RELEASE_TAG}"`);
-}
-if (XDB_RELEASE_TAG !== DEFAULT_XDB_RELEASE && !process.env.XDB_SUMS_SHA256) {
-  throw new Error(`XDB_RELEASE=${XDB_RELEASE_TAG} requires explicit XDB_SUMS_SHA256`);
-}
-const XDB_VERSION = XDB_RELEASE_TAG.replace(/^v/, '');
-const XDB_SUMS_SHA256 = (process.env.XDB_SUMS_SHA256 || DEFAULT_XDB_SUMS_SHA256).toLowerCase();
-if (!/^[0-9a-f]{64}$/.test(XDB_SUMS_SHA256)) {
-  throw new Error(`Invalid XDB_SUMS_SHA256 "${XDB_SUMS_SHA256}"`);
-}
+const XDB_PIN = xdbPin();
+const { release: XDB_RELEASE_TAG, version: XDB_VERSION, sumsSha256: XDB_SUMS_SHA256 } = XDB_PIN;
 const xdbCacheDir = path.join(REPO_ROOT, '.xdb-release', XDB_RELEASE_TAG);
 
 async function fetchXdbReleaseAssets() {
@@ -436,11 +425,7 @@ async function fetchXdbReleaseAssets() {
       }
       writeFileAtomic(sumsCache, sumsBytes);
     }
-    const xdbSums = new Map();
-    for (const line of sumsBytes.toString('utf8').split(/\r?\n/)) {
-      const m = /^([0-9a-f]{64})\s+\*?(\S+)\s*$/.exec(line.trim());
-      if (m) xdbSums.set(m[2], m[1]);
-    }
+    const xdbSums = readSums(sumsBytes);
     const resolveXdb = async (assetName) => {
       const expected = xdbSums.get(assetName);
       if (!expected) return null;
@@ -458,7 +443,7 @@ async function fetchXdbReleaseAssets() {
     const wasm = await resolveXdb(`xdb-${XDB_VERSION}-wasm.wasm`);
     const br = await resolveXdb(`xdb-${XDB_VERSION}-wasm.wasm.br`);
     const glue = await resolveXdb(`xdb-${XDB_VERSION}-wasm.js`);
-    return { wasm, br, glue };
+    return { wasm, br, glue, sums: xdbSums };
   } catch (err) {
     if (err instanceof IntegrityError) throw err;
     console.warn(`[container] Could not fetch XDB ${XDB_RELEASE_TAG} release assets: ${err.message}`);
@@ -493,8 +478,18 @@ if (stagedXdb && xdbGlueSrc && fs.existsSync(xdbGlueSrc)) {
   const minified = minifyEsmGlue(fs.readFileSync(xdbGlueSrc, 'utf8'), 'xdb-wasm.glue.js');
   fs.writeFileSync(dest, minified, 'utf8');
   console.log(`[container] Staged xdb-wasm.glue.js (${(minified.length / 1024).toFixed(1)} KB minified)`);
+  // What was staged, for the archives and the release that carry it.
+  const source = xdbSource({
+    pin: XDB_PIN,
+    sums: xdbFromRelease ? xdbRelease.sums : null,
+    wasm: fs.readFileSync(stagedXdb),
+    releaseGlue: fs.readFileSync(xdbGlueSrc),
+    glue: fs.readFileSync(dest),
+  });
+  writeFileAtomic(XDB_SOURCE_FILE, JSON.stringify(source, null, 2) + '\n');
 } else {
   cleanTierFiles('xdb-wasm');
+  fs.rmSync(XDB_SOURCE_FILE, { force: true });
 }
 
 // Stage externally hosted vendor libraries (`/runtime/vendor/three.js` + `/runtime/vendor/gltf-loader.js`)

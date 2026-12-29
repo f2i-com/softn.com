@@ -614,6 +614,12 @@ export function Launcher({
                               </span>
                             ))}
                           </div>
+                          {app.continuedFrom && (
+                            <p className="softn-launcher-went-on">
+                              Version {app.version} went on with the data of version {app.continuedFrom.version} on{' '}
+                              {new Date(app.continuedFrom.at).toLocaleDateString(undefined, { dateStyle: 'medium' })}. The earlier version keeps its own.
+                            </p>
+                          )}
 
                           {/* Carrying records forward is the one thing rollback
                               cannot do for you, and the runtime will not do it

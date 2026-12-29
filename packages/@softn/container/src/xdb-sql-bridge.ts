@@ -18,6 +18,7 @@
 
 import { sha256 } from '@softn/bundle-format/sha256';
 import { DatabaseNames, normalizeDbKey, type KeptDatabaseMeta } from './database-identity';
+import { answerForPhp, paramsFromPhp, sqlFromPhp, unpackedImage } from './php-text';
 import {
   bytesToHex,
   normalizeSqlParamsJson,
@@ -76,8 +77,10 @@ export interface XdbBudgetHooks {
 
 export interface XdbPersistMeta {
   revision: number;
+  /** Empty when it is for the host to make (`hostDigests`). */
   checksum: string;
   schemaVersion: number;
+  phpText?: 'utf-8';
 }
 
 export { normalizeDbKey };
@@ -101,6 +104,10 @@ export interface XdbSqlManagerOptions {
   /** No persisted or bundled images and no snapshots sent to the host.
    * SQL/JSON seeds and migrations still run on fresh, named databases. */
   seedOnly?: boolean;
+  /** The app's statements come from ZIPP's PHP, whose strings are bytes (`php-text.ts`). */
+  phpStrings?: boolean;
+  /** Whoever keeps the images digests them: the worker's own SHA-256 is most of what a save costs it. */
+  hostDigests?: boolean;
   /** Declared databases from `manifest.json` or auto-discovered from the archive. */
   databases?: readonly DatabaseConfig[];
   /** Bundled archive text files (for `.sql` / `.json` seed files). */
@@ -792,6 +799,10 @@ interface ManagedDb {
   schemaVersion: number;
   lastChecksum?: string;
   migrationStatus?: SqlMigrationStatus;
+  /** Text in it is text, also what PHP wrote. */
+  phpText?: 'utf-8';
+  /** An older SoftN's PHP wrote it, and it could not be changed: PHP reads and writes it as it did. */
+  packed?: boolean;
 }
 
 interface WorkspaceState {
@@ -820,6 +831,8 @@ const MAX_OPEN_HANDLES = 64;
 export class XdbSqlManager {
   private readonly bindings: LoadedXdbBindings;
   private readonly seedOnly: boolean;
+  private readonly phpStrings: boolean;
+  private readonly hostDigests: boolean;
   private readonly names: DatabaseNames;
   private readonly textFiles: Readonly<Record<string, string>>;
   private readonly binaryFiles: Readonly<Record<string, Uint8Array>>;
@@ -851,6 +864,8 @@ export class XdbSqlManager {
   private readonly sharedHandleByKey = new Map<string, number>();
   /** Each persistent database as last saved, with its connection's settings (`reviveIfSpent`). */
   private readonly savedImages = new Map<string, { bytes: Uint8Array | null; settings: string[] }>();
+  /** Told of each statement the app's backend runs, while somebody looks (`diagnostics.ts`). */
+  observe: ((dbKey: string, sql: string, ms: number, answer: unknown, changed: boolean) => void) | null = null;
   private ephemeralCount = 0;
   private nextHandleId = 1;
   private nextWorkspaceSeq = 1;
@@ -859,6 +874,8 @@ export class XdbSqlManager {
   constructor(options: XdbSqlManagerOptions) {
     this.bindings = options.bindings;
     this.seedOnly = options.seedOnly === true;
+    this.phpStrings = options.phpStrings === true;
+    this.hostDigests = options.hostDigests === true;
     this.textFiles = options.textFiles ?? {};
     this.binaryFiles = options.binaryFiles ?? {};
     this.initialPersistedDbs = this.seedOnly ? {} : { ...options.initialPersistedDbs };
@@ -1218,6 +1235,18 @@ export class XdbSqlManager {
     }
   }
 
+  /** An image an older SoftN's PHP wrote, with its text as text; null when nothing in it is to change. */
+  private unpackedImage(image: Uint8Array, wal: Uint8Array | null, journal: Uint8Array | null): Uint8Array | null {
+    // One of its own, without the ceilings on an app's statements: it is thrown away whatever happens.
+    const conn = new this.bindings.WasmConnection(image, wal, journal, 4096, 0n, this.maxMemory, 0n);
+    try {
+      return unpackedImage(conn);
+    } finally {
+      try { conn.close(); } catch { /* ignore */ }
+      try { conn.free(); } catch { /* ignore */ }
+    }
+  }
+
   private createConnection(dbKey: string, ephemeral: boolean): ManagedDb {
     if (ephemeral && this.ephemeralCount >= MAX_EPHEMERAL_DBS) {
       throw new Error(`Too many ephemeral in-memory SQLite databases open (max ${MAX_EPHEMERAL_DBS})`);
@@ -1250,6 +1279,24 @@ export class XdbSqlManager {
         walBytes = this.findArchiveBytes(`${dbPath}-wal`) ?? this.findArchiveBytes(`${dbKey}-wal`);
         journalBytes = this.findArchiveBytes(`${dbPath}-journal`) ?? this.findArchiveBytes(`${dbKey}-journal`);
       }
+    }
+
+    let phpText = persistedMeta?.phpText;
+    let mended = false;
+    let packed = false;
+    if (this.phpStrings && !ephemeral) {
+      if (initialBytes && phpText === undefined) {
+        try {
+          const image = this.unpackedImage(initialBytes, walBytes, journalBytes);
+          if (image) {
+            [initialBytes, walBytes, journalBytes, mended] = [image, null, null, true];
+          }
+        } catch (err) {
+          packed = true;
+          console.warn(`[SoftN] The accented letters PHP saved in "${dbKey}" stay as an older version wrote them: ${err instanceof Error ? err.message : String(err)}`);
+        }
+      }
+      if (!packed) phpText = 'utf-8';
     }
 
     const connSteps = ephemeral ? EPHEMERAL_MAX_STEPS : this.maxSteps;
@@ -1320,6 +1367,8 @@ export class XdbSqlManager {
             schemaVersion: failedStatus?.currentVersion ?? (schemaVersion || 1),
             lastChecksum: persistedMeta?.checksum,
             migrationStatus: failedStatus,
+            phpText,
+            packed,
           };
           this.byKey.set(dbKey, recovered);
         }
@@ -1334,13 +1383,15 @@ export class XdbSqlManager {
       conn,
       limits,
       persistent: !ephemeral && (cfg?.persist ?? true),
-      dirty: seeded || migrated,
+      dirty: seeded || migrated || mended,
       ephemeral,
       readOnly: false,
       revision: persistedMeta?.revision ?? 0,
       schemaVersion,
       lastChecksum: persistedMeta?.checksum,
       migrationStatus,
+      phpText,
+      packed,
     };
 
     if (ephemeral) {
@@ -2464,6 +2515,8 @@ export class XdbSqlManager {
         readOnly: false,
         revision: 0,
         schemaVersion: srcManaged.schemaVersion,
+        phpText: srcManaged.phpText,
+        packed: srcManaged.packed,
       });
       return { bytes: bytes.byteLength };
     } catch (err) {
@@ -2510,13 +2563,18 @@ export class XdbSqlManager {
     const { revision, lastChecksum, dirty, unsaved } = managed;
     try {
       const bytes = managed.conn.export_bytes();
-      const checksum = sha256HexSync(bytes);
+      const checksum = this.hostDigests ? '' : sha256HexSync(bytes);
       stage = 'settings';
       const small = bytes.byteLength <= MAX_KEPT_IMAGE_BYTES;
       // A copy: the bytes themselves are the host's once they are handed over (the Worker transfers them).
       const image = { bytes: small ? bytes.slice() : null, settings: small ? this.readSettings(managed.conn) : [] };
       stage = 'hand-over';
-      const meta: XdbPersistMeta = { revision: revision + 1, checksum, schemaVersion: managed.schemaVersion };
+      const meta: XdbPersistMeta = {
+        revision: revision + 1,
+        checksum,
+        schemaVersion: managed.schemaVersion,
+        ...(managed.phpText ? { phpText: managed.phpText } : {}),
+      };
       // Before it is handed over: the host may answer that it was not kept while it is.
       Object.assign(managed, { revision: meta.revision, lastChecksum: checksum, dirty: false, unsaved: false });
       this.onPersist?.(managed.key, bytes, meta);
@@ -2546,28 +2604,45 @@ export class XdbSqlManager {
    * so every branch MUST return a plain JS object (never a pre-encoded JSON string!).
    */
   createZippSqlBridge(hooks?: XdbBudgetHooks): { call: (kind: string, args: string[]) => unknown } {
+    const call = (kind: string, args: string[]): unknown => {
+      switch (kind) {
+        case 'sql.open':
+          return this.open(args[0] ?? ':memory:');
+        case 'sql.execute':
+          return this.execute(Number(args[0]), args[1] ?? '', args[2], hooks);
+        case 'sql.query':
+          return this.query(Number(args[0]), args[1] ?? '', args[2], hooks);
+        case 'sql.seed_json':
+          return this.seedJson(Number(args[0]), args[1] ?? '{}', hooks);
+        case 'sql.copy':
+          return this.copy(args[0] ?? '', args[1] ?? '');
+        case 'sql.remove':
+          return this.remove(args[0] ?? '');
+        case 'sql.close':
+          return this.close(Number(args[0]));
+        default:
+          return { error: `unknown sql operation: ${kind}`, code: 1, unique: false };
+      }
+    };
+    const watched = (kind: string, args: string[], managed: ManagedDb | undefined): unknown => {
+      if (!this.observe || !managed) return call(kind, args);
+      const from = performance.now();
+      const changes = Number(managed.conn.total_changes());
+      const answer = call(kind, args);
+      const changed = managed.persistent && Number(managed.conn.total_changes()) !== changes;
+      this.observe(managed.key, kind === 'sql.seed_json' ? 'rows from JSON' : args[1] ?? '', performance.now() - from, answer, changed);
+      return answer;
+    };
     return {
       call: (kindRaw: string, argsRaw: string[]) => {
         const kind = String(kindRaw ?? '');
         const args = Array.isArray(argsRaw) ? argsRaw : [];
-        switch (kind) {
-          case 'sql.open':
-            return this.open(args[0] ?? ':memory:');
-          case 'sql.execute':
-            return this.execute(Number(args[0]), args[1] ?? '', args[2], hooks);
-          case 'sql.query':
-            return this.query(Number(args[0]), args[1] ?? '', args[2], hooks);
-          case 'sql.seed_json':
-            return this.seedJson(Number(args[0]), args[1] ?? '{}', hooks);
-          case 'sql.copy':
-            return this.copy(args[0] ?? '', args[1] ?? '');
-          case 'sql.remove':
-            return this.remove(args[0] ?? '');
-          case 'sql.close':
-            return this.close(Number(args[0]));
-          default:
-            return { error: `unknown sql operation: ${kind}`, code: 1, unique: false };
-        }
+        if (!/^sql\.(?:execute|query|seed_json)$/.test(kind)) return call(kind, args);
+        const managed = this.handles.get(Number(args[0]));
+        if (!this.phpStrings || managed?.packed) return watched(kind, args, managed);
+        const [handle, text = '', params] = args;
+        const asText = kind === 'sql.seed_json' ? paramsFromPhp : sqlFromPhp;
+        return answerForPhp(watched(kind, [handle, asText(text), params && paramsFromPhp(params)], managed));
       },
     };
   }

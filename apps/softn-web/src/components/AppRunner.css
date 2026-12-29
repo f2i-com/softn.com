@@ -67,6 +67,20 @@
   cursor: pointer;
   transition: background 160ms var(--ease, ease);
 }
+.softn-runner-retry-btn + .softn-runner-retry-btn { margin-left: .625rem; }
+.softn-runner-failed {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .5rem 1rem;
+  padding: .625rem .875rem;
+  border-bottom: 1px solid var(--line);
+  background: var(--ink-3);
+  color: var(--paper);
+  font: .875rem/1.45 var(--body);
+}
+.softn-runner-failed p { flex: 1 1 18rem; margin: 0; }
+.softn-runner-failed .softn-runner-retry-btn { margin-top: 0; }
 .softn-runner-retry-btn:hover { background: var(--invert-hover); }
 .softn-runner-retry-btn:focus-visible { outline: 2px solid var(--focus, var(--paper)); outline-offset: 2px; }
 .softn-runner-loading {

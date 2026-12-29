@@ -5,6 +5,7 @@
  */
 
 export { ContainerArchive } from './archive';
+export { containerDiagnostics, type ContainerDiagnostics } from './diagnostics';
 export {
   VirtualCookieJar,
   RemoteBackendTransport,

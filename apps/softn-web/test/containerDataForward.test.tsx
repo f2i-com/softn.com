@@ -30,9 +30,10 @@ vi.mock('../src/components/DirectoryShelf', () => ({ DirectoryShelf: () => null 
 
 import App from '../src/App';
 import {
-  computeAppOrigin, copyContainerIndexedDb, hasContainerIndexedDbData, hasStoredDataAsync, removeAppDataAsync,
+  computeAppOrigin, hasContainerIndexedDbData, hasStoredDataAsync, removeAppDataAsync,
 } from '../src/lib/appCache';
 import { containerStoragePrefix } from '../src/lib/appCacheStorage';
+import { carryData } from '../src/lib/carryData';
 
 const SESSIONS = ['softn-container-session', 'sessions'] as const;
 const BLOBS = ['softn-container-sqlite', 'blobs'] as const;
@@ -88,7 +89,7 @@ describe('what a container keeps', () => {
     if (!ranges) vi.stubGlobal('IDBKeyRange', undefined);
     use('A');
     use('B');
-    expect(await copyContainerIndexedDb('A', 'C')).toBe(4);
+    expect(await carryData('A', 'C', { policy: 'update' })).toMatchObject({ ok: true, copied: 4 });
     expect(blobsOf('C').map(([key]) => key)).toEqual(['sqlite:app.db', 'sqlite-meta:app.db'].map((name) => containerStoragePrefix('C') + name).sort());
     expect(partsOf('C')).toEqual([[[containerStoragePrefix('C'), 'notes', '0'], { rows: 1 }]]);
     await removeAppDataAsync('A');
@@ -103,8 +104,9 @@ describe('what a container keeps', () => {
     for (const origin of builds) use(origin, 100_000);
     expect(await Promise.all(builds.map((origin) => hasContainerIndexedDbData(origin)))).toEqual(builds.map(() => true));
     expect(idb.bytesRead).toBe(0);
-    await copyContainerIndexedDb('build3', 'other');
-    expect(idb.bytesRead).toBe(100_000);
+    await carryData('build3', 'other', { policy: 'update' });
+    // Its own, and what was written of it to be sure that it is there.
+    expect(idb.bytesRead).toBe(200_000);
   });
 });
 

@@ -276,51 +276,13 @@ function transferAppData(
 }
 
 /**
- * Copy one build's stored data onto another.
- *
- * This is the "bring my data with me" half of an update. Nothing can prove two
- * bundles share an author, so the runtime will not do this by itself — but the
- * person who chose to install the update can say so, and this is what carries
- * their records across. It copies rather than moves, so the older build still
- * has its own data to go back to if the update turns out to be wrong.
- *
- * All or nothing: on failure the destination is as it was, and `ok` is
- * false. The caller decides what to tell the user; it must not open the
- * update as though the data came with it.
- */
-export function copyAppData(fromOrigin: string, toOrigin: string): DataTransferResult {
-  if (!fromOrigin || !toOrigin || fromOrigin === toOrigin) {
-    return { ok: false, copied: 0, total: 0, skipped: 0, error: 'Nothing to copy between these builds.' };
-  }
-  return transferAppData(fromOrigin, toOrigin, { move: false, overwrite: false });
-}
-
-/**
  * The notes among XDB_NOTE that are sync's: the room a build is in, what it
  * has queued to send, how far it has pulled, and the removals it has still
  * to tell others of.
  */
 const SYNC_NOTE = /^:(?:p2p-room|sync-queue|sync-pulled|sync-watched|sync-unheard|removals:[^:]+)$/;
-
-/**
- * Forget where a build stood with sync, and keep its records.
- *
- * For a copy a person makes of someone else's app (the runtime's editor):
- * their records come along, but the copy is no member of the original's room
- * and has nothing of the original's to send. Left in place, the copied queue
- * would be sent as the copy's the first time it synced.
- */
-export function forgetSyncNotes(origin: string): void {
-  const prefix = `xdb:${origin}:`;
-  for (const key of keysWithPrefix(prefix)) {
-    if (!SYNC_NOTE.test(key.slice(prefix.length))) continue;
-    try {
-      localStorage.removeItem(key);
-    } catch {
-      // Storage refused: the note stays, as it would have without this.
-    }
-  }
-}
+/** Whether what follows `xdb:<origin>:` in a key is one of them. */
+export const isSyncNote = (rest: string): boolean => SYNC_NOTE.test(rest);
 
 /**
  * Whether a build has any stored state of its own, in either store, i.e.
@@ -487,97 +449,67 @@ function idbKeysOf(prefix: string): IDBKeyRange | undefined {
 const isBlobKeyOf = (prefix: string, key: IDBValidKey): boolean => String(key).startsWith(prefix);
 const isIdbKeyOf = (prefix: string, key: IDBValidKey): boolean => Array.isArray(key) && key[0] === prefix;
 
-/** Whether a store holds a key of one build's, looking at keys alone. False where it cannot be read. */
-async function storeHoldsKey(
-  name: string,
-  storeName: string,
-  range: IDBKeyRange | undefined,
-  owns: (key: IDBValidKey) => boolean
-): Promise<boolean> {
-  const db = await openContainerStoreDb(name, storeName);
+/** What a container keeps of one build: its session, its SQLite files, and the guest's own IndexedDB. */
+const SESSIONS = ['softn-container-session', 'sessions'] as const;
+const BLOBS = ['softn-container-sqlite', 'blobs'] as const;
+const IDB = ['softn-container', 'idb'] as const;
+
+/**
+ * One transaction in one of those stores: true once it is through. False where the store cannot be
+ * opened, read or written; `strict` rejects with why, except where this browser has no IndexedDB.
+ */
+async function inStore([name, storeName]: readonly [string, string], mode: IDBTransactionMode, work: (store: IDBObjectStore) => void, strict = false): Promise<boolean> {
+  const db = await openContainerStoreDb(name, storeName, CONTAINER_IDB_VERSION, false, strict);
   if (!db) return false;
   try {
-    return await new Promise<boolean>((resolve, reject) => {
-      const request = db.transaction(storeName, 'readonly').objectStore(storeName).openKeyCursor(range);
-      request.onerror = () => reject(request.error);
-      request.onsuccess = () => {
-        const cursor = request.result;
-        if (!cursor || owns(cursor.key)) resolve(cursor !== null);
-        else cursor.continue();
-      };
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(storeName, mode);
+      tx.oncomplete = () => resolve();
+      tx.onerror = tx.onabort = () => reject(tx.error ?? new Error(`${name} could not be ${mode === 'readonly' ? 'read' : 'written'}.`));
+      work(tx.objectStore(storeName));
     });
-  } catch {
+    return true;
+  } catch (error) {
+    if (strict) throw error;
     return false;
   } finally {
     try { db.close(); } catch { /* ignore */ }
   }
 }
 
-function clearContainerIndexedDb(prefix: string): Promise<void> {
-  if (typeof indexedDB === 'undefined') return Promise.resolve();
-  const clearSession = openContainerStoreDb('softn-container-session', 'sessions').then(
-    (db) =>
-      new Promise<void>((resolve) => {
-        if (!db) { resolve(); return; }
-        const done = () => { try { db.close(); } catch { /* ignore */ } resolve(); };
-        try {
-          const tx = db.transaction('sessions', 'readwrite');
-          tx.objectStore('sessions').delete(prefix);
-          tx.oncomplete = done;
-          tx.onerror = done;
-          tx.onabort = done;
-        } catch {
-          done();
-        }
-      })
-  );
-  const clearBlobs = openContainerStoreDb('softn-container-sqlite', 'blobs').then(
-    (db) =>
-      new Promise<void>((resolve) => {
-        if (!db) { resolve(); return; }
-        const done = () => { try { db.close(); } catch { /* ignore */ } resolve(); };
-        try {
-          const tx = db.transaction('blobs', 'readwrite');
-          const store = tx.objectStore('blobs');
-          const curReq = store.openCursor(blobKeysOf(prefix));
-          curReq.onsuccess = () => {
-            const cur = curReq.result;
-            if (!cur) return;
-            if (isBlobKeyOf(prefix, cur.key)) cur.delete();
-            cur.continue();
-          };
-          tx.oncomplete = done;
-          tx.onerror = done;
-          tx.onabort = done;
-        } catch {
-          done();
-        }
-      })
-  );
-  const clearIdb = openContainerStoreDb('softn-container', 'idb').then(
-    (db) =>
-      new Promise<void>((resolve) => {
-        if (!db) { resolve(); return; }
-        const done = () => { try { db.close(); } catch { /* ignore */ } resolve(); };
-        try {
-          const tx = db.transaction('idb', 'readwrite');
-          const store = tx.objectStore('idb');
-          const curReq = store.openCursor(idbKeysOf(prefix));
-          curReq.onsuccess = () => {
-            const cur = curReq.result;
-            if (!cur) return;
-            if (isIdbKeyOf(prefix, cur.key)) cur.delete();
-            cur.continue();
-          };
-          tx.oncomplete = done;
-          tx.onerror = done;
-          tx.onabort = done;
-        } catch {
-          done();
-        }
-      })
-  );
-  return Promise.all([clearSession, clearBlobs, clearIdb]).then(() => undefined);
+/** Each of the entries of one build's that a store holds. */
+function eachOf(store: IDBObjectStore, range: IDBKeyRange | undefined, owns: (key: IDBValidKey) => boolean, visit: (cursor: IDBCursorWithValue) => void): void {
+  const request = store.openCursor(range);
+  request.onsuccess = () => {
+    const cursor = request.result;
+    if (!cursor) return;
+    if (owns(cursor.key)) visit(cursor);
+    cursor.continue();
+  };
+}
+
+/** Whether a store holds a key of one build's, looking at keys alone. False where it cannot be read. */
+async function storeHoldsKey(where: readonly [string, string], range: IDBKeyRange | undefined, owns: (key: IDBValidKey) => boolean): Promise<boolean> {
+  let held = false;
+  await inStore(where, 'readonly', (store) => {
+    const request = store.openKeyCursor(range);
+    request.onsuccess = () => {
+      const cursor = request.result;
+      if (!cursor) return;
+      if (owns(cursor.key)) held = true;
+      else cursor.continue();
+    };
+  });
+  return held;
+}
+
+async function clearContainerIndexedDb(prefix: string): Promise<void> {
+  if (typeof indexedDB === 'undefined') return;
+  await Promise.all([
+    inStore(SESSIONS, 'readwrite', (store) => { store.delete(prefix); }),
+    inStore(BLOBS, 'readwrite', (store) => eachOf(store, blobKeysOf(prefix), (key) => isBlobKeyOf(prefix, key), (cursor) => { cursor.delete(); })),
+    inStore(IDB, 'readwrite', (store) => eachOf(store, idbKeysOf(prefix), (key) => isIdbKeyOf(prefix, key), (cursor) => { cursor.delete(); })),
+  ]);
 }
 
 /** Snapshot of one build's localStorage and container IndexedDB state for Undo after removal. */
@@ -612,182 +544,40 @@ function syncKeysForOrigin(origin: string): string[] {
   return keys;
 }
 
-function readContainerSession(prefix: string, strict = false): Promise<unknown> {
-  return openContainerStoreDb('softn-container-session', 'sessions', CONTAINER_IDB_VERSION, false, strict).then(
-    (db) =>
-      new Promise<unknown>((resolve, reject) => {
-        if (!db) {
-          resolve(undefined);
-          return;
-        }
-        try {
-          const tx = db.transaction('sessions', 'readonly');
-          const getReq = tx.objectStore('sessions').get(prefix);
-          getReq.onsuccess = () => {
-            try { db.close(); } catch { /* ignore */ }
-            resolve(getReq.result);
-          };
-          getReq.onerror = () => {
-            try { db.close(); } catch { /* ignore */ }
-            if (strict) reject(getReq.error ?? new Error('Failed to read container session from IndexedDB.'));
-            else resolve(undefined);
-          };
-        } catch (err) {
-          try { db.close(); } catch { /* ignore */ }
-          if (strict) reject(err);
-          else resolve(undefined);
-        }
-      })
-  );
+async function readContainerSession(prefix: string, strict = false): Promise<unknown> {
+  let session: IDBRequest<unknown> | undefined;
+  const read = await inStore(SESSIONS, 'readonly', (store) => { session = store.get(prefix); }, strict);
+  return read ? session?.result : undefined;
 }
 
-function readContainerIndexedDb(
+async function readContainerIndexedDb(
   prefix: string,
-  options: { strict?: boolean } = {}
+  { strict = false }: { strict?: boolean } = {}
 ): Promise<{
   session?: unknown;
   blobs: Array<[IDBValidKey, unknown]>;
   idbParts: Array<[IDBValidKey, unknown]>;
 }> {
-  const strict = options.strict === true;
-  const readSession = readContainerSession(prefix, strict);
-  const readBlobs = openContainerStoreDb('softn-container-sqlite', 'blobs', CONTAINER_IDB_VERSION, false, strict).then(
-    (db) =>
-      new Promise<Array<[IDBValidKey, unknown]>>((resolve, reject) => {
-        if (!db) {
-          resolve([]);
-          return;
-        }
-        const found: Array<[IDBValidKey, unknown]> = [];
-        try {
-          const tx = db.transaction('blobs', 'readonly');
-          const curReq = tx.objectStore('blobs').openCursor(blobKeysOf(prefix));
-          curReq.onerror = () => {
-            try { db.close(); } catch { /* ignore */ }
-            if (strict) reject(curReq.error ?? new Error('Failed to read container SQLite blobs from IndexedDB.'));
-            else resolve(found);
-          };
-          curReq.onsuccess = () => {
-            const cur = curReq.result;
-            if (!cur) {
-              try { db.close(); } catch { /* ignore */ }
-              resolve(found);
-              return;
-            }
-            if (isBlobKeyOf(prefix, cur.key)) found.push([cur.key, cur.value]);
-            cur.continue();
-          };
-        } catch (err) {
-          try { db.close(); } catch { /* ignore */ }
-          if (strict) reject(err);
-          else resolve(found);
-        }
-      })
-  );
-  const readIdbParts = openContainerStoreDb('softn-container', 'idb', CONTAINER_IDB_VERSION, false, strict).then(
-    (db) =>
-      new Promise<Array<[IDBValidKey, unknown]>>((resolve, reject) => {
-        if (!db) {
-          resolve([]);
-          return;
-        }
-        const found: Array<[IDBValidKey, unknown]> = [];
-        try {
-          const tx = db.transaction('idb', 'readonly');
-          const curReq = tx.objectStore('idb').openCursor(idbKeysOf(prefix));
-          curReq.onerror = () => {
-            try { db.close(); } catch { /* ignore */ }
-            if (strict) reject(curReq.error ?? new Error('Failed to read container IndexedDB entries.'));
-            else resolve(found);
-          };
-          curReq.onsuccess = () => {
-            const cur = curReq.result;
-            if (!cur) {
-              try { db.close(); } catch { /* ignore */ }
-              resolve(found);
-              return;
-            }
-            if (isIdbKeyOf(prefix, cur.key)) found.push([cur.key, cur.value]);
-            cur.continue();
-          };
-        } catch (err) {
-          try { db.close(); } catch { /* ignore */ }
-          if (strict) reject(err);
-          else resolve(found);
-        }
-      })
-  );
-  return Promise.all([readSession, readBlobs, readIdbParts]).then(([session, blobs, idbParts]) => ({
-    session,
-    blobs,
-    idbParts,
-  }));
+  const blobs: Array<[IDBValidKey, unknown]> = [];
+  const idbParts: Array<[IDBValidKey, unknown]> = [];
+  const [session] = await Promise.all([
+    readContainerSession(prefix, strict),
+    inStore(BLOBS, 'readonly', (store) => eachOf(store, blobKeysOf(prefix), (key) => isBlobKeyOf(prefix, key), ({ key, value }) => { blobs.push([key, value]); }), strict),
+    inStore(IDB, 'readonly', (store) => eachOf(store, idbKeysOf(prefix), (key) => isIdbKeyOf(prefix, key), ({ key, value }) => { idbParts.push([key, value]); }), strict),
+  ]);
+  return { session, blobs, idbParts };
 }
 
+/** Answers how many of the parts are kept. */
 async function writeContainerIndexedDb(
   prefix: string,
   session: unknown,
   blobs: Array<[IDBValidKey, unknown]>,
   idbParts: Array<[IDBValidKey, unknown]> = []
 ): Promise<number> {
-  let written = 0;
-  if (session !== undefined) {
-    const db = await openContainerStoreDb('softn-container-session', 'sessions');
-    if (db) {
-      const ok = await new Promise<boolean>((resolve) => {
-        try {
-          const tx = db.transaction('sessions', 'readwrite');
-          tx.objectStore('sessions').put(session, prefix);
-          tx.oncomplete = () => { try { db.close(); } catch { /* ignore */ } resolve(true); };
-          tx.onerror = () => { try { db.close(); } catch { /* ignore */ } resolve(false); };
-          tx.onabort = () => { try { db.close(); } catch { /* ignore */ } resolve(false); };
-        } catch {
-          try { db.close(); } catch { /* ignore */ }
-          resolve(false);
-        }
-      });
-      if (ok) written += 1;
-    }
-  }
-  if (blobs.length > 0) {
-    const db = await openContainerStoreDb('softn-container-sqlite', 'blobs');
-    if (db) {
-      const ok = await new Promise<boolean>((resolve) => {
-        try {
-          const tx = db.transaction('blobs', 'readwrite');
-          const store = tx.objectStore('blobs');
-          for (const [k, v] of blobs) store.put(v, k);
-          tx.oncomplete = () => { try { db.close(); } catch { /* ignore */ } resolve(true); };
-          tx.onerror = () => { try { db.close(); } catch { /* ignore */ } resolve(false); };
-          tx.onabort = () => { try { db.close(); } catch { /* ignore */ } resolve(false); };
-        } catch {
-          try { db.close(); } catch { /* ignore */ }
-          resolve(false);
-        }
-      });
-      if (ok) written += blobs.length;
-    }
-  }
-  if (idbParts.length > 0) {
-    const db = await openContainerStoreDb('softn-container', 'idb');
-    if (db) {
-      const ok = await new Promise<boolean>((resolve) => {
-        try {
-          const tx = db.transaction('idb', 'readwrite');
-          const store = tx.objectStore('idb');
-          for (const [k, v] of idbParts) store.put(v, k);
-          tx.oncomplete = () => { try { db.close(); } catch { /* ignore */ } resolve(true); };
-          tx.onerror = () => { try { db.close(); } catch { /* ignore */ } resolve(false); };
-          tx.onabort = () => { try { db.close(); } catch { /* ignore */ } resolve(false); };
-        } catch {
-          try { db.close(); } catch { /* ignore */ }
-          resolve(false);
-        }
-      });
-      if (ok) written += idbParts.length;
-    }
-  }
-  return written;
+  const put = async (where: readonly [string, string], entries: Array<[IDBValidKey, unknown]>): Promise<number> =>
+    entries.length > 0 && (await inStore(where, 'readwrite', (store) => { for (const [key, value] of entries) store.put(value, key); })) ? entries.length : 0;
+  return (await put(SESSIONS, session === undefined ? [] : [[prefix, session]])) + (await put(BLOBS, blobs)) + (await put(IDB, idbParts));
 }
 
 /** Capture an app's localStorage and container IndexedDB state before removal so Undo can restore it. */
@@ -827,26 +617,28 @@ export async function captureAppStorageBackup(
   };
 }
 
-/** Restore a previously captured storage backup (used by Undo). */
-export async function restoreAppStorageBackup(backup: AppStorageBackup | null): Promise<void> {
+/** Restore a previously captured storage backup (used by Undo). `strict`: throws where any of it could not be put back. */
+export async function restoreAppStorageBackup(backup: AppStorageBackup | null, options: { strict?: boolean } = {}): Promise<void> {
   if (!backup) return;
   try {
     for (const [key, value] of backup.localEntries) {
       localStorage.setItem(key, value);
     }
-  } catch {
+  } catch (err) {
+    if (options.strict) throw err;
     // Storage quota or unavailable.
   }
-  await writeContainerIndexedDb(
+  const written = await writeContainerIndexedDb(
     containerStoragePrefix(backup.origin),
     backup.containerSession,
     backup.containerSqliteBlobs,
     backup.containerIdbParts ?? []
   );
+  const kept = (backup.containerSession === undefined ? 0 : 1) + backup.containerSqliteBlobs.length + (backup.containerIdbParts?.length ?? 0);
+  if (options.strict && written < kept) throw new Error(`${written} of ${kept} parts could be put back.`);
 }
 
-export function removeAppData(origin: string | undefined): number {
-  if (!origin) return 0;
+function removeLocalData(origin: string): number {
   let removed = 0;
   try {
     for (const store of appDataStores(origin)) {
@@ -862,6 +654,12 @@ export function removeAppData(origin: string | undefined): number {
   } catch {
     // Storage unavailable; the cache record still goes.
   }
+  return removed;
+}
+
+export function removeAppData(origin: string | undefined): number {
+  if (!origin) return 0;
+  const removed = removeLocalData(origin);
   void clearContainerIndexedDb(containerStoragePrefix(origin));
   return removed;
 }
@@ -869,21 +667,7 @@ export function removeAppData(origin: string | undefined): number {
 /** Remove all localStorage and container IndexedDB/SQLite data for an origin, awaiting IDB commits. */
 export async function removeAppDataAsync(origin: string | undefined): Promise<number> {
   if (!origin) return 0;
-  let removed = 0;
-  try {
-    for (const store of appDataStores(origin)) {
-      for (const key of storeKeys(store)) {
-        localStorage.removeItem(key);
-        removed += 1;
-      }
-    }
-    for (const key of syncKeysForOrigin(origin)) {
-      localStorage.removeItem(key);
-      removed += 1;
-    }
-  } catch {
-    // Storage unavailable; the cache record still goes.
-  }
+  const removed = removeLocalData(origin);
   await clearContainerIndexedDb(containerStoragePrefix(origin));
   return removed;
 }
@@ -905,8 +689,8 @@ export async function hasContainerIndexedDbData(origin: string | undefined): Pro
   const prefix = containerStoragePrefix(origin);
   const held = await Promise.all([
     readContainerSession(prefix).then(sessionHoldsData),
-    storeHoldsKey('softn-container-sqlite', 'blobs', blobKeysOf(prefix), (key) => isBlobKeyOf(prefix, key)),
-    storeHoldsKey('softn-container', 'idb', idbKeysOf(prefix), (key) => isIdbKeyOf(prefix, key)),
+    storeHoldsKey(BLOBS, blobKeysOf(prefix), (key) => isBlobKeyOf(prefix, key)),
+    storeHoldsKey(IDB, idbKeysOf(prefix), (key) => isIdbKeyOf(prefix, key)),
   ]);
   return held.includes(true);
 }
@@ -923,30 +707,3 @@ export async function hasStoredDataAsync(origin: string | undefined): Promise<bo
   return hasContainerIndexedDbData(origin);
 }
 
-/**
- * Copy container IndexedDB (SQLite blobs, guest IDB parts, and session) from
- * one origin to another, and say how many entries went. Whole or not at all:
- * what cannot be read, or has no room, is an error, as the update opened on
- * less than the person's data would look as if that were all there was. The
- * caller puts the destination back.
- */
-export async function copyContainerIndexedDb(fromOrigin: string, toOrigin: string): Promise<number> {
-  if (!fromOrigin || !toOrigin || fromOrigin === toOrigin || typeof indexedDB === 'undefined') return 0;
-  const fromPrefix = containerStoragePrefix(fromOrigin);
-  const toPrefix = containerStoragePrefix(toOrigin);
-  const data = await readContainerIndexedDb(fromPrefix, { strict: true });
-  const rekeyedBlobs: Array<[IDBValidKey, unknown]> = data.blobs.map(([k, v]) => {
-    const ks = String(k);
-    return [ks.startsWith(fromPrefix) ? toPrefix + ks.slice(fromPrefix.length) : k, v];
-  });
-  const rekeyedIdbParts: Array<[IDBValidKey, unknown]> = data.idbParts.map(([k, v]) =>
-    Array.isArray(k) && k[0] === fromPrefix ? [[toPrefix, ...k.slice(1)], v] : [k, v]
-  );
-  const expected = (data.session === undefined ? 0 : 1) + rekeyedBlobs.length + rekeyedIdbParts.length;
-  if (expected === 0) return 0;
-  const written = await writeContainerIndexedDb(toPrefix, data.session, rekeyedBlobs, rekeyedIdbParts);
-  if (written < expected) {
-    throw new Error(`${written} of ${expected} entries could be stored; the browser may have no room left`);
-  }
-  return written;
-}

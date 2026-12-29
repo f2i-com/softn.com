@@ -10,6 +10,8 @@ export interface FakeSqliteIdb {
   beforeCommit: ((keys: string[]) => void | Promise<void>) | null;
   /** A write is refused with this at once, before its transaction is: the request says why, and the transaction only once it is broken off. */
   refusePut: Error | null;
+  /** What the last write under a key asked for (`IDBTransactionOptions`). */
+  durability(key: string): string | undefined;
   /** The browser closes the database, and does not open it until it is told so. */
   shut(now: boolean): void;
 }
@@ -30,7 +32,8 @@ export function fakeSqliteIdb(): FakeSqliteIdb {
   /** Those that write have a key one after another. (A browser's have the whole store so; tests hold one write back while others go on.) */
   const held = new Map<string, Promise<void>>();
 
-  function transaction(_store?: string, mode?: string) {
+  const durabilities = new Map<string, string | undefined>();
+  function transaction(_store?: string, mode?: string, options?: { durability?: string }) {
     let end = () => {};
     const over = new Promise<void>((resolve) => (end = resolve));
     const mine = new Set<string>();
@@ -63,6 +66,7 @@ export function fakeSqliteIdb(): FakeSqliteIdb {
       try {
         if (writes.size > 0) await fake.beforeCommit?.([...writes.keys()]);
         for (const [key, write] of writes) {
+          durabilities.set(key, options?.durability);
           if ('value' in write) disk.set(key, write.value);
           else disk.delete(key);
         }
@@ -148,6 +152,7 @@ export function fakeSqliteIdb(): FakeSqliteIdb {
     disk,
     beforeCommit: null,
     refusePut: null,
+    durability: (key) => durabilities.get(key),
     shut(now) {
       shut = now;
       if (now) database.onclose?.();

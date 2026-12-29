@@ -9,6 +9,7 @@ import type {
   SoftNContainerOptions,
 } from '@softn/container';
 import { hostedContainerOptions } from './containerHost';
+import { DatabaseNotice, useDatabaseSaves, type DatabaseAccess } from './DatabaseNotice';
 
 export interface WebContainerViewProps {
   /** Raw `.softn`/`.zip` archive bytes or unpacked VFS map. */
@@ -37,6 +38,8 @@ export interface WebContainerViewProps {
   backendUrl?: string;
   /** Optional host-mediated external fetch handler (e.g. Tauri desktop native `net_fetch`). */
   netFetchHandler?: SoftNContainerOptions['netFetchHandler'];
+  /** What the host answers an app's `backend.call` with (`softn:backend`). Whether there is one is settled at the start. */
+  backendCall?: SoftNContainerOptions['backendCall'];
   /** Optional policy/entitlement overrides for sibling proprietary ZIPP runtime extensions. */
   extensionRuntime?: SoftNContainerOptions['extensionRuntime'];
   /** Shown while engine WASM & initial scripts boot. Can be a render function receiving live boot status. */
@@ -83,6 +86,7 @@ export function WebContainerView({
   persistStorage = true,
   backendUrl,
   netFetchHandler,
+  backendCall,
   extensionRuntime,
   loading,
   error: renderError,
@@ -95,8 +99,14 @@ export function WebContainerView({
   onConsole,
   active = true,
 }: WebContainerViewProps): React.ReactElement {
+  const viewRef = useRef<HTMLDivElement>(null);
   const hostRef = useRef<HTMLDivElement>(null);
   const handleRef = useRef<SoftNContainerHandle | null>(null);
+  // What the app saves in its own databases, and the notice when that fails.
+  const saves = useDatabaseSaves();
+  const { heard: savesHeard, forget: savesForget } = saves;
+  const [databases, setDatabases] = useState<DatabaseAccess | null>(null);
+  const [run, setRun] = useState(0);
   const [booting, setBooting] = useState(true);
   const [bootStatus, setBootStatus] = useState<ContainerBootStatus | null>(null);
   const [fatalError, setFatalError] = useState<Error | null>(null);
@@ -125,10 +135,13 @@ export function WebContainerView({
   themeRef.current = theme;
   const netFetchHandlerRef = useRef(netFetchHandler);
   netFetchHandlerRef.current = netFetchHandler;
+  const backendCallRef = useRef(backendCall);
+  backendCallRef.current = backendCall;
   const extensionRuntimeRef = useRef(extensionRuntime);
   extensionRuntimeRef.current = extensionRuntime;
 
   const hasNetFetchHandler = Boolean(netFetchHandler);
+  const hasBackendCall = Boolean(backendCall);
   const extensionRuntimeKey = extensionRuntime
     ? JSON.stringify({
         hostKind: extensionRuntime.hostKind ?? null,
@@ -159,6 +172,7 @@ export function WebContainerView({
     setBooting(true);
     setBootStatus({ phase: 'opening', message: 'Opening the app…', percent: 5 });
     setFatalError(null);
+    savesForget();
 
     void (async () => {
       try {
@@ -184,6 +198,9 @@ export function WebContainerView({
                   return fn(req);
                 },
               }
+            : {}),
+          ...(hasBackendCall
+            ? { backendCall: (action: string, input: Record<string, unknown>) => backendCallRef.current?.(action, input) ?? Promise.reject(new Error('This app has no connected backend.')) }
             : {}),
           theme: themeRef.current,
           persistStorage,
@@ -216,6 +233,9 @@ export function WebContainerView({
             // eslint-disable-next-line no-console -- the app's own printing, at the level it printed at
             else console[level]('[SoftN app]', text);
           },
+          onPersistenceChange: (status) => {
+            if (!cancelled) savesHeard(status);
+          },
           onTitleChange: (title) => {
             if (!cancelled) onTitleRef.current?.(title);
           },
@@ -234,6 +254,11 @@ export function WebContainerView({
           return;
         }
         handleRef.current = mounted;
+        setDatabases({
+          flush: () => mounted.flushDatabase(),
+          export: (dbKey) => mounted.exportDatabase(dbKey),
+          versions: mounted.databaseVersions,
+        });
         onHandleRef.current?.(mounted);
         // Whatever changed while it started (the person pressed Allow during the boot).
         mounted.setGrantedCapabilities(grantedRef.current as Capability[]);
@@ -260,10 +285,11 @@ export function WebContainerView({
       cancelled = true;
       abortController.abort();
       onHandleRef.current?.(null);
+      setDatabases(null);
       handleRef.current?.dispose();
       handleRef.current = null;
     };
-  }, [source, runtimeUrl, appId, storagePrefix, backendUrl, persistStorage, declaredPermissions, initialPage, precomputedDigest, hasNetFetchHandler, extensionRuntimeKey]);
+  }, [source, runtimeUrl, appId, storagePrefix, backendUrl, persistStorage, declaredPermissions, initialPage, precomputedDigest, hasNetFetchHandler, hasBackendCall, extensionRuntimeKey, savesForget, savesHeard, run]);
 
   // Update theme in-place without disposing or remounting the container
   useEffect(() => {
@@ -284,8 +310,10 @@ export function WebContainerView({
   const showLoading = !showError && booting && Boolean(loading) && bootStatus?.phase !== 'awaiting-license';
 
   return (
-    <div style={{ position: 'relative', width: '100%', height: '100%', flex: '1 1 auto', minHeight: 0 }}>
-      <div ref={hostRef} style={{ width: '100%', height: '100%', display: showError ? 'none' : undefined }} />
+    <div ref={viewRef} tabIndex={-1} style={{ position: 'relative', display: 'flex', flexDirection: 'column', width: '100%', height: '100%', flex: '1 1 auto', minHeight: 0, outline: 'none' }}>
+      {/* Beside the app's box and not in it: the app can neither paint this nor hide it. */}
+      <DatabaseNotice saves={saves} access={databases} onReopen={() => setRun((n) => n + 1)} appRootRef={viewRef} />
+      <div ref={hostRef} style={{ width: '100%', flex: '1 1 100%', minHeight: 0, display: showError ? 'none' : undefined }} />
       {showError && fatalError && (
         renderError ? (
           renderError(fatalError)

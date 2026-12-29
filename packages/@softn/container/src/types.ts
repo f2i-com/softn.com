@@ -218,10 +218,12 @@ export interface DatabaseVersion {
   name: string;
   /** What this copy is kept under. */
   dbKey: string;
-  /** Whether the app opens this one by the database's name. */
+  /** Whether the app opens this one. It is so of two while each is opened by its own name, as an older SoftN did. */
   current: boolean;
   /** It is the same as the current one, or was when the person chose that. */
   setAside: boolean;
+  /** Whether its bytes are those that were saved, by the digest that was saved with them. */
+  sound: boolean;
   revision: number;
   byteLength: number;
   updatedAt?: number;
@@ -233,6 +235,8 @@ export interface DatabaseVersion {
  * before. The app goes on with the one it had; which of them is the person's work is theirs to say.
  */
 export interface DatabaseVersions {
+  /** The names of the databases with copies that differ, which nobody has chosen between. */
+  readonly undecided: readonly string[];
   list(): Promise<DatabaseVersion[]>;
   /** The bytes of one of them, as it was saved. */
   export(name: string, dbKey: string): Promise<Uint8Array>;

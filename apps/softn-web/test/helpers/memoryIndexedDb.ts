@@ -6,6 +6,9 @@
  * refuse to open or to write, as one with no room left does.
  */
 
+/** After what is going on now, and without the 15 ms a timer may take to do nothing. */
+const soon: (what: () => void) => unknown = typeof setImmediate === 'function' ? setImmediate : (what) => setTimeout(what, 0);
+
 type Key = string | Key[];
 interface Range { lower: Key; upper: Key }
 interface Request { result?: unknown; error?: unknown; onsuccess?: (() => void) | null; onerror?: (() => void) | null }
@@ -36,6 +39,8 @@ export class MemoryIndexedDb {
   bytesRead = 0;
   readonly refusesToOpen = new Set<string>();
   readonly refusesToWrite = new Set<string>();
+  /** Told of each transaction that has written, once it has. */
+  wrote?: () => void;
   private readonly versions = new Map<string, number>();
 
   /** The rows of a store: for a test to fill and to look at. */
@@ -48,7 +53,7 @@ export class MemoryIndexedDb {
 
   open(database: string, version = 1): Request & { onupgradeneeded?: (() => void) | null; onblocked?: (() => void) | null } {
     const request: ReturnType<MemoryIndexedDb['open']> = {};
-    setTimeout(() => {
+    soon(() => {
       if (this.refusesToOpen.has(database)) {
         request.error = new Error(`${database} would not open`);
         request.onerror?.();
@@ -59,7 +64,7 @@ export class MemoryIndexedDb {
       request.result = this.connection(database);
       if (upgrade) request.onupgradeneeded?.();
       request.onsuccess?.();
-    }, 0);
+    });
     return request;
   }
 
@@ -85,17 +90,20 @@ export class MemoryIndexedDb {
         rows.splice(0, rows.length, ...before);
         tx.error = new Error(`${database} has no room`);
         tx.onabort?.();
-      } else tx.oncomplete?.();
+      } else {
+        if (wrote) this.wrote?.();
+        tx.oncomplete?.();
+      }
     };
     const ask = (work: () => unknown): Request => {
       const request: Request = {};
       pending += 1;
-      setTimeout(() => {
+      soon(() => {
         request.result = work();
         request.onsuccess?.();
         pending -= 1;
-        if (pending === 0) setTimeout(settle, 0);
-      }, 0);
+        if (pending === 0) soon(settle);
+      });
       return request;
     };
     const write = (): void => {
@@ -112,7 +120,7 @@ export class MemoryIndexedDb {
       const request: Request = {};
       const next = (): void => {
         pending += 1;
-        setTimeout(() => {
+        soon(() => {
           const key = keys.shift();
           const row = key === undefined ? undefined : rows.find(([one]) => compare(one, key) === 0);
           if (row && values) this.bytesRead += sizeOf(row[1]);
@@ -121,8 +129,8 @@ export class MemoryIndexedDb {
             : null;
           request.onsuccess?.();
           pending -= 1;
-          if (pending === 0) setTimeout(settle, 0);
-        }, 0);
+          if (pending === 0) soon(settle);
+        });
       };
       next();
       return request;

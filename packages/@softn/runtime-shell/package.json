@@ -28,6 +28,7 @@
     "./containerHost": "./src/containerHost.ts",
     "./singleContainerHost": "./src/singleContainerHost.ts",
     "./WebContainerView": "./src/WebContainerView.tsx",
+    "./DatabaseNotice": "./src/DatabaseNotice.tsx",
     "./ClassicPreviewRenderer": "./src/ClassicPreviewRenderer.tsx",
     "./uiBackendBridge": "./src/uiBackendBridge.ts",
     "./package.json": "./package.json"

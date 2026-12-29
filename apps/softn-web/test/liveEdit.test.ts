@@ -20,8 +20,10 @@ import { declarationKey } from '@softn/runtime-shell/consent';
 vi.mock('idb', () => import('./helpers/fakeIdb'));
 
 import { resetFakeIdb } from './helpers/fakeIdb';
+import { MemoryIndexedDb, memoryKeyRange } from './helpers/memoryIndexedDb';
 import { computeAppOrigin, getCachedAppByAddress, getCachedAppByOrigin, getCachedApps, recordPermissionGrant, resetAppCacheAvailability } from '../src/lib/appCache';
 import { getDB } from '../src/lib/appCacheDb';
+import { containerStoragePrefix } from '../src/lib/appCacheStorage';
 import { tabAddress } from '../src/lib/appUrl';
 import { forgetEdits, hasDraft } from '../src/lib/editIndex';
 import { openBundle, type OpenBundleHost, type OpenBundleRequest, type OpenTab } from '../src/lib/openBundle';
@@ -502,6 +504,93 @@ describe('someone else’s app, from the directory or a link', () => {
     // What an edit adds is asked for.
     await type(session, 'permission.json', '"net":{"enabled":true}', '"net":{"enabled":true},"camera":{"enabled":true}');
     expect(app.tab(tab.id).consent?.capabilities).toEqual(['net', 'camera']);
+  });
+});
+
+describe('what a copy of someone else’s app starts with', () => {
+  const BLOBS = ['softn-container-sqlite', 'blobs'] as const;
+  let idb: MemoryIndexedDb;
+  beforeEach(() => {
+    idb = new MemoryIndexedDb();
+    vi.stubGlobal('indexedDB', idb);
+    vi.stubGlobal('IDBKeyRange', memoryKeyRange);
+  });
+  afterEach(() => vi.unstubAllGlobals());
+  const samples = { 'data/notes.xdb': JSON.stringify({ collection: 'notes', records: [{ id: 's1', data: { text: 'A sample' } }] }) };
+  const listed = { files: { ui: ['ui/main.ui'], logic: ['logic/main.logic'], xdb: ['data/notes.xdb'] } };
+  const databasesOf = (origin: string) => idb.store(...BLOBS).filter(([key]) => String(key).startsWith(containerStoragePrefix(origin))).map(([key]) => String(key).split(':').slice(3).join(':'));
+  const notesOf = (origin: string) => (JSON.parse(localStorage.getItem(`xdb:${origin}:notes`) ?? '[]') as Array<{ id: string }>).map(({ id }) => id);
+  const change = (session: EditSession) => type(session, 'ui/main.ui', '>Notes<', '>My notes<');
+  /** Someone else's app that the person has used, with a backend's database and a cookie of its own. */
+  const used = async (app: ReturnType<typeof runtime>) => {
+    const tab = await app.open({ data: bundleOf(samples, listed), fromLink: true });
+    localStorage.setItem(`xdb:${tab.appId}:notes`, '[{"id":"s1"},{"id":"mine"}]');
+    const prefix = containerStoragePrefix(tab.appId!);
+    idb.store(...BLOBS).push([`${prefix}sqlite:app.db`, { bytes: new Uint8Array(2048) }], [`${prefix}cookies`, '[]']);
+    return tab;
+  };
+
+  it('is the person’s data, the databases of its backend with it, and not their sign-in', async () => {
+    const app = runtime();
+    const tab = await used(app);
+    const session = await edit(app.editing, tab.id);
+    expect(await session.copyStarts()).toEqual({ mine: '2 records and 1 database (2 KB)', leftBehind: ['where you were signed in'], samples: true });
+    await change(session);
+    const copy = app.tab(tab.id).appId!;
+    expect(copy).not.toBe(tab.appId);
+    expect([databasesOf(copy), notesOf(copy)]).toEqual([['sqlite:app.db'], ['s1', 'mine']]);
+    expect(databasesOf(tab.appId!)).toEqual(['sqlite:app.db', 'cookies']);
+    expect(session.status.text).toMatch(/with your change\. Your data came along, but not where you were signed in\.$/);
+  });
+
+  it('is the records it comes with, or nothing, where they say so', async () => {
+    const app = runtime();
+    for (const [start, has] of [['samples', ['s1']], ['nothing', []]] as const) {
+      const tab = await used(app);
+      const session = await edit(app.editing, tab.id);
+      session.startCopyWith(start);
+      await change(session);
+      const copy = app.tab(tab.id).appId!;
+      expect([databasesOf(copy), notesOf(copy)], start).toEqual([[], has]);
+      await session.close();
+      app.close(tab.id);
+      // Opened again, it has no more than that.
+      const saved = (await getCachedAppByOrigin(copy))!;
+      app.close((await app.open({ data: saved.bundleData, cachedAppId: saved.id })).id);
+      expect(notesOf(copy), start).toEqual(has);
+    }
+  });
+
+  it('is never a part of it: no copy is made when all of it cannot come, until they say it need not', async () => {
+    const app = runtime();
+    const tab = await used(app);
+    const session = await edit(app.editing, tab.id);
+    idb.refusesToWrite.add(BLOBS[0]);
+    await change(session);
+    expect(session.status).toEqual({ kind: 'held', choose: 'copy', text: expect.stringMatching(/^Your data could not come into your own copy, so none was made\./) });
+    expect(app.tab(tab.id)).toMatchObject({ appId: tab.appId, mine: false });
+    expect((await getCachedApps()).map((saved) => saved.name)).toEqual(['Notes']);
+    expect(Object.keys(localStorage).filter((key) => /^(?:xdb|softn):/.test(key) && !key.includes(tab.appId!))).toEqual([]);
+    expect(session.files.get('ui/main.ui')).toContain('My notes');
+
+    session.startCopyWith('nothing');
+    await session.flush();
+    const copy = app.tab(tab.id);
+    expect([copy.mine, copy.source.includes('My notes'), databasesOf(copy.appId!), notesOf(copy.appId!)]).toEqual([true, true, [], []]);
+  });
+
+  it('can be stopped while it is made', async () => {
+    const app = runtime();
+    const tab = await used(app);
+    const session = await edit(app.editing, tab.id);
+    idb.wrote = () => { expect(session.makingCopy).toBe(true); session.stopCopy(); };
+    await change(session);
+    idb.wrote = undefined;
+    expect(session.status).toEqual({ kind: 'held', choose: 'copy', text: 'Stopped. No copy was made, and nothing was changed.' });
+    expect([app.tab(tab.id).appId, await getCachedApps().then((apps) => apps.length)]).toEqual([tab.appId, 1]);
+    await session.flush();
+    expect(databasesOf(app.tab(tab.id).appId!)).toEqual(['sqlite:app.db']);
+    expect(app.tab(tab.id).mine).toBe(true);
   });
 });
 
@@ -1263,7 +1352,9 @@ describe('removing an app from Home', () => {
     const { readFileSync } = await import('node:fs');
     const { resolve } = await import('node:path');
     const source = readFileSync(resolve(process.cwd(), 'src/App.tsx'), 'utf8');
-    expect(source).toMatch(/if \(going\.origin\) await forgetEdits\(going\.origin\);/);
+    expect(source).toMatch(/if \(origin\) await forgetEdits\(origin\);/);
+    expect(source.match(/await removeWhole\(going\)/g)).toHaveLength(2);
+    expect(source).not.toMatch(/removeCachedApp\((?!id\))/);
     expect(source).not.toMatch(/hasDraft\(/);
   });
 });

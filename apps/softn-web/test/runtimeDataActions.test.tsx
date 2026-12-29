@@ -215,8 +215,9 @@ describe('runtime app-data actions', () => {
     confirm.mockReturnValue(true);
     await mount();
     await click('.softn-launcher-adopt');
+    // The other tabs are asked first whether they have the app open.
+    await act(async () => { await vi.waitFor(() => expect(localStorage.getItem(`xdb-sync-active-room:${current.origin}`)).toBe('lobby')); });
     expect(localStorage.getItem(dataKey(current))).toBe('older saved note');
-    expect(localStorage.getItem(`xdb-sync-active-room:${current.origin}`)).toBe('lobby');
     expect(localStorage.getItem(`xdb-sync-shared:${current.origin}:lobby`)).toBe('true');
     // Copied: the older build still has its own.
     expect(localStorage.getItem(`xdb-sync-active-room:${older.origin}`)).toBe('lobby');

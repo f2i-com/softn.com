@@ -12,6 +12,7 @@ import { PermissionSlot } from '@softn/runtime-shell/permissionSlot';
 import { ProductBar } from '@softn/brand';
 import { productUrls } from './lib/siteUrls';
 import { debug, forgetAppSync } from '@softn/core/web-host';
+
 import { randomUUID } from '@softn/bundle-format/crypto';
 
 import type { OfflineInstallApp, OfflineInstallResult } from './lib/offlineInstall';
@@ -33,6 +34,7 @@ import {
   holdsNothingOfItsOwn,
   isDirectorySlug,
   isOfflineReady,
+  noteVersion,
   getCachedAppByAddress,
   getCachedAppByName,
   getCachedAppByOrigin,
@@ -45,8 +47,8 @@ import {
   type CachedApp,
 } from './lib/appCache';
 import { displayNameFor, findCachedAppTab, findTabForAddress } from './lib/tabIdentity';
-import { bringDataForward } from './lib/bringForward';
-import { ContinueFrom } from './components/ContinueFrom';
+import { bringDataForward, wentOnFrom } from './lib/bringForward';
+import { interruptedCarries, recoverInterruptedCarry } from './lib/carryMark';
 import { openBundle, type OpenBundleHost, type OpenBundleRequest, type OpenTab } from './lib/openBundle';
 import { parseAppPath, buildAppPath, publicPath, savedOnlyName, tabAddress, tabLink } from './lib/appUrl';
 import { resolveBundleUrl, fetchRemoteBundle, bundleNameFromUrl, directorySlugOf } from './lib/remoteBundle';
@@ -62,6 +64,9 @@ import type { AppUpdateResult } from '@softn/core';
 // Everything of it (the pane, the code editor, what traces an element to its
 // source, the store its changes are kept in) is fetched when a person asks for
 // it and not before: none of it is in what the runtime starts with.
+const ContinueFrom = React.lazy(() => import('./components/ContinueFrom').then((all) => ({ default: all.ContinueFrom })).catch(() => ({
+  default: () => <p role="alert" style={{ margin: 'auto', padding: '1.25rem' }}>This app has been updated, and the question about your saved data couldn’t load. Nothing has been changed. Reload the page to try again.</p>,
+})));
 const lazyEditPane = () => React.lazy(() => import('./edit/EditPane'));
 
 /**
@@ -95,6 +100,8 @@ interface RunnerHost {
   ready: (tab: OpenTab) => void;
   /** Stopping a long wait is Close: the download is aborted with the tab, and the way back is the one Close takes. */
   cancelOpen: (tabId: string) => void;
+  /** Close this version and open the one it went on from, on its own data. */
+  goBack: (tabId: string) => void;
 }
 
 /**
@@ -111,8 +118,13 @@ const TabRunner = React.memo(function TabRunner({ tab, active, host }: { tab: Op
   const onPageChange = useCallback((page: string) => host.pageChange(id, page), [host, id]);
   const onReady = useCallback(() => host.ready(tab), [host, tab]);
   const onCancelOpen = useCallback(() => host.cancelOpen(id), [host, id]);
+  const onGoBack = useCallback(() => host.goBack(id), [host, id]);
   if (tab.source && tab.continueFrom)
-    return <ContinueFrom tabId={id} appName={tab.name} version={tab.version} active={active} request={tab.continueFrom} />;
+    return (
+      <React.Suspense fallback={null}>
+        <ContinueFrom tabId={id} appName={tab.name} version={tab.version} active={active} request={tab.continueFrom} />
+      </React.Suspense>
+    );
   return (
     <AppRunner
       tabId={id}
@@ -155,6 +167,8 @@ const TabRunner = React.memo(function TabRunner({ tab, active, host }: { tab: Op
       agentOffer={tab.agentOffer}
       bundleVersion={tab.version}
       backendUrl={tab.backendUrl}
+      earlier={tab.earlier}
+      onGoBack={onGoBack}
     />
   );
 });
@@ -317,6 +331,26 @@ interface RemovedAppUndoItem {
   app: CachedApp;
   storage: AppStorageBackup | null;
   edits: unknown;
+}
+
+/**
+ * An app and all that is kept for it go, while no copy of it is in the middle of answering another
+ * app: what that saved afterwards would have been there again. Answers with what brings it back.
+ */
+async function removeWhole(app: CachedApp): Promise<RemovedAppUndoItem> {
+  const { id, origin } = app;
+  const remove = async (): Promise<RemovedAppUndoItem> => {
+    const storage = await captureAppStorageBackup(origin);
+    const edits = origin ? await peekEdits(origin) : null;
+    const dropped = await removeAppDataAsync(origin);
+    if (origin) await forgetAppSync(origin);
+    await removeCachedApp(id);
+    if (origin) await forgetEdits(origin);
+    debug(`[SoftN Web] Removed "${app.name}" v${app.version} and its ${dropped} saved keys.`);
+    return { app, storage, edits };
+  };
+  const hold = await import('./connections/hold').catch(() => null);
+  return hold ? hold.undisturbed([origin], remove) : remove();
 }
 
 interface RuntimeToast {
@@ -525,6 +559,14 @@ function App(): React.ReactElement {
     } catch (err) {
       console.warn('[SoftN Web] Could not check for interrupted imports:', err);
     }
+    // And data that was being copied into a build, which is cleared: that build is asked about
+    // again, and the one the data came from still has it.
+    for (const origin of interruptedCarries()) {
+      recoverInterruptedCarry(origin, async () => (await getCachedAppByOrigin(origin)) !== null).catch((err) => {
+        // Tried again before that build is opened, which it is not until this has worked.
+        console.warn('[SoftN Web] Data that was copied in part could not be cleared yet:', err);
+      });
+    }
     getCachedApps().then(setApps).catch(console.error).finally(() => setLibraryRead(true));
     // The read can wait on another tab that has the library open in an older version.
     const timer = setTimeout(() => setLibraryRead(true), 1000);
@@ -653,6 +695,7 @@ function App(): React.ReactElement {
    * cover, Home's list and the offline install. Setters and refs are stable,
    * so this is made once.
    */
+  const openInsteadRef = useRef<((tabId: string, app: CachedApp) => void) | null>(null);
   const bundleHost = useMemo<OpenBundleHost>(
     () => ({
       tabs: () => openTabsRef.current,
@@ -669,6 +712,7 @@ function App(): React.ReactElement {
       notify: (text, tabId) => setAppNotice({ text, tabId }),
       installOffline: beginOfflineInstall,
       installContainerOffline: beginContainerInstall,
+      openInstead: (tabId, app) => openInsteadRef.current?.(tabId, app),
     }),
     [beginOfflineInstall, beginContainerInstall]
   );
@@ -1012,7 +1056,10 @@ function App(): React.ReactElement {
       // and the person deleted.
       const seeded = hasStoredData(to.origin);
       if (seeded && !window.confirm(`Bring your data forward from v${from.version}? The sample records v${to.version} came with are replaced by it.`)) return;
-      const result = await bringDataForward(from.origin, to.origin);
+      const say = `Bringing your data from v${from.version} to v${to.version}…`;
+      setNotice({ text: say });
+      const result = await bringDataForward(from, to);
+      setNotice((now) => (now?.text === say ? null : now));
       if (!result.ok) {
         // Whole or not at all: the destination is as it was, and the user
         // stays where they can try again rather than being sent into an
@@ -1154,18 +1201,9 @@ function App(): React.ReactElement {
   const handleRemove = useCallback(async (id: string) => {
     const going = await getCachedApp(id);
     if (!going || !canChangeAppData(going)) return;
-    const storage = await captureAppStorageBackup(going.origin);
-    const edits = going.origin ? await peekEdits(going.origin) : null;
-    const dropped = await removeAppDataAsync(going.origin);
-    if (going.origin) await forgetAppSync(going.origin);
-    await removeCachedApp(id);
-    if (going.origin) await forgetEdits(going.origin);
-    if (dropped > 0) {
-      debug(`[SoftN Web] Removed "${going.name}" v${going.version} and its ${dropped} saved keys.`);
-    }
     lastRemovedRef.current = {
       label: `“${going.name}” v${going.version}`,
-      items: [{ app: going, storage, edits }],
+      items: [await removeWhole(going)],
     };
     const updatedApps = await getCachedApps();
     setApps(updatedApps);
@@ -1325,13 +1363,7 @@ function App(): React.ReactElement {
     }
     const backups: RemovedAppUndoItem[] = [];
     for (const going of all) {
-      const storage = await captureAppStorageBackup(going.origin);
-      const edits = going.origin ? await peekEdits(going.origin) : null;
-      await removeAppDataAsync(going.origin);
-      if (going.origin) await forgetAppSync(going.origin);
-      await removeCachedApp(going.id);
-      if (going.origin) await forgetEdits(going.origin);
-      backups.push({ app: going, storage, edits });
+      backups.push(await removeWhole(going));
     }
     const label = all.length === 1 ? `“${all[0].name}” v${all[0].version}` : `${all.length} apps`;
     lastRemovedRef.current = { label, items: backups };
@@ -1770,6 +1802,42 @@ function App(): React.ReactElement {
     [handleCloseTab]
   );
 
+  /** Open a saved app in the place of a tab. */
+  const openInstead = useCallback(
+    (tabId: string, app: CachedApp) => {
+      handleCloseTab(tabId);
+      handleOpenCached(app);
+    },
+    [handleCloseTab, handleOpenCached]
+  );
+  openInsteadRef.current = openInstead;
+
+  /**
+   * Back from an update to the version whose data it went on with, which has kept that data as it
+   * was. The two go together: this never opens an older version on what a newer one has made of
+   * the person's data. What was saved in the update since stays with the update, on Home.
+   */
+  const goBack = useCallback(
+    async (tabId: string) => {
+      const tab = openTabsRef.current.find((one) => one.id === tabId);
+      const all = await getCachedApps();
+      const now = all.find((app) => app.origin && app.origin === tab?.appId);
+      const before = wentOnFrom(all, now);
+      if (!now?.continuedFrom || !before) {
+        setAppNotice({ text: `Version ${tab?.earlier ?? ''} is no longer on this device.`, tabId });
+        return;
+      }
+      const when = new Date(now.continuedFrom.at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+      const data = (await hasStoredDataAsync(before.origin))
+        ? `It opens with its own data, which version ${now.version} copied on ${when}.`
+        : 'Its data has been removed from this device since, so it starts with none.';
+      if (!window.confirm(`Go back to version ${before.version}? ${data} What you saved in version ${now.version} stays with it, on Home.`)) return;
+      await noteVersion(now.id, { wentBackTo: before.origin });
+      openInstead(tabId, before);
+    },
+    [openInstead]
+  );
+
   /** What each tab's runner is handed of this component: the same functions on every drawing (TabRunner). */
   const runnerHost = useMemo<RunnerHost>(
     () => ({
@@ -1780,8 +1848,9 @@ function App(): React.ReactElement {
       pageChange: handlePageChange,
       ready: announceReady,
       cancelOpen: closeAndLeave,
+      goBack: (tabId) => void goBack(tabId),
     }),
-    [editHost, handlePageChange, announceReady, closeAndLeave]
+    [editHost, handlePageChange, announceReady, closeAndLeave, goBack]
   );
 
   /**
@@ -1864,6 +1933,7 @@ function App(): React.ReactElement {
             onDownload={activeTab.source ? handleDownloadTab : undefined}
             changeWays={activeTab.source ? changeWays(activeTab) : undefined}
             onChange={copyTab}
+            goBack={activeTab.source && !activeTab.continueFrom && activeTab.earlier !== undefined ? { version: activeTab.earlier, run: (id) => void goBack(id) } : undefined}
             onPublish={activeTab.source ? (id) => copyTab(id, 'publish') : undefined}
             // The runtime's own editor, opened by the person from the bar and
             // by nothing else: no app, address or message opens it.

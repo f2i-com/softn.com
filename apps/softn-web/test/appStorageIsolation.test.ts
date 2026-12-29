@@ -222,8 +222,8 @@ describe('two bundles with the same name and different bytes', () => {
     for (const { prefix } of cache.appDataStores(a.origin!)) ls.setItem(`${prefix}notes`, '["A"]');
 
     expect(cache.hasStoredData(b.origin)).toBe(false);
-    const result = cache.copyAppData(a.origin!, b.origin!);
-    expect(result.copied).toBe(2);
+    const { carryData } = await import('../src/lib/carryData');
+    expect(await carryData(a.origin!, b.origin!, { policy: 'update' })).toMatchObject({ ok: true, copied: 2 });
     expect(cache.hasStoredData(b.origin)).toBe(true);
     // A copy, not a move: the source keeps its data.
     expect(cache.hasStoredData(a.origin)).toBe(true);

@@ -31,6 +31,8 @@ interface FrameBarProps {
   onChange?: (id: string, way: ChangeWay) => void;
   /** Hands the running app to the publish page. Offered for an app the directory does not have. */
   onPublish?: (id: string) => void;
+  /** The version whose data the app went on with, still on this device as it was then, and going back to it. */
+  goBack?: { version: string; run: (id: string) => void };
   /** Opens, or puts away, the host's own editor beside the running app, for a host that has one for this app. */
   onEdit?: (id: string) => void;
   /** The host's editor is open on this app: the menu offers to stop. */
@@ -240,6 +242,7 @@ export function FrameBar({
   changeWays = [],
   onChange,
   onPublish,
+  goBack,
   onEdit,
   editing = false,
   homeLabel = 'Runtime',
@@ -340,6 +343,12 @@ export function FrameBar({
                     </a>
                     <CopyShareLink share={`${window.location.origin}/app/${slug}`} close={close} />
                   </>
+                )}
+                {goBack && (
+                  <button type="button" role="menuitem" className="softn-frame-menu-item" onClick={() => { close(); goBack.run(tab.id); }}>
+                    Go back to version {goBack.version}
+                    <small>With your data as it was before the update</small>
+                  </button>
                 )}
                 <button type="button" role="menuitem" className="softn-frame-menu-item softn-frame-phone-only" onClick={() => { close(); void toggleFullscreen(); }}>
                   {fullscreenLabel}

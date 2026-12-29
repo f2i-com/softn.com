@@ -282,41 +282,7 @@ describe('a record keyed by the truncated digest', () => {
   });
 });
 
-describe('copyAppData', () => {
-  it('copies every key, or none, and says which', async () => {
-    const ls = fakeLocalStorage();
-    ls.setItem('xdb:from:a', '1');
-    ls.setItem('xdb:from:b', '2');
-    ls.setItem('xdb:from:c', '3');
-    ls.setItem('xdb:to:existing', 'keep');
-    vi.stubGlobal('localStorage', ls);
-    const { copyAppData } = await freshCache();
-
-    const ok = copyAppData('from', 'to');
-    expect(ok).toEqual({ ok: true, copied: 3, total: 3, skipped: 0 });
-    expect(ls.snapshot()).toEqual({
-      'xdb:from:a': '1',
-      'xdb:from:b': '2',
-      'xdb:from:c': '3',
-      'xdb:to:a': '1',
-      'xdb:to:b': '2',
-      'xdb:to:c': '3',
-      'xdb:to:existing': 'keep',
-    });
-  });
-
-  it('keeps what the destination already has', async () => {
-    const ls = fakeLocalStorage();
-    ls.setItem('xdb:from:a', 'theirs');
-    ls.setItem('xdb:from:b', '2');
-    ls.setItem('xdb:to:a', 'mine');
-    vi.stubGlobal('localStorage', ls);
-    const { copyAppData } = await freshCache();
-    expect(copyAppData('from', 'to')).toEqual({ ok: true, copied: 1, total: 2, skipped: 1 });
-    expect(ls.getItem('xdb:to:a')).toBe('mine');
-    expect(ls.getItem('xdb:to:b')).toBe('2');
-  });
-
+describe('moving a build’s data', () => {
   it('restores the destination when a write part way through fails', async () => {
     const ls = fakeLocalStorage();
     ls.setItem('xdb:from:a', '1');
@@ -324,17 +290,7 @@ describe('copyAppData', () => {
     ls.setItem('xdb:from:c', '3');
     ls.setItem('xdb:to:b', 'older');
     vi.stubGlobal('localStorage', ls);
-    const { copyAppData, transferStorageKeys } = await freshCache();
-
-    // `a` writes, `b` is kept, `c` is refused.
-    ls.failAfterWrites(1);
-    const result = copyAppData('from', 'to');
-    expect(result.ok).toBe(false);
-    expect(result.copied).toBe(0);
-    expect(result.total).toBe(3);
-    expect(result.error).toMatch(/QuotaExceeded/);
-    // Destination exactly as before: its own `b`, and none of the source's.
-    expect(ls.snapshot()).toEqual({ 'xdb:from:a': '1', 'xdb:from:b': '2', 'xdb:from:c': '3', 'xdb:to:b': 'older' });
+    const { transferStorageKeys } = await freshCache();
 
     // A move that fails is a copy that failed: the source is intact too.
     ls.failAfterWrites(1);
@@ -343,12 +299,6 @@ describe('copyAppData', () => {
     expect(ls.snapshot()).toEqual({ 'xdb:from:a': '1', 'xdb:from:b': '2', 'xdb:from:c': '3', 'xdb:to:b': 'older' });
   });
 
-  it('refuses a copy onto itself or from nothing', async () => {
-    vi.stubGlobal('localStorage', fakeLocalStorage());
-    const { copyAppData } = await freshCache();
-    expect(copyAppData('same', 'same').ok).toBe(false);
-    expect(copyAppData('', 'to').ok).toBe(false);
-  });
 });
 
 describe('recordPermissionGrant', () => {

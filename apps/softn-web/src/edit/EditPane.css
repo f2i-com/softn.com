@@ -147,6 +147,19 @@
 }
 .softn-edit-whose--offer > span { flex: 1 1 14rem; }
 .softn-edit-whose--offer .softn-edit-btn { flex: 0 0 auto; }
+/* What the person's own copy starts with. */
+.softn-edit-start {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.2rem 1rem;
+  min-width: 0;
+  border-width: 0 0 1px;
+}
+.softn-edit-start legend { float: left; padding: 0; }
+.softn-edit-start label { display: inline-flex; align-items: center; gap: 0.35rem; min-height: 1.5rem; color: var(--paper); cursor: pointer; }
+.softn-edit-start input { flex: 0 0 auto; width: auto; margin: 0; accent-color: var(--focus, currentColor); }
+.softn-edit-start p { flex: 1 0 100%; margin: 0; }
 /* Read out, and not drawn: the words for what a mark shows the eye. */
 .softn-edit-sr {
   position: absolute;

@@ -164,10 +164,15 @@ export async function openDB(
       return row?.[current.keyPath];
     },
     getAllFromIndex: (store: string, index: string, value: unknown) => reading(found(store)).index(index).getAll(value),
-    transaction: (store: string, mode: 'readonly' | 'readwrite' = 'readonly') => {
-      if (mode !== 'readwrite') return { objectStore: (named: string = store) => reading(found(named)), done: Promise.resolve() };
-      const opened = writing(found(store));
-      return { objectStore: () => opened.store, done: opened.done };
+    transaction: (over: string | string[], mode: 'readonly' | 'readwrite' = 'readonly') => {
+      const names = Array.isArray(over) ? over : [over];
+      if (mode !== 'readwrite') return { store: reading(found(names[0])), objectStore: (named: string = names[0]) => reading(found(named)), done: Promise.resolve() };
+      const opened = new Map(names.map((name) => [name, writing(found(name))]));
+      return {
+        store: opened.get(names[0])!.store,
+        objectStore: (named: string = names[0]) => opened.get(named)!.store,
+        done: Promise.all([...opened.values()].map(({ done }) => done)).then(() => undefined),
+      };
     },
     close: () => {},
   };

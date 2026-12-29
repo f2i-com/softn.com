@@ -82,14 +82,14 @@ import {
   type SaveRequest,
   type SoftNContainerOptions,
   type SqliteOpName,
-  type DatabaseVersions,
-  type SqlitePersistenceStatus,
+  type DatabaseVersions, SqlitePersistenceStatus,
   type ThreeSceneOp,
   type VirtualDirEntry,
   type WorkerToHostMsg,
   type ZippEngineSource,
   type ZippEngineTier,
 } from './types';
+import { containerDiagnostics, type ContainerDiagnostics } from './diagnostics';
 import type { ExtensionSessionHandle } from './runtimes/manager';
 import type { SplitRealmSceneHost } from './vendor/webgl-scene-host';
 import { startModuleWorker } from './worker-start';
@@ -166,10 +166,17 @@ export interface SoftNContainerHandle {
    * An app that keeps nothing answers `temporary: true`.
    */
   flushDatabase(dbName?: string): Promise<SqlitePersistenceStatus | null>;
+  /**
+   * Saves all the app has now: its databases, its IndexedDB and where it was. Resolves once the
+   * browser has it, and rejects when any of it cannot be kept. For who copies what it saved.
+   */
+  saveNow(): Promise<void>;
   /** Read current SQLite persistence state (`saved` / `saving` / `unsaved-changes` / `storage-limit-reached`). */
   getDatabaseStatus(dbName?: string): SqlitePersistenceStatus | Record<string, SqlitePersistenceStatus> | null;
   /** The saved copies of the app's databases, for one that was saved under two names. Only with a local SQLite engine. */
   databaseVersions?: DatabaseVersions;
+  /** The app as somebody who builds it looks at it: what runs it, its requests, its databases. Not for an agent's session. */
+  diagnostics?: ContainerDiagnostics;
   /** Grant or revoke capabilities dynamically. */
   setGrantedCapabilities(caps: Capability[]): void;
   /** Update the container's active light/dark theme dynamically (applied to `softn:ui.css` viewports and future navigations). */
@@ -1363,6 +1370,7 @@ async function mountContainer(
       seedDatabase: async () => { throw new Error('Container SQLite bridge is not directly addressable in extension runtime mode'); },
       exportDatabase: async () => null,
       flushDatabase: async () => null,
+      saveNow: async () => undefined,
       getDatabaseStatus: () => ({}),
       setGrantedCapabilities: updateExtensionCaps,
       setTheme: () => undefined,
@@ -1400,6 +1408,7 @@ async function mountContainer(
           seedDatabase: async () => { throw new Error('SQLite is unavailable in legacy-ui mode'); },
           exportDatabase: async () => null,
           flushDatabase: async () => null,
+          saveNow: async () => undefined,
           getDatabaseStatus: () => ({}),
           setGrantedCapabilities: () => undefined,
           setTheme: () => undefined,
@@ -1434,6 +1443,7 @@ async function mountContainer(
         seedDatabase: async () => { throw new Error('SQLite is unavailable in legacy-ui mode'); },
         exportDatabase: async () => null,
         flushDatabase: async () => null,
+        saveNow: async () => undefined,
         getDatabaseStatus: () => ({}),
         setGrantedCapabilities: () => undefined,
         setTheme: () => undefined,
@@ -2868,6 +2878,8 @@ async function mountContainer(
   };
   let sessionSaveTimer: ReturnType<typeof setTimeout> | null = null;
   let sessionDirty = false;
+  /** Whether the browser has the session as it was last written. */
+  let sessionWriting: Promise<boolean> = Promise.resolve(true);
   const flushSessionNow = () => {
     if (!persistStorage) return;
     if (sessionSaveTimer !== null) {
@@ -2880,7 +2892,7 @@ async function mountContainer(
     // With the page's storage, that is where the app's localStorage is kept and read from (the
     // session's copy is read only without it): the copy is not written again. It was, all of
     // it, a few milliseconds after every key the app kept, to be read by nothing.
-    void saveContainerSession(storageBase, storage ? { ...liveSession, localStorage: Object.create(null) as Record<string, string> } : liveSession);
+    sessionWriting = saveContainerSession(storageBase, storage ? { ...liveSession, localStorage: Object.create(null) as Record<string, string> } : liveSession);
   };
   const persistSessionSoon = () => {
     if (!persistStorage || disposed) return;
@@ -6015,6 +6027,12 @@ async function mountContainer(
       if (agent || !localBackendTransport) return null;
       return localBackendTransport.exportDatabase(dbName);
     },
+    async saveNow(): Promise<void> {
+      if (agent || disposed || !persistStorage) return;
+      flushSessionNow();
+      const [session] = await Promise.all([sessionWriting, localBackendTransport?.saveAll(), idbWriting]);
+      if (!session) throw new Error('This browser could not keep what the app has in its tab.');
+    },
     async flushDatabase(dbName?: string): Promise<SqlitePersistenceStatus | null> {
       if (agent || !localBackendTransport) return null;
       return localBackendTransport.flushAndAck(dbName === undefined || dbName === null ? undefined : { dbKey: dbName });
@@ -6025,6 +6043,17 @@ async function mountContainer(
     },
     get databaseVersions() {
       return agent || !localBackendTransport ? undefined : localBackendTransport.databaseVersions;
+    },
+    get diagnostics() {
+      if (agent) return undefined;
+      return containerDiagnostics(
+        { pageEngine: activeTier, backend: archive.manifest.backend?.runtime ?? null },
+        localBackendTransport,
+        {
+          permissions: () => ({ asked: requestedCaps, allowed: [...grantedCaps] }),
+          files: (folder) => archive.listVirtualDirectory(folder),
+        }
+      );
     },
     setGrantedCapabilities: setGranted,
     setTheme(nextTheme: 'light' | 'dark' | 'auto') {

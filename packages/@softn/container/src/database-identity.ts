@@ -51,6 +51,8 @@ export interface KeptDatabaseMeta {
   tabId?: string;
   /** Copies under other keys that have nothing this one lacks, each with the digest it had when that was known. */
   supersedes?: Record<string, string>;
+  /** The app's PHP writes its text as text (`php-text.ts`). An older SoftN's did not, and said nothing. */
+  phpText?: 'utf-8';
 }
 
 /** The databases kept in the browser's storage, by key. */
@@ -200,6 +202,11 @@ export class DatabaseNames {
     const superseded = this.declared.find((other) => other.key === key)?.superseded ?? [];
     if (superseded.length === 0) return before;
     return { ...before, ...Object.fromEntries(superseded.map((other) => [other, this.digest(other)])) };
+  }
+
+  /** The other copies of a database that have something else in them. */
+  static undecided({ apart, older, superseded }: DeclaredDatabase): string[] {
+    return [...(apart ? [apart] : []), ...older.filter((copy) => !superseded.includes(copy))];
   }
 
   /** The declaration a key is kept for. */

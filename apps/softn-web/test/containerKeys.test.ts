@@ -4,7 +4,7 @@
  * person's saves forward, and the container looks for them under names of its own.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { copyAppData } from '../src/lib/appCache';
+import { carryData } from '../src/lib/carryData';
 import { containerStoragePrefix, handKeysToContainer, localStorePrefix } from '../src/lib/appCacheStorage';
 
 beforeEach(() => localStorage.clear());
@@ -13,10 +13,10 @@ afterEach(() => vi.restoreAllMocks());
 const inContainer = (origin: string, key: string) => localStorage.getItem(`${containerStoragePrefix(origin)}ls:${key}`);
 
 describe('keys kept before the app was a web container', () => {
-  it('reach the container of the build they were brought forward to, and the older build keeps its own', () => {
+  it('reach the container of the build they were brought forward to, and the older build keeps its own', async () => {
     localStorage.setItem(`${localStorePrefix('old')}save.v1`, '{"day":12}');
     localStorage.setItem(`xdb:old:scores`, '[]');
-    expect(copyAppData('old', 'new').ok).toBe(true);
+    expect((await carryData('old', 'new', { policy: 'update' })).ok).toBe(true);
     expect(handKeysToContainer('new')).toBe(1);
     expect(inContainer('new', 'save.v1')).toBe('{"day":12}');
     expect(localStorage.getItem(`${localStorePrefix('new')}save.v1`)).toBeNull();

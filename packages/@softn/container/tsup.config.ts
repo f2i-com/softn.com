@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import { transformSync } from 'esbuild';
 import { defineConfig } from 'tsup';
+import { xdbPin } from './scripts/xdb-release.mjs';
 
 const GUEST_SOURCE_FILE_RE =
   /(?:^|[\\/])(?:guest-(?:bundle|clock|canvas-and-ext|canvas-paths|web-apis|web-extras|browser-globals|indexeddb|media|sound|webgl|react-vendor|three-native|worker-scope|vendors)|shell-source|esm-linker)\.ts$/;
@@ -82,6 +83,10 @@ const runtimeThreeVendorPlugin = {
   },
 };
 
+/** What a host can say an app runs on: the engines this build is made with. */
+const read = (file: string) => JSON.parse(fs.readFileSync(new URL(file, import.meta.url), 'utf8')) as { version: string };
+const engines = JSON.stringify({ softn: read('./package.json').version, zipp: read('../core/wasm-zipp/SOURCE.json').version, xdb: xdbPin(process.env).version });
+
 export default defineConfig([
   // 1. NPM / Workspace Library Entries (`dist/index.js`, `dist/mount.js`, `dist/archive.js`, `dist/esm-linker.js`, `dist/backend.js`, `dist/runtime-needs.js`, `dist/screens.js`)
   {
@@ -104,6 +109,7 @@ export default defineConfig([
     minify: true,
     splitting: true,
     treeshake: true,
+    define: { __SOFTN_ENGINES__: engines },
     noExternal: ['@softn/bundle-format', 'fflate'],
     external: ['three', /^three\//, /^node:/],
     esbuildPlugins: [minifyGuestSourcesPlugin],
@@ -125,6 +131,7 @@ export default defineConfig([
     treeshake: true,
     define: {
       __SOFTN_INLINE_WORKER__: 'false',
+      __SOFTN_ENGINES__: engines,
     },
     noExternal: ['@softn/bundle-format', 'fflate'],
     external: [/^node:/],
