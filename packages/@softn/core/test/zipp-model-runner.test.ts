@@ -103,8 +103,8 @@ describe('the chat prompt', () => {
 describe('generation', () => {
   it.each(['cpu-js', 'wasm'] as const)('reads a long prompt in chunks exactly as a token at a time (%s)', async (backend) => {
     const { bytes } = tinyQwen3();
-    const chunked = await ZippModelRunner.open(blob(bytes), deps, { backend, context: 256, stepPrefillMax: 0 });
-    const stepped = await ZippModelRunner.open(blob(bytes), deps, { backend, context: 256, stepPrefillMax: 1000 });
+    const chunked = await ZippModelRunner.open(blob(bytes), deps, { backend, context: 256 });
+    const stepped = await ZippModelRunner.open(blob(bytes), deps, { backend, context: 256, promptChunk: 1 });
     expect(chunked.info).toMatchObject({ architecture: 'qwen3', family: 'qwen3', context: 256, backend });
     const a = await chunked.generate(longChat, greedy);
     const b = await stepped.generate(longChat, greedy);
@@ -153,6 +153,36 @@ describe('generation', () => {
     await pending;
     runner.dispose();
     await expect(runner.generate([{ role: 'user', content: 'three' }], greedy)).rejects.toThrow(/released/);
+  });
+
+  it('stops while it is still reading a prompt, and what it had read is not read again', async () => {
+    const { bytes } = tinyQwen3();
+    const runner = await ZippModelRunner.open(blob(bytes), deps, { backend: 'cpu-js', context: 256 });
+    const fresh = await ZippModelRunner.open(blob(bytes), deps, { backend: 'cpu-js', context: 256 });
+    let polls = 0;
+    const seen: string[] = [];
+    const stopped = await runner.generate(longChat, greedy, { cancelled: () => ++polls > 3, onText: (text) => { seen.push(text); } });
+    expect(stopped).toMatchObject({ finishReason: 'cancelled', generatedTokens: 0, text: '' });
+    expect(seen).toEqual([]);
+    const again = await runner.generate(longChat, greedy);
+    expect(again.reusedTokens).toBeGreaterThan(0);
+    expect(again.reusedTokens).toBeLessThan(again.promptTokens - 1);
+    expect(again.text).toBe((await fresh.generate(longChat, greedy)).text);
+    runner.dispose();
+    fresh.dispose();
+  });
+
+  it('gives the same reply for the same seed, whatever its caches held before', async () => {
+    const { bytes } = tinyQwen3();
+    const drawn = { temperature: 1.2, topK: 40, topP: 0.95, repetitionPenalty: 1.1, seed: 11, maxNewTokens: 12 };
+    const runner = await ZippModelRunner.open(blob(bytes), deps, { backend: 'cpu-js', context: 256 });
+    const first = await runner.generate(longChat, drawn);
+    const other = await runner.generate(longChat, { ...drawn, seed: 12 });
+    const second = await runner.generate(longChat, drawn);
+    expect(second.text).toBe(first.text);
+    expect(second.generatedTokens).toBe(first.generatedTokens);
+    expect(other.text).not.toBe(first.text);
+    runner.dispose();
   });
 
   it('opens with less context when the compute budget refuses what was asked, and still answers', async () => {

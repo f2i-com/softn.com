@@ -10,17 +10,18 @@
  * runtime runs that program on WebGPU, WebGL2, compiled WebAssembly kernels or
  * plain JavaScript, whichever this device has.
  *
- * Two prepared programs share the work. One reads a token at a time and keeps
- * the keys and values on the device between calls, so a conversation that
- * grows by a message only reads the new message. The other reads a long prompt
- * in chunks, where each weight is read once for many tokens; it is prepared
- * for that prompt and let go after, handing its caches to the first.
+ * ZIPP's CachedDecoder does the reading and the writing. Its programs hold one
+ * set of weights and one set of key/value caches on the device: one reads a
+ * long prompt in chunks, one goes a token at a time, and on WebGPU a third has
+ * the device choose the tokens itself, several to a submission, so that it
+ * does not wait for this thread between them. It knows which tokens its caches
+ * hold, so a conversation that grows by a message only reads the new message.
  *
  * Nothing here touches the page: a Worker owns the instance
  * (model-worker.ts), so a long generation never holds the app's thread, and
  * terminating the Worker is a hard stop.
  */
-import { zippCompute, zippModels, type ComputeRuntime, type ComputeSession, type DecodePlan, type GgufModule, type GgufTokenizer, type ModelLimits, type WeightStore } from './zipp-vendor';
+import { zippCompute, zippModels, type CachedDecoder, type ComputeRuntime, type DecodePlan, type GgufModule, type GgufTokenizer, type ModelLimits, type WeightStore } from './zipp-vendor';
 import { chatPrompt, stopTokens, supportsChat, visibleText, type ChatMessage } from './chat-template';
 
 /** GGUF's token types that a tokenizer matches inside text: control (3) and user-defined (4). */
@@ -79,9 +80,9 @@ export interface OpenOptions {
   /** Positions the key/value caches hold: the longest conversation plus reply. */
   context?: number;
   progress?: (phase: string) => void;
-  /** The longest new stretch of a prompt read a token at a time; past it, the prompt is read in chunks. */
-  stepPrefillMax?: number;
-  /** The compute runtime's allocation budget, in bytes (3 GiB unless a host holds less). */
+  /** How many tokens of a prompt are read at once (ZIPP's own choice for the backend unless given; 1 is a token at a time). */
+  promptChunk?: number;
+  /** The compute runtime's allocation budget, in bytes (see {@link budgetFor}). */
   budgetBytes?: number;
 }
 
@@ -131,9 +132,8 @@ const GB = 1024 * MB;
 export const MAX_CONTEXT = 4096;
 export const MAX_NEW_TOKENS = 2048;
 const DEFAULT_CONTEXT = 2048;
-/** Tokens a chunk reads at once, and the longest new stretch read a token at a time instead. */
-const CHUNK = 16;
-const STEP_PREFILL_MAX = 48;
+/** The tokens a repetition penalty looks back on. */
+const PENALTY_WINDOW = 64;
 
 /** The loader's limits, sized for a model a page can hold (ZIPP's lab uses the same). */
 function loaderLimits(context: number): ModelLimits {
@@ -144,15 +144,43 @@ function loaderLimits(context: number): ModelLimits {
   });
 }
 
+/**
+ * What a program may take, by the runtime's own count: every tensor in it, as
+ * if none were computed together or let go, and the caches once more for each
+ * program that uses them. It is several times what the device holds.
+ *
+ * WebGPU's decode kernels work on the caches where they lie and read only what
+ * has been written, so a longer context costs memory and no time: this is room
+ * for Qwen3-0.6B at the longest context, its prompts read in chunks. Everywhere
+ * else a step reads the caches whole, and a longer context is a slower reply:
+ * that model gets 1024 positions here, with room for the chunks.
+ */
+const budgetFor = (backend: ModelBackend): number => (backend === 'webgpu' ? 14 * GB : 4 * GB);
+
 /** The compute runtime's limits. Every carried cache counts as an output, which is why those are far past the defaults. */
 const COMPUTE_LIMITS = {
-  maxNodes: 8192, maxElements: 4194304, maxInputElements: 300_000_000,
-  maxOutputElements: 300_000_000, maxLogicalBytes: 3 * GB, maxWork: 200_000_000_000,
+  maxNodes: 8192, maxElements: 4194304, maxInputElements: 500_000_000,
+  maxOutputElements: 500_000_000, maxWork: 200_000_000_000,
   maxDimension: 1 << 21, maxSessions: 4, maxStepsPerRun: 64, maxWebGLTextureBytes: 2 * GB,
 };
 
 /** The least context a model is opened with when the budget refuses more. */
 const MIN_CONTEXT = 256;
+/** A GPU that fails to open a model with more context than this is asked again with half, before the CPU is. */
+const GPU_CONTEXT = 1024;
+/** The order in which backends are tried when none is asked for. */
+const BACKENDS: readonly ModelBackend[] = ['webgpu', 'webgl2', 'wasm', 'cpu-js'];
+
+/** What a model holds on the device: its weights, in the form they are kept in, and one set of caches. */
+function residentBytes({ program }: DecodePlan): number {
+  let bytes = 0;
+  for (const node of program.nodes) {
+    if (node.op !== 'input') continue;
+    if (node.data) bytes += node.data.byteLength ?? node.data.length * 4;
+    else if (node.carry !== undefined && node.shape) bytes += node.shape.reduce((n, d) => n * d, 4);
+  }
+  return bytes;
+}
 
 /** Whether the compute runtime refused a program for its size, which a smaller one may not be. */
 function overBudget(error: unknown): boolean {
@@ -187,23 +215,19 @@ function turnsForCancel(hooks: GenerateHooks): () => Promise<void> {
   };
 }
 
+/** Thrown to stop the decoder where a reply was cancelled. What it has read so far stays good. */
+const CANCELLED = Symbol('cancelled');
+
 export class ZippModelRunner {
-  #cached: number[] = [];
-  #seed: Record<string, unknown> | null = null;
   #busy = false;
   #closed = false;
-  /** The compute runtime refused the chunk program once; prompts are read a token at a time from then on. */
-  #chunkRefused = false;
 
   private constructor(
     private readonly engine: ZippEngine,
     private readonly tokenizer: GgufTokenizer,
     private readonly store: WeightStore,
     private readonly runtime: ComputeRuntime,
-    private readonly stepPlan: DecodePlan,
-    private readonly stepSession: ComputeSession,
-    private readonly config: unknown,
-    private readonly stepPrefillMax: number,
+    private readonly decoder: CachedDecoder,
     private readonly specials: readonly string[],
     readonly info: ModelInfo,
   ) {}
@@ -250,52 +274,61 @@ export class ZippModelRunner {
       store = new zippModels.WeightStore([index], limits);
       const weights = store;
       const backend = options.backend ?? 'auto';
-      const computeLimits = options.budgetBytes ? { ...COMPUTE_LIMITS, maxLogicalBytes: Math.floor(options.budgetBytes) } : COMPUTE_LIMITS;
 
-      /** The one-token program for `context` positions, prepared on the backend asked for or, chosen by us, the CPU kernels. */
-      const prepareAt = async (context: number) => {
-        progress('binding');
-        const plan = await zippModels.prepareDecode(
-          call('zipp_model_decode_stage', [JSON.stringify(config), JSON.stringify(context), '0', JSON.stringify(layers - 1), 'null', '1']),
-          weights, loaderLimits(context));
-        progress('preparing');
-        const attempt = async (on: ModelBackend) => {
-          const made = await zippCompute.createRuntime({ backend: on, limits: computeLimits, ...deps.kernels });
+      /** The first of these backends this device has. */
+      const start = async (names: readonly ModelBackend[]): Promise<ComputeRuntime> => {
+        let failure: unknown;
+        for (const name of names) {
           try {
-            return { plan, runtime: made, session: await made.prepare(plan.program, { typedOutputs: true }) };
+            return await zippCompute.createRuntime({
+              backend: name, limits: { ...COMPUTE_LIMITS, maxLogicalBytes: Math.floor(options.budgetBytes ?? budgetFor(name)) }, ...deps.kernels,
+            });
           } catch (error) {
-            made.dispose();
-            throw error;
+            failure = error;
           }
-        };
-        try {
-          return await attempt(backend);
-        } catch (error) {
-          // A GPU that offers an adapter can still refuse the program (memory,
-          // a lost device). Chosen by us, the device falls back to the CPU
-          // kernels; asked for by name, the failure is the answer. A program
-          // past the budget is past it on every backend.
-          if (backend !== 'auto' || overBudget(error)) throw error;
-          return attempt('wasm');
         }
+        throw failure;
+      };
+      const prepareAt = (on: ComputeRuntime, positions: number): Promise<CachedDecoder> => {
+        progress('preparing');
+        return zippModels.CachedDecoder.open({
+          runtime: on, weights, limits: loaderLimits(positions), chunk: options.promptChunk,
+          graph: (tokens) => call('zipp_model_decode_stage',
+            [JSON.stringify(config), JSON.stringify(positions), '0', JSON.stringify(layers - 1), 'null', JSON.stringify(tokens)]),
+        });
       };
 
-      // A context the compute runtime's budget refuses is halved until one
-      // fits: the key/value caches and their working copies grow with it, so
-      // a model's own ceiling is no promise this device can hold that much.
-      let context = Math.min(requested, described.max_context);
-      let prepared: { plan: DecodePlan; runtime: ComputeRuntime; session: ComputeSession };
+      runtime = await start(backend === 'auto' ? BACKENDS : [backend]);
+      const longest = Math.min(requested, described.max_context);
+      let context = longest;
+      let decoder: CachedDecoder;
       for (;;) {
         try {
-          prepared = await prepareAt(context);
+          decoder = await prepareAt(runtime, context);
           break;
         } catch (error) {
-          if (!overBudget(error) || context <= MIN_CONTEXT) throw error;
-          context = Math.max(MIN_CONTEXT, context >> 1);
+          const { backend: on } = runtime.info();
+          const gpu = on === 'webgpu' || on === 'webgl2';
+          if (overBudget(error)) {
+            // The key/value caches and their working copies grow with the
+            // context, so a model's own ceiling is no promise this device can
+            // hold that much: it is halved until it fits.
+            if (context <= MIN_CONTEXT) throw error;
+            context = Math.max(MIN_CONTEXT, context >> 1);
+          } else {
+            // A GPU that offers an adapter can still refuse the program
+            // (memory, a lost device). With half the caches it may not. Then
+            // the CPU kernels take over, unless the GPU was asked for by name.
+            if (!gpu || (context <= GPU_CONTEXT && backend !== 'auto')) throw error;
+            const half = context > GPU_CONTEXT ? Math.max(GPU_CONTEXT, context >> 1) : 0;
+            const failed = runtime;
+            runtime = null;
+            try { failed.dispose(); } catch { /* it has failed already */ }
+            runtime = await start([...(half ? [on as ModelBackend] : []), ...(backend === 'auto' ? ['wasm' as const] : [])]);
+            context = half && runtime.info().backend === on ? half : longest;
+          }
         }
       }
-      runtime = prepared.runtime;
-      const stepPlan = prepared.plan;
       const info: ModelInfo = {
         architecture,
         family: described.family,
@@ -303,12 +336,11 @@ export class ZippModelRunner {
         context,
         vocabSize: described.vocab_size,
         backend: runtime.info().backend,
-        residentMB: Math.round(runtime.residentBytes() / MB),
+        residentMB: Math.round(residentBytes(decoder.plan) / MB),
         plugin: { id: plugin.identity.id, version: plugin.identity.version },
       };
       progress('ready');
-      return new ZippModelRunner(engine, tokenizer, store, runtime, stepPlan, prepared.session, config,
-        clampInt(options.stepPrefillMax, 0, MAX_CONTEXT, STEP_PREFILL_MAX), specials, info);
+      return new ZippModelRunner(engine, tokenizer, store, runtime, decoder, specials, info);
     } catch (error) {
       try { runtime?.dispose(); } catch { /* already failing */ }
       try { store?.dispose(); } catch { /* already failing */ }
@@ -339,56 +371,8 @@ export class ZippModelRunner {
     this.#busy = true;
     try {
       return await this.#generate(messages, options, hooks);
-    } catch (error) {
-      // What the caches hold is unknown after a failed step, so nothing in
-      // them is trusted again: the next prompt is read from its first token.
-      this.#cached = [];
-      this.#seed = null;
-      throw error;
     } finally {
       this.#busy = false;
-    }
-  }
-
-  async #step(token: number, position: number, readback: boolean): Promise<Float32Array | null> {
-    const step = await zippModels.stepInputs(this.stepPlan, this.store, { position, token });
-    if (this.#seed) {
-      // The chunked prompt's caches, fed in once and carried from there as
-      // though this program had written them.
-      Object.assign(step.inputs, this.#seed);
-      this.#seed = null;
-    }
-    const out = await this.stepSession.run([step], { readback: readback ? ['logits'] : [] });
-    return readback ? out.outputs.logits.data : null;
-  }
-
-  /** The prompt a chunk at a time, in a program prepared for it and let go after; its caches seed the step program. */
-  async #chunked(prompt: number[]): Promise<Float32Array> {
-    const limits = loaderLimits(this.info.context);
-    this.engine.renewInstructionBudget();
-    const layers = (this.config as { num_layers: number }).num_layers;
-    const template = JSON.parse(String(this.engine.pythonCall('zipp_model_decode_stage',
-      [JSON.stringify(this.config), JSON.stringify(this.info.context), '0', JSON.stringify(layers - 1), 'null', JSON.stringify(CHUNK)])));
-    const plan = await zippModels.prepareDecode(template, this.store, limits);
-    const session = await this.runtime.prepare(plan.program, { resident: plan.resident, typedOutputs: true });
-    try {
-      let logits: Float32Array | null = null;
-      for (let position = 0; position < prompt.length; position += CHUNK) {
-        const tokens = prompt.slice(position, position + CHUNK);
-        const step = await zippModels.stepInputs(plan, this.store, { position, tokens, count: tokens.length });
-        const last = position + CHUNK >= prompt.length;
-        logits = (await session.run([step], { readback: last ? ['logits'] : [] })).outputs.logits?.data ?? null;
-      }
-      const caches = await session.download(plan.resident);
-      const seed: Record<string, unknown> = {};
-      for (const node of this.stepPlan.program.nodes) {
-        if (node.carry !== undefined) seed[node.id] = caches.outputs[node.carry].data;
-      }
-      this.#seed = seed;
-      if (!logits) throw new Error('The prompt produced no logits');
-      return logits;
-    } finally {
-      session.dispose();
     }
   }
 
@@ -401,74 +385,54 @@ export class ZippModelRunner {
       topK: clampInt(options.topK, 0, this.info.vocabSize, 20),
       topP: typeof options.topP === 'number' && options.topP > 0 && options.topP <= 1 ? options.topP : 0.8,
       repetitionPenalty: typeof options.repetitionPenalty === 'number' && options.repetitionPenalty >= 1 && options.repetitionPenalty <= 4 ? options.repetitionPenalty : 1.05,
+      penaltyWindow: PENALTY_WINDOW,
       random: zippModels.seededRandom(clampInt(options.seed, 0, 0xffffffff, Math.floor(Math.random() * 0xffffffff))),
     };
 
     // The caches already hold every position up to where this prompt first
     // differs from what they were written with; at least the last prompt token
-    // is read again, for its logits. Positions past that are stale and are
-    // written before anything can attend to them.
+    // is read again, for its logits.
+    const held = this.decoder.tokens;
     let shared = 0;
-    const limit = Math.min(this.#cached.length, prompt.length - 1);
-    while (shared < limit && this.#cached[shared] === prompt[shared]) shared++;
-    let logits: Float32Array | null = null;
-    let written = shared;
-    let chunked = false;
-    if (prompt.length - shared > this.stepPrefillMax && !this.#chunkRefused) {
-      try {
-        logits = await this.#chunked(prompt);
-        shared = 0;
-        written = prompt.length;
-        chunked = true;
-      } catch (error) {
-        // A chunk program past the compute budget: the prompt is read a token
-        // at a time instead, slower and the same. Not asked again.
-        if (!overBudget(error)) throw error;
-        this.#chunkRefused = true;
-      }
-    }
-    const turn = turnsForCancel(hooks);
-    if (!chunked) {
-      for (let position = shared; position < prompt.length; position++) {
-        await turn();
-        if (hooks.cancelled?.()) break;
-        logits = await this.#step(prompt[position], position, position === prompt.length - 1);
-        written = position + 1;
-      }
-    }
-    // The ids whose keys and values the step program's caches now hold.
-    const fed = prompt.slice(0, written);
-    this.#cached = fed;
+    const limit = Math.min(held.length, prompt.length - 1);
+    while (shared < limit && held[shared] === prompt[shared]) shared++;
 
-    const stops = stopTokens(this.tokenizer);
+    const turn = turnsForCancel(hooks);
     const generated: number[] = [];
-    const times: number[] = [];
-    let finishReason: GenerateResult['finishReason'] = written < prompt.length ? 'cancelled' : 'length';
+    let finishReason: GenerateResult['finishReason'];
     let text = '';
-    while (logits && written === prompt.length) {
-      await turn();
-      if (hooks.cancelled?.()) { finishReason = 'cancelled'; break; }
-      const next = zippModels.sampleLogits(logits, { ...sample, recent: [...prompt, ...generated].slice(-64) });
-      if (stops.has(next)) { finishReason = 'stop'; break; }
-      generated.push(next);
-      text = this.tokenizer.decode(Uint32Array.from(generated));
-      hooks.onText?.(visibleText(text));
-      if (generated.length >= maxNewTokens) { finishReason = 'length'; break; }
-      const position = prompt.length + generated.length - 1;
-      if (position >= this.info.context) { finishReason = 'context'; break; }
-      const began = performance.now();
-      logits = await this.#step(next, position, true);
-      times.push(performance.now() - began);
-      fed.push(next);
+    let first = 0;
+    let last = 0;
+    const reply = this.decoder.generate(prompt, {
+      ...sample, maxNewTokens, stop: [...stopTokens(this.tokenizer)], vocabulary: this.info.vocabSize,
+      // Between one piece of work and the next: a chunk of the prompt, or the tokens the device chose at once.
+      between: async () => {
+        await turn();
+        if (hooks.cancelled?.()) throw CANCELLED;
+      },
+    });
+    try {
+      for (;;) {
+        const step = await reply.next();
+        if (step.done) { finishReason = step.value; break; }
+        last = performance.now();
+        if (!generated.length) first = last;
+        generated.push(...step.value.tokens);
+        text = this.tokenizer.decode(Uint32Array.from(generated));
+        hooks.onText?.(visibleText(text));
+      }
+    } catch (error) {
+      if (error !== CANCELLED) throw error;
+      finishReason = 'cancelled';
     }
-    times.sort((a, b) => a - b);
     return {
       text: visibleText(text),
       finishReason,
       promptTokens: prompt.length,
       reusedTokens: shared,
       generatedTokens: generated.length,
-      msPerToken: times.length ? Math.round(times[times.length >> 1]) : 0,
+      // Those after the first, over all their time: a GPU gives several at once.
+      msPerToken: generated.length > 1 ? Math.round((last - first) / (generated.length - 1) * 10) / 10 : 0,
       backend: this.info.backend,
     };
   }
@@ -476,7 +440,7 @@ export class ZippModelRunner {
   dispose(): void {
     if (this.#closed) return;
     this.#closed = true;
-    try { this.stepSession.dispose(); } catch { /* closing */ }
+    try { this.decoder.dispose(); } catch { /* closing */ }
     try { this.runtime.dispose(); } catch { /* closing */ }
     try { this.store.dispose(); } catch { /* closing */ }
     try { this.engine.dispose(); } catch { /* closing */ }

@@ -42,34 +42,7 @@ export interface WeightStore {
   dispose(): void;
 }
 
-export interface GraphProgram {
-  nodes: Array<{ id: string; op: string; carry?: string; data?: unknown; dtype?: string }>;
-}
-
-export interface DecodePlan {
-  program: GraphProgram;
-  resident: string[];
-  context: number;
-  tokens: number;
-}
-
-export interface StepInput {
-  inputs: Record<string, unknown>;
-}
-
-export interface TensorOutput {
-  shape: number[];
-  data: Float32Array;
-}
-
-export interface ComputeSession {
-  run(steps: StepInput[], options: { readback: string[] }): Promise<{ outputs: Record<string, TensorOutput> }>;
-  download(names: string[]): Promise<{ outputs: Record<string, TensorOutput> }>;
-  dispose(): void;
-}
-
 export interface ComputeRuntime {
-  prepare(program: GraphProgram, options?: { resident?: string[]; typedOutputs?: boolean }): Promise<ComputeSession>;
   info(): { backend: string; [key: string]: unknown };
   residentBytes(): number;
   dispose(): void;
@@ -95,6 +68,39 @@ export interface SampleOptions {
   random?: () => number;
 }
 
+export interface DecodeOptions extends Omit<SampleOptions, 'recent'> {
+  maxNewTokens?: number;
+  /** Tokens that end the reply; the one that does is not given. */
+  stop?: readonly number[];
+  /** How many of the last tokens the repetition penalty is on. */
+  penaltyWindow?: number;
+  /** Awaited before each piece of work. What it throws ends the reply there, and what has been read stays usable. */
+  between?: () => void | Promise<void>;
+  /** How many logits a step has to give. */
+  vocabulary?: number;
+}
+
+/** A decode program as it is handed to the device: its inputs are the weights, the caches and what a step is fed. */
+export interface DecodePlan {
+  readonly program: {
+    readonly nodes: ReadonlyArray<{ op: string; carry?: string; shape?: readonly number[]; data?: { length: number; byteLength?: number } }>;
+  };
+}
+
+/** A model decoding from caches it keeps on the device (model-plugins/src/decoder.mjs). */
+export interface CachedDecoder {
+  /** The program of one token. */
+  readonly plan: DecodePlan;
+  /** The tokens the caches hold, from position 0. */
+  readonly tokens: number[];
+  /** Why prompts go a token at a time, if a chunk program was wanted and could not be had. */
+  readonly chunkUnavailable: string | null;
+  /** Why this thread chooses every token, if the device could have been asked to. */
+  readonly selfFeedingUnavailable: string | null;
+  generate(prompt: number[], options: DecodeOptions): AsyncGenerator<{ tokens: number[] }, 'stop' | 'length' | 'context', void>;
+  dispose(): void;
+}
+
 interface ModelPlugins {
   FileMapSource: new (entries: Map<string, Blob | Uint8Array>, options?: { maxEntries?: number; maxTotalBytes?: number }) => FileSource;
   PluginRegistry: new (limits?: Record<string, number>) => {
@@ -102,8 +108,17 @@ interface ModelPlugins {
   };
   openGGUF(source: FileSource, path: string, wasm: unknown, limits: ModelLimits): Promise<GgufIndex>;
   WeightStore: new (indexes: GgufIndex[], limits: ModelLimits) => WeightStore;
-  prepareDecode(template: unknown, store: WeightStore, limits: ModelLimits): Promise<DecodePlan>;
-  stepInputs(plan: DecodePlan, store: WeightStore, step: { position: number; token?: number; tokens?: number[]; count?: number }): Promise<StepInput>;
+  CachedDecoder: {
+    open(options: {
+      runtime: ComputeRuntime;
+      weights: WeightStore;
+      limits: ModelLimits;
+      /** The plugin's decode template over this many positions, or null for a number it builds none for. */
+      graph(tokens: number): unknown;
+      /** How many tokens of a prompt are read at once; the backend's own number unless given. */
+      chunk?: number;
+    }): Promise<CachedDecoder>;
+  };
   resolveLimits(overrides: Record<string, number>): ModelLimits;
   sampleLogits(logits: Float32Array, options: SampleOptions): number;
   seededRandom(seed: number): () => number;
