@@ -215,13 +215,14 @@ test('release.yml resolves ZIPP once in the gate and every job builds against th
   assert.ok(website.includes('ZIPP_OLDER_ALLOWED: ${{ needs.gate.outputs.zipp-older-allowed }}') && website.includes('ZIPP_LATEST: ${{ needs.gate.outputs.zipp-latest }}'), 'the notes say when the release is not ZIPP\'s latest');
   assert.ok(!website.includes('gh release') && !website.includes('contents: write'), 'the packaging job cannot publish');
 
-  // Only the last job writes to the release: after the gate, the
-  // verification, the browser journeys and the packaging, and only with what
-  // the packaging kept, checked against its digests again.
+  // Only the last job writes to the release: after the gate, the packaging and
+  // the word on every check (the compatibility suite, the verification and the
+  // browser journeys, which release-checks.test.mjs runs through), and only
+  // with what the packaging kept, checked against its digests again.
   const publish = job(release, 'publish');
-  assert.ok(publish.includes('needs: [gate, verify, e2e, website]'));
-  assert.ok(publish.includes("needs.gate.result == 'success'") && publish.includes("needs.website.result == 'success'"), 'a failed gate or packaging stops the release even when the tests are skipped');
-  assert.ok(publish.includes("needs.gate.outputs.skip == 'true' || (needs.verify.result == 'success' && needs.e2e.result == 'success')"), 'the tests pass, or were skipped on purpose');
+  assert.ok(publish.includes('needs: [gate, website, checks]'));
+  for (const id of ['gate', 'website', 'checks']) assert.ok(publish.includes(`needs.${id}.result == 'success'`), `a failed ${id} stops the release even when the tests are skipped`);
+  assert.ok(/needs: \[gate, runner, website, compatibility, verify, e2e\]/.test(job(release, 'checks')), 'and the word is on all of them');
   assert.ok(publish.includes('contents: write'));
   inOrder(publish, 'publish', 'actions/download-artifact@', 'sha256sum -c ./*.sha256 --strict', 'gh release create', 'gh release upload');
   assert.ok(!publish.includes('run: npm') && !publish.includes('actions/checkout@'), 'it builds nothing');

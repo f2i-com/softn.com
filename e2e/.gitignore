@@ -2,3 +2,4 @@
 # uploads them as artifacts; locally they are looked at and thrown away.
 test-results/
 playwright-report/
+results.json

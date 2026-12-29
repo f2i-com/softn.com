@@ -16,15 +16,22 @@
  *   - `chromium` is the per-commit gate (`npm run e2e`): every desktop spec,
  *     one browser, fast and steady on every push.
  *   - The rest are the matrix the audit's TEST_PLAN.md §1 asks for on a
- *     schedule or a release (`npm run e2e:matrix`, run by hand; no workflow
- *     schedules it yet): the same desktop specs in Firefox and WebKit, Studio's
+ *     schedule or a release (`npm run e2e:matrix`; .github/workflows/nightly.yml
+ *     runs it every night): the same desktop specs in Firefox and WebKit, Studio's
  *     phone layout at 390 and 360 px with touch and reduced motion, and the
  *     desktop editors at 200 % zoom. The gate never waits on these — a
  *     WebKit download or a phone-only regression is a scheduled failure,
  *     not a blocked merge.
  *
+ * Tests marked `@engines` are also a suite of their own (`npm run e2e:engines`):
+ * what a release has to pass whenever the ZIPP or the XDB it ships changed. Each
+ * names what it covers in an annotation, and scripts/checks/playwright-report.mjs
+ * has the list of what must be covered.
+ *
  * Where a spec fails, the trace, the screenshot and the console log the
- * helpers attach are in test-results/, which the CI jobs upload.
+ * helpers attach are in test-results/, which the CI jobs upload. What ran and
+ * what did not is in results.json (SOFTN_E2E_JSON names another file, and asks
+ * for one outside CI).
  */
 import { defineConfig, devices } from '@playwright/test';
 import path from 'node:path';
@@ -43,6 +50,7 @@ const port = Number(process.env.SOFTN_E2E_PORT || 1425);
 const baseURL = process.env.SOFTN_E2E_URL || `http://127.0.0.1:${port}`;
 const externalServer = Boolean(process.env.SOFTN_E2E_URL);
 const isCI = Boolean(process.env.CI);
+const json = process.env.SOFTN_E2E_JSON ? path.resolve(process.env.SOFTN_E2E_JSON) : isCI ? path.join(here, 'results.json') : null;
 
 /** Studio, Builder and the runtime in their desktop layouts; under 900px the Builder is still the editor, with its panels opened as sheets over the canvas. */
 const desktop = { width: 1280, height: 800 };
@@ -52,7 +60,7 @@ const desktop = { width: 1280, height: 800 };
  * plus the cheap UX checks. Phone and zoom specs are matched by name below
  * and never run in a desktop project.
  */
-const desktopSpecs = /\/(studio-handoff|builder-handoff|builder-start|builder-hostile-file|site-publish-keys|directory-navigation|site-not-found|builder-export-dialog|browser-capabilities|site-workspace|site-games|runtime-directory|runtime-change-it|runtime-extensions|dotnet-windows|database-durability|database-notice|developer-panel|propose-fix|api-editor|connections|app-versions|visual-designers|python-runtime|docs-and-bar|studio-onboarding|app-isolation|local-model|one-engine|offline-app|classic-delivery|offline-web-examples|editor-engine-cache|web-starters|database-authoring|component-sources|import-component-source|insecure-origin|page-failures|web-habits|webassembly|web-container|web-container-frameworks|game-studio(?:-webgpu(?:-post|-cloth)?|-levels|-backend|-player|-agent|-transfer|-workspace|-more|-gpu|-particle-collisions|-glass|-parcels|-neon|-lighting|-animation|-motion|-vehicles|-lake|-soft|-navigation|-look|-cinema|-flat|-editor|-rules|-files)?|web-battery|phone-graphics|game-input|web-audio)\.spec\.ts$/;
+const desktopSpecs = /\/(studio-handoff|builder-handoff|builder-start|builder-hostile-file|site-publish-keys|directory-navigation|site-not-found|builder-export-dialog|browser-capabilities|site-workspace|site-games|runtime-directory|runtime-change-it|runtime-extensions|dotnet-windows|database-durability|database-notice|developer-panel|propose-fix|api-editor|connections|app-versions|engine-compat|visual-designers|python-runtime|docs-and-bar|studio-onboarding|app-isolation|local-model|one-engine|offline-app|classic-delivery|offline-web-examples|editor-engine-cache|web-starters|database-authoring|component-sources|import-component-source|insecure-origin|page-failures|web-habits|webassembly|web-container|web-container-frameworks|game-studio(?:-webgpu(?:-post|-cloth)?|-levels|-backend|-player|-agent|-transfer|-workspace|-more|-gpu|-particle-collisions|-glass|-parcels|-neon|-lighting|-animation|-motion|-vehicles|-lake|-soft|-navigation|-look|-cinema|-flat|-editor|-rules|-files)?|web-battery|phone-graphics|game-input|web-audio)\.spec\.ts$/;
 
 /** Studio's phone editor plus the landing page and runnable teaching example. */
 const mobileSpecs = /\/(studio-mobile|site-workspace|runtime-directory)\.spec\.ts$/;
@@ -82,9 +90,12 @@ export default defineConfig({
   // app the others could see) and, on the built-in PHP server, parallel
   // pages only queue behind each other.
   workers: 1,
-  reporter: isCI
-    ? [['list'], ['html', { open: 'never', outputFolder: path.join(here, 'playwright-report') }], ['github']]
-    : [['list'], ['html', { open: 'never', outputFolder: path.join(here, 'playwright-report') }]],
+  reporter: [
+    ['list'],
+    ['html', { open: 'never', outputFolder: path.join(here, 'playwright-report') }],
+    ...(isCI ? [['github'] as const] : []),
+    ...(json ? [['json', { outputFile: json }] as const] : []),
+  ],
   use: {
     baseURL,
     trace: 'retain-on-failure',

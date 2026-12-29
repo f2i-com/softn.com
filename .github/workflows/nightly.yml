@@ -1,0 +1,192 @@
+name: Nightly browsers
+
+# The whole browser matrix of e2e/playwright.config.ts, every night: the desktop
+# journeys in Chromium, Firefox and WebKit, Studio and the site at two phone
+# widths with touch, and the desktop editors at 200 % zoom. A release runs only
+# the Chromium journeys, and may leave those out; the other five projects used
+# to run when somebody thought of it, by hand.
+#
+# Nothing waits for this and nothing is published by it. A failed night is a red
+# run with the traces of what failed, and a summary that says per project what
+# passed, what failed and what was skipped and why. A project that ran no test
+# at all fails the night too: a browser that was not installed, or a pattern that
+# matches no file any more, looks like success otherwise.
+#
+# A night on a commit that already passed one is left out: its result is known.
+# GitHub runs the schedule of the default branch only; start it by hand for
+# another branch (gh workflow run nightly.yml --ref <branch>).
+on:
+  schedule:
+    - cron: '17 16 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: nightly-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  needed:
+    name: Is there anything new
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    outputs:
+      run: ${{ steps.find.outputs.run }}
+    steps:
+      - id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          BRANCH: ${{ github.ref_name }}
+        run: |
+          run=true
+          if [[ "$GITHUB_EVENT_NAME" == "schedule" ]]; then
+            # A run that found nothing new ran no browser: only one that did is a result.
+            for id in $(gh run list --workflow nightly.yml --branch "$BRANCH" --status success --commit "$GITHUB_SHA" --limit 5 --json databaseId --jq '.[].databaseId' || true); do
+              if [[ "$(gh api "repos/$GH_REPO/actions/runs/$id/jobs?per_page=100" --jq '[.jobs[] | select(.name == "What ran") | .conclusion] | first // ""' || true)" == "success" ]]; then
+                run=false
+                echo "Not run: $GITHUB_SHA passed the whole matrix in run $id." >> "$GITHUB_STEP_SUMMARY"
+              fi
+            done
+          fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+
+  # Built once, for every browser. A tar, because an artifact leaves out files
+  # whose names start with a dot, and the site has some.
+  site:
+    name: Build the site with the example bundles
+    needs: needed
+    if: needs.needed.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+      - name: Install the ZIPP release
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node packages/@softn/core/scripts/fetch-zipp-release.mjs --ensure
+      - name: Cache demo bundles
+        uses: actions/cache@v6
+        with:
+          path: apps/softn-web/public/demos/*.softn
+          key: demos-${{ hashFiles('apps/softn-web/public/demos/index.json') }}
+      - name: Fetch the demo bundles
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: npm run fetch:demos
+      - name: Build the site
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: SOFTN_WITH_DEMOS=1 SOFTN_NO_PRECOMPRESS=1 npm run build:site
+      # The tests import the packages, which are read from their dist/.
+      - name: Pack it
+        run: tar -cf site.tar dist packages/@softn/*/dist packages/@softn/core/wasm-zipp*
+      - uses: actions/upload-artifact@v7
+        with:
+          name: site
+          path: site.tar
+          retention-days: 1
+          if-no-files-found: error
+
+  journeys:
+    name: ${{ matrix.name }} (${{ matrix.shard }})
+    needs: site
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      # One browser's bad night says nothing about the others'.
+      fail-fast: false
+      matrix:
+        name: [chromium, firefox, webkit]
+        shard: [1/4, 2/4, 3/4, 4/4]
+        include:
+          - name: phone-and-zoom
+            shard: 1/1
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+      - uses: actions/download-artifact@v8
+        with:
+          name: site
+      - name: Unpack the site
+        run: tar -xf site.tar && rm site.tar
+      - name: Install the browser
+        run: npx playwright install --with-deps ${{ matrix.name == 'phone-and-zoom' && 'chromium' || matrix.name }}
+      - name: Run the journeys
+        env:
+          CI: 'true'
+        run: npm run e2e:matrix -- ${{ matrix.name == 'phone-and-zoom' && '--project=mobile-chromium --project=mobile-chromium-360 --project=zoom-200' || format('--project={0}', matrix.name) }} --shard=${{ matrix.shard }}
+      - name: Name the report
+        if: always()
+        id: report
+        run: |
+          part="${{ matrix.name }}-${{ strategy.job-index }}"
+          echo "part=$part" >> "$GITHUB_OUTPUT"
+          if [[ -f e2e/results.json ]]; then mv e2e/results.json "report-$part.json"; fi
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: report-${{ steps.report.outputs.part }}
+          path: report-${{ steps.report.outputs.part }}.json
+          if-no-files-found: ignore
+      - name: Keep the traces of any failure
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: traces-${{ steps.report.outputs.part }}
+          path: |
+            e2e/test-results
+            e2e/playwright-report
+          retention-days: 14
+          if-no-files-found: ignore
+
+  # Says what the night was, however the parts ended: a part that broke off
+  # before its report was written is missed here by the count of them.
+  report:
+    name: What ran
+    needs: [needed, journeys]
+    if: always() && needs.needed.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: report-*
+          path: reports
+          merge-multiple: true
+      - name: Per project, and what failed or was skipped
+        run: node scripts/checks/playwright-report.mjs reports/*.json --projects chromium,firefox,webkit,mobile-chromium,mobile-chromium-360,zoom-200 --reports 13 --out night.json
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: night
+          path: night.json
+          if-no-files-found: ignore

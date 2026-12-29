@@ -105,7 +105,8 @@ function watchRuntimeRequests(page: Page): Fetched[] {
   const wanted = (request: Request) => !kept.has(request) && /container-runtime|\.wasm(?:$|\?)/.test(new URL(request.url()).pathname);
   page.on('requestfinished', (request) => {
     if (!wanted(request)) return;
-    void request.response().then((response) => fetched.push({ path: new URL(request.url()).pathname, status: response?.status() ?? 0 }));
+    // (One that ends with the page has no response to ask for any more.)
+    void request.response().then((response) => fetched.push({ path: new URL(request.url()).pathname, status: response?.status() ?? 0 }), () => undefined);
   });
   page.on('requestfailed', (request) => {
     if (wanted(request)) fetched.push({ path: new URL(request.url()).pathname, status: 0 });
@@ -207,7 +208,8 @@ test('an app that formats with Intl runs on the engine the runtime already has, 
     const folder = ofFolder(fetched);
     expect(folder.filter((entry) => entry.status !== 200)).toEqual([]);
     // No engine from the folder: the site's own, which it keeps once under /shared/assets/.
-    expect([...new Set(names(folder))]).toEqual(['container-worker.js', 'engines/zipp-python-base.glue.js']);
+    // With it the part of the guest that says which language the person has.
+    expect([...new Set(names(folder))]).toEqual(['container-worker.js', 'engines/zipp-python-base.glue.js', expect.stringMatching(/^worker-chunks\/guest-web-extras-[\w-]+\.js$/)]);
     const engines = fetched.filter((entry) => /\.wasm$/.test(entry.path)).map((entry) => entry.path);
     expect(engines.every((path) => /^\/shared\/assets\/zipp_wasm_bg-[\w-]+\.wasm$/.test(path)), JSON.stringify(engines)).toBe(true);
     expect(log.uncaught).toEqual([]);
@@ -343,7 +345,7 @@ const TWO_PAGES_PRICES = page_(
   `document.getElementById('out').textContent = 'Total: ' + new Intl.NumberFormat('en-US').format(1234567.891);`
 );
 
-offlineTest('a web container opened once online is installed, and opens from Home and runs with the network gone', async ({ page, context, offlineSite, browserName }, testInfo) => {
+offlineTest('a web container opened once online is installed, and opens from Home and runs with the network gone', { tag: '@engines', annotation: { type: 'covers', description: 'starting offline' } }, async ({ page, context, offlineSite, browserName }, testInfo) => {
   // Measured: Playwright's WebKit on Windows cannot reload any page a service worker serves
   // once the network is off ("WebKit encountered an internal error", a page of three lines
   // and a worker of four as well); Chromium and Firefox do. The install itself is checked

@@ -31,7 +31,9 @@
  * (or `node scripts/build/build-site.mjs --with-demos`). Without them the
  * directory would be empty and Studio and Builder would have nothing at
  * /demos/ to open, so a root without demos/index.json is refused up front
- * rather than found out one failing test at a time.
+ * rather than found out one failing test at a time. A release's own website
+ * carries none; `--without-demos` (or SOFTN_TOPOLOGY_WITHOUT_DEMOS=1) serves
+ * that, for the tests that bring their own apps (`npm run e2e:engines`).
  *
  * Needs `php` on PATH with pdo_sqlite and zip. This exits non-zero rather
  * than pretending when it is missing: a gate that silently passes because
@@ -55,6 +57,7 @@ const root = path.resolve(opt('--root') ?? process.env.SOFTN_TOPOLOGY_ROOT ?? pa
 const requestedPort = Number(opt('--port') ?? process.env.SOFTN_TOPOLOGY_PORT ?? 0);
 const host = opt('--host') ?? '127.0.0.1';
 const keepData = args.includes('--keep-data');
+const withoutDemos = args.includes('--without-demos') || process.env.SOFTN_TOPOLOGY_WITHOUT_DEMOS === '1';
 
 function fail(message) {
   console.error(`serve-topology: ${message}`);
@@ -62,7 +65,7 @@ function fail(message) {
 }
 
 const REQUIRED = ['index.html', 'web/index.html', 'studio/index.html', 'builder/index.html', 'play/index.html', 'api/index.php', 'api/router.php', 'demos/index.json'];
-for (const required of REQUIRED) {
+for (const required of REQUIRED.filter((file) => !withoutDemos || !file.startsWith('demos/'))) {
   if (!fs.existsSync(path.join(root, required))) {
     fail(
       `${root} has no ${required}.\n` +

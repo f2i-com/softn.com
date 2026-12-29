@@ -50,6 +50,16 @@ name: Release
 # archives the packaging job built, checked and kept with the run, after
 # checking each against its digest once more. In a row the three took half an
 # hour; side by side a release waits for the slowest of them.
+#
+# `skip-tests` leaves out the verification and the journeys. It does not reach
+# `compatibility`: ZIPP and XDB are released on their own, and a new one can
+# break what apps have saved without a line of this repository changing. The
+# packaging job records which engines it packed, from their bytes, and compares
+# them with the record on the release before (release-engines.mjs). When they
+# are the same files the suite is not needed; when they are not, or nobody can
+# say, the packaged website itself has to pass it. `checks` then writes down
+# what ran, what did not and why, for the release notes, and its answer is what
+# `publish` goes by (release-checks.mjs).
 on:
   push:
     tags:
@@ -61,7 +71,7 @@ on:
         required: true
         type: string
       skip-tests:
-        description: Ship the build without the verify and browser gates (for a patch whose commits already passed CI on main). The release notes say so.
+        description: Ship the build without the verify and browser gates (for a patch whose commits already passed CI on main). The release notes say so. A changed ZIPP or XDB still has to pass the compatibility suite.
         required: false
         type: boolean
         default: false
@@ -260,6 +270,17 @@ jobs:
         env:
           CI: 'true'
         run: npm run e2e -- --shard=${{ matrix.shard }}/4
+      # How many ran, and which were skipped and why: the release notes say both.
+      - name: What ran
+        if: always()
+        run: node scripts/checks/playwright-report.mjs e2e/results.json --out journeys-${{ matrix.shard }}.json
+      - name: Keep the summary for the release notes
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: journeys-${{ env.RELEASE_TAG }}-${{ matrix.shard }}
+          path: journeys-${{ matrix.shard }}.json
+          if-no-files-found: ignore
       - name: Keep the traces of any failure
         if: failure()
         uses: actions/upload-artifact@v7
@@ -378,6 +399,9 @@ jobs:
     if: needs.gate.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    outputs:
+      engines-changed: ${{ steps.engines.outputs.changed }}
+      engines-why: ${{ steps.engines.outputs.why }}
     env:
       ZIPP_RELEASE: ${{ needs.gate.outputs.zipp-release }}
       ZIPP_SUMS_SHA256: ${{ needs.gate.outputs.zipp-sums-sha256 }}
@@ -485,12 +509,6 @@ jobs:
           node scripts/release/release-explainers.mjs --tag "$RELEASE_TAG" --out release
           test -f release/RELEASE-GUIDE.md && test -f release/RELEASE-NOTES.md
 
-      - name: Record skipped gates in the release notes
-        if: needs.gate.outputs.skip == 'true'
-        run: |
-          set -euo pipefail
-          printf '%s\n' '' '> Built with skip-tests: the verify and browser gates were not run for this tag.' >> release/RELEASE-NOTES.md
-
       # The installed engine's SOURCE.json must name the artifact that is really
       # there, and every shipped dependency must have its licence text: both
       # end up inside the archive.
@@ -513,6 +531,16 @@ jobs:
             echo "BUILD-INFO.json reports a dirty tree; the build did not come from the tag alone" >&2
             exit 1
           fi
+
+      # Which ZIPP and which XDB this site carries, from the bytes, and whether they
+      # are the ones the release before carried. Not finding that out is an answer
+      # too (they count as changed); engines that are not their release's files stop
+      # the job here.
+      - name: Record the engines and compare them with the release before
+        id: engines
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/release/release-engines.mjs --tag "$RELEASE_TAG" --out release --site dist
 
       - name: Package and verify the archive
         run: node scripts/release/package-site.mjs --tag "$RELEASE_TAG" --out release
@@ -684,6 +712,8 @@ jobs:
           path: |
             release/softn-website-*.zip
             release/softn-website-*.sha256
+            release/softn-engines-*.json
+            release/softn-engines-*.json.sha256
             release/RELEASE-GUIDE.md
             release/RELEASE-NOTES.md
           if-no-files-found: error
@@ -714,15 +744,153 @@ jobs:
           compression-level: 0
           if-no-files-found: error
 
-  # The only job that writes to the release, and only once the tagged commit
-  # has passed verify and the browser journeys (or the gates were skipped on
-  # purpose) and the website job has built and checked every archive. What it
-  # attaches are the files that job kept with the run, each checked against
-  # its digest again after the hand-over.
+  # What an app's data rests on, on the engines this release ships: the packaged
+  # website, unpacked and served, in Chromium. An app in each language makes its
+  # database and has it again, a migration goes through and another is taken
+  # back, storage refuses and runs out, two tabs work at once, a game keeps its
+  # score, and apps start with the network gone. The list of what it has to cover
+  # is COVERS.engines in scripts/checks/playwright-report.mjs, and a test of it
+  # that was skipped is a failure. `skip-tests` does not skip this job.
+  compatibility:
+    name: Apps' data on the shipped engines
+    needs: [gate, website]
+    # Anything but a plain "false" runs it: a comparison that said nothing is not an unchanged engine.
+    if: needs.website.outputs.engines-changed != 'false'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      ZIPP_RELEASE: ${{ needs.gate.outputs.zipp-release }}
+      ZIPP_SUMS_SHA256: ${{ needs.gate.outputs.zipp-sums-sha256 }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: refs/tags/${{ env.RELEASE_TAG }}
+          persist-credentials: false
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+      # The tests make their apps with the packages; the engines they run on are the archive's.
+      - name: Install the ZIPP release
+        # Through GitHub's API, signed in (fetch-zipp-release.mjs): this step alone gets the token.
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node packages/@softn/core/scripts/fetch-zipp-release.mjs --ensure
+      - name: Build the packages the tests import
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: npm run build:packages
+      - name: Take the packaged website
+        uses: actions/download-artifact@v8
+        with:
+          name: website-${{ env.RELEASE_TAG }}
+          path: packaged
+      - name: Unpack it
+        run: |
+          set -euo pipefail
+          (cd packaged && sha256sum -c ./*.sha256 --strict)
+          mkdir compatibility-site
+          unzip -q packaged/softn-website-*.zip -d compatibility-site
+      - name: Which Playwright the lockfile pins
+        id: pw
+        run: echo "version=$(node -p "require('./node_modules/@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
+      - name: Keep Playwright's Chromium between runs
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-${{ runner.os }}-${{ steps.pw.outputs.version }}
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+      - name: Run the compatibility suite on the packaged website
+        env:
+          CI: 'true'
+          SOFTN_TOPOLOGY_ROOT: compatibility-site
+          SOFTN_TOPOLOGY_WITHOUT_DEMOS: '1'
+        run: npm run e2e:engines
+      - name: What ran, and whether it covers what it has to
+        if: always()
+        run: node scripts/checks/playwright-report.mjs e2e/results.json --projects chromium --covers engines --out compatibility.json
+      - name: Keep the summary for the release notes
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: compatibility-${{ env.RELEASE_TAG }}
+          path: compatibility.json
+          if-no-files-found: ignore
+      - name: Keep the traces of any failure
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: compatibility-traces-${{ env.RELEASE_TAG }}
+          path: |
+            e2e/test-results
+            e2e/playwright-report
+          if-no-files-found: ignore
+
+  # What was checked, once every job has ended however it ended: the section of
+  # the release notes, and whether the release may go out. A check that did not
+  # run is written down as not run, with the reason; one that had no reason not
+  # to run fails this job, and so does anything that failed.
+  checks:
+    name: What was checked
+    needs: [gate, runner, website, compatibility, verify, e2e]
+    if: always() && !cancelled()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: refs/tags/${{ env.RELEASE_TAG }}
+          persist-credentials: false
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+      - name: Take the compatibility suite's summary
+        if: needs.compatibility.result != 'skipped'
+        # Without it the next step says so and refuses the release.
+        continue-on-error: true
+        uses: actions/download-artifact@v8
+        with:
+          name: compatibility-${{ env.RELEASE_TAG }}
+          path: ran
+      - name: Take the browser journeys' summaries
+        if: needs.e2e.result != 'skipped'
+        continue-on-error: true
+        uses: actions/download-artifact@v8
+        with:
+          pattern: journeys-${{ env.RELEASE_TAG }}-*
+          path: ran
+          merge-multiple: true
+      - name: Write down what was checked, and decide
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: node scripts/release/release-checks.mjs --out release --ran ran
+      - name: Keep the section for the release notes
+        uses: actions/upload-artifact@v7
+        with:
+          name: checks-${{ env.RELEASE_TAG }}
+          path: release/RELEASE-CHECKS.md
+          if-no-files-found: error
+
+  # The only job that writes to the release, and only once `checks` has said
+  # that everything this release had to pass did, and the website job has built
+  # and checked every archive. What it attaches are the files that job kept
+  # with the run, each checked against its digest again after the hand-over.
   publish:
     name: Publish the release
-    needs: [gate, verify, e2e, website]
-    if: always() && !cancelled() && needs.gate.result == 'success' && needs.website.result == 'success' && (needs.gate.outputs.skip == 'true' || (needs.verify.result == 'success' && needs.e2e.result == 'success'))
+    needs: [gate, website, checks]
+    # Its own conditions, not "all before it succeeded": a job skipped on purpose would stop it.
+    if: always() && !cancelled() && needs.gate.result == 'success' && needs.website.result == 'success' && needs.checks.result == 'success'
     permissions:
       contents: write
     runs-on: ubuntu-latest
@@ -746,12 +914,20 @@ jobs:
         with:
           name: formlogic-runtime-${{ env.RELEASE_TAG }}
           path: release
+      - name: Take the record of what was checked
+        uses: actions/download-artifact@v8
+        with:
+          name: checks-${{ env.RELEASE_TAG }}
+          path: release
       - name: Check every archive against its digest
         run: |
           set -euo pipefail
-          test -f release/RELEASE-NOTES.md && test -f release/RELEASE-GUIDE.md
+          test -f release/RELEASE-NOTES.md && test -f release/RELEASE-GUIDE.md && test -f release/RELEASE-CHECKS.md
+          test -f "release/softn-engines-$RELEASE_TAG.json"
           (cd release && sha256sum -c ./*.sha256 --strict)
-          test "$(ls release/*.zip | wc -l)" -eq "$(ls release/*.sha256 | wc -l)"
+          test "$(ls release/*.zip release/softn-engines-*.json | wc -l)" -eq "$(ls release/*.sha256 | wc -l)"
+          printf '\n' >> release/RELEASE-NOTES.md
+          cat release/RELEASE-CHECKS.md >> release/RELEASE-NOTES.md
           echo "to attach: $(ls release | tr '\n' ' ')"
       - name: Attach all hosting archives to the release
         env:
@@ -767,7 +943,7 @@ jobs:
             gh release create "$RELEASE_TAG" --verify-tag --draft --title "SoftN $RELEASE_TAG" $prerelease --notes-file release/RELEASE-NOTES.md
             draft=true
           fi
-          gh release upload "$RELEASE_TAG" release/*.zip release/*.sha256 release/RELEASE-GUIDE.md --clobber
+          gh release upload "$RELEASE_TAG" release/*.zip release/softn-engines-*.json release/*.sha256 release/RELEASE-GUIDE.md --clobber
           if [[ "$draft" == true ]]; then
             gh release edit "$RELEASE_TAG" --draft=false --notes-file release/RELEASE-NOTES.md
           else

@@ -3,8 +3,10 @@
 Run these browser journeys after changing the editors, app hand-off or site.
 They cover the built deployment in Chromium, Firefox and WebKit, with additional
 phone and zoom checks. Every release tag runs the Chromium gate
-(`.github/workflows/release.yml`) before anything is packaged; the matrix is run
-by hand.
+(`.github/workflows/release.yml`) unless it is left out on purpose, and the whole
+matrix runs every night (`.github/workflows/nightly.yml`). A release whose ZIPP or
+XDB is not the one before's also has to pass the tests marked `@engines`, on the
+packaged website, whatever else is left out.
 
 ```sh
 npm run build:packages
@@ -13,7 +15,22 @@ npm run e2e:install          # Chromium, once
 npm run e2e                  # the smoke gate: Chromium, ~10 s
 npm run e2e:install:matrix   # Firefox and WebKit, once
 npm run e2e:matrix           # every engine, mobile widths, 200 % zoom
+npm run e2e:engines          # apps' data on ZIPP and XDB: what changed engines have to pass
 ```
+
+A test in that last suite says what it covers in an annotation, and
+`scripts/checks/playwright-report.mjs` has the list of what has to be covered. It
+reads Playwright's JSON report (`SOFTN_E2E_JSON=<file>`; in CI `e2e/results.json`)
+and fails when a point is not covered, a project ran nothing, or a test of that
+suite was skipped:
+
+```sh
+SOFTN_E2E_JSON=run.json npm run e2e:engines
+node scripts/checks/playwright-report.mjs run.json --projects chromium --covers engines
+```
+
+To run it on a release's own website, unpack `softn-website-<tag>.zip` and set
+`SOFTN_TOPOLOGY_ROOT=<folder>` and `SOFTN_TOPOLOGY_WITHOUT_DEMOS=1`.
 
 `scripts/dev/serve-topology.mjs` serves the built `dist/` as one origin — site,
 runtime, Studio, Builder and the directory API on a disposable data dir —

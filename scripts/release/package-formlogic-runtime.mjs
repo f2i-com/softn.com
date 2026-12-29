@@ -58,8 +58,13 @@
  *   adapter/           packages/@softn/core/src/integrations/formlogic.ts (LF)
  *                      with the provenance FormLogic's sync-softn.mjs records.
  *   softn-release.json the tag, the commit, the engine (the install's whole
- *                      SOURCE.json, `variants.web` included), the protocols,
- *                      the adapter digest, a digest of every other file, and
+ *                      SOURCE.json, `variants.web` included), `xdb` (which XDB
+ *                      an app's own database runs on: its release, its files'
+ *                      digests and the calls its connection has,
+ *                      packages/@softn/container/scripts/xdb-release.mjs), the
+ *                      protocols, `capabilities` (the hosted engines, their
+ *                      features, the languages a container's backend may be
+ *                      in), the adapter digest, a digest of every other file, and
  *                      (formatVersion 2) `copies`: the files the archive
  *                      stores once although several trees carry them, each
  *                      named where else it goes (scripts/lib/archive-copies.mjs;
@@ -69,7 +74,8 @@
  * Every copy of the engine in the archive, found by its exports rather than
  * its name, must be the installed release — at zipp-web/zipp_wasm_bg.wasm the
  * web variant, everywhere else the primary — and each place FormLogic takes a
- * copy from must have one. Every copy of the torch package, found the same
+ * copy from must have one. Every copy of XDB, found the same way, must be the
+ * one the container staged, with its own bindings beside it. Every copy of the torch package, found the same
  * way, must be the one the install records, and each place it is known to be
  * must have one.
  *
@@ -91,6 +97,8 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { writeArchive } from '../lib/archive.mjs';
 import { COPIES_FORMAT, planCopies } from '../lib/archive-copies.mjs';
 import { KNOWN_TORCH_COPIES, PACKAGE_TREES, VARIANT_ENGINE_COPIES, archiveEngineProblems, containerEngineBundle, isZippEngineWasm } from '../lib/zipp-engine-copy.mjs';
+import { archiveXdbProblems } from '../lib/xdb-engine-copy.mjs';
+import { readXdbSource } from '../../packages/@softn/container/scripts/xdb-release.mjs';
 import { archiveName, root } from './release-packages.mjs';
 import { TORCH_PACKAGE, WEB_VARIANT, ensureReleaseEngine, packageDir, releaseOptions, variantDir } from '../../packages/@softn/core/scripts/fetch-zipp-release.mjs';
 import { FRONT_DOOR, startHere } from './release-explainers.mjs';
@@ -394,6 +402,14 @@ try {
   // sandboxed v2 container backends (PHP, Rust, TypeScript; JS & Python share zipp_wasm_bg.wasm).
   const containerEnginesDir = path.join(root, 'packages/@softn/container/dist/runtime/engines');
   const containerEngines = {};
+  // An app's own database in the browser runs on XDB. A trial from a changed tree may carry a
+  // local build of it, and then the record says `local` and names no release.
+  let xdbSource;
+  try {
+    xdbSource = readXdbSource({ release: !allowDirty });
+  } catch (error) {
+    fail(error.message);
+  }
   for (const base of ['zipp-php', 'zipp-rust', 'zipp-typescript']) {
     for (const ext of ['.wasm', '.glue.js']) {
       const fileName = `${base}${ext}`;
@@ -501,6 +517,8 @@ try {
   // release: the web variant at its one place, the primary everywhere else.
   const { copies: engineCopies, packageCopies, problems: engineProblems } = archiveEngineProblems(entries, zippSource);
   if (engineProblems.length) fail(`the archive's ZIPP engine:\n  - ${engineProblems.join('\n  - ')}`);
+  const { copies: xdbCopies, problems: xdbProblems } = archiveXdbProblems(entries, xdbSource);
+  if (xdbProblems.length) fail(`the archive's XDB:\n  - ${xdbProblems.join('\n  - ')}`);
 
   // softn-release.json last: a digest of everything else.
   const files = {};
@@ -518,7 +536,15 @@ try {
     builtAt,
     // The install's whole SOURCE.json, so zipp/SOURCE.json and this record are one identity.
     zipp: zippSource,
+    // Since v0.0.68. A reader that does not know a key passes over it.
+    xdb: xdbSource,
     protocols,
+    capabilities: {
+      engines: hostedEngines,
+      features: hostedFeatures,
+      // JavaScript and Python on ZIPP's own module; the others each on a module of theirs.
+      backendLanguages: ['javascript', 'python', ...Object.keys(containerEngines).filter((name) => name.endsWith('.wasm')).map((name) => name.slice('zipp-'.length, -'.wasm'.length))].sort(),
+    },
     adapter,
     ...(extensionsRecord ? { extensions: extensionsRecord } : {}),
     files,
@@ -530,7 +556,7 @@ try {
   const out = path.join(outDir, name);
   const result = writeArchive(entries, out, { stamp });
   console.log(`wrote ${result.path} (${result.entries.length} files, ${Object.keys(copies).length} more stored once as copies, ${(result.size / 1024 / 1024).toFixed(1)} MB) and ${name}.sha256`);
-  console.log(`  softn ${commit.slice(0, 7)}${dirty ? ' (dirty)' : ''} ${tag}, zipp ${zippSource.release} (${engineCopies.length} engine copies and ${packageCopies.length} torch package copies checked), protocols ${JSON.stringify(protocols)}`);
+  console.log(`  softn ${commit.slice(0, 7)}${dirty ? ' (dirty)' : ''} ${tag}, zipp ${zippSource.release} (${engineCopies.length} engine copies and ${packageCopies.length} torch package copies checked), xdb ${xdbSource.release ?? xdbSource.build} (${xdbCopies.length} copies checked), protocols ${JSON.stringify(protocols)}`);
 } finally {
   fs.rmSync(stage, { recursive: true, force: true });
 }

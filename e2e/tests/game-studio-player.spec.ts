@@ -5,7 +5,7 @@ import { keepShadowRoots, seeIn, textIn } from '../helpers/container';
 import { test } from '../helpers/offlineSite';
 import { savedApp } from '../helpers/library';
 
-test('the runtime opens a Game Studio project and restores its XDB score offline', async ({ page, offlineSite }) => {
+test('the runtime opens a Game Studio project and restores its XDB score offline', { tag: '@engines', annotation: { type: 'covers', description: "a game's save" } }, async ({ page, offlineSite }) => {
   test.setTimeout(150_000);
   const scope = offlineSite.origin + '/web/';
   await keepShadowRoots(page);

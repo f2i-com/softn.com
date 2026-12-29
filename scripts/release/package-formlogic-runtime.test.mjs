@@ -17,11 +17,13 @@ import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { readArchive } from '../lib/archive.mjs';
 import { COPIES_FORMAT, materializeCopies } from '../lib/archive-copies.mjs';
+import { isXdbEngineWasm } from '../lib/xdb-engine-copy.mjs';
 import { containerEngineBundle, isZippEngineWasm, isZippTorchPackageWasm, wasmExportNames, wasmImportNames } from '../lib/zipp-engine-copy.mjs';
 import { PACKAGES, archiveName, packageById, root } from './release-packages.mjs';
 import { HOSTED_ENGINES_PROTOCOL, LOGIC_LANGUAGES_PROTOCOL, RUNTIME_ENGINES, RUNTIME_FEATURES } from '../../apps/formlogic-host/src/engineInit.ts';
 import { INSTALLED_FILES, PACKAGE_INSTALLED_FILES, VARIANT_INSTALLED_FILES } from '../../packages/@softn/core/scripts/fetch-zipp-release.mjs';
 import { RUNNER_NOTICES, RUNNER_PLATFORMS } from '../../apps/softn-runner/build.mjs';
+import { readXdbSource } from '../../packages/@softn/container/scripts/xdb-release.mjs';
 
 const sha256 = (b) => createHash('sha256').update(b).digest('hex');
 const readJson = (p) => JSON.parse(fs.readFileSync(p, 'utf8'));
@@ -155,6 +157,23 @@ test('the archive the assembler writes keeps the contract', { skip: process.env.
     assert.equal(sha256(bytes('native-runtime/wasm/zipp_wasm_bg.wasm')), source.sha256);
     assert.deepEqual(JSON.parse(bytes('native-runtime/wasm/SOURCE.json').toString('utf8')), source);
     assert.ok(bytes('native-runtime/ZIPP-THIRD-PARTY-LICENSES.txt').equals(fs.readFileSync(path.join(wasmZipp, source.notices.file))));
+
+    // XDB: the record of what the container staged, and the bytes an app's own database runs on.
+    const xdb = readXdbSource();
+    assert.deepEqual(release.xdb, xdb);
+    const xdbCopies = [...entries.keys()].filter((n) => /\.wasm$/.test(n) && isXdbEngineWasm(bytes(n)));
+    assert.ok(xdbCopies.some((n) => n.startsWith('hosted-runtime/')), 'the hosted runtime carries it');
+    for (const n of xdbCopies) {
+      assert.equal(sha256(bytes(n)), release.xdb.sha256, n);
+      assert.equal(sha256(bytes(n.replace(/\.wasm$/, '.glue.js'))), release.xdb.glue.sha256, `${n}'s bindings`);
+    }
+    if (xdb.build === 'release') {
+      assert.match(release.xdb.release, /^v\d+\.\d+\.\d+/);
+      assert.match(release.xdb.sumsSha256, /^[0-9a-f]{64}$/);
+    }
+    assert.ok(release.xdb.connection.includes('export_bytes'), 'and says what its connection can do');
+    const manifest = JSON.parse(bytes('hosted-runtime/runtime-manifest.json').toString('utf8'));
+    assert.deepEqual(release.capabilities, { engines: manifest.engines, features: manifest.features, backendLanguages: ['javascript', 'php', 'python', 'rust', 'typescript'] });
 
     // zipp/: exactly the install, byte for byte — the seven files a release
     // install has been since ZIPP 0.0.26 published plain modules (the module,

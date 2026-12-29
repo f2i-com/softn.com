@@ -77,6 +77,7 @@
     "bench:page": "node scripts/bench/page.mjs",
     "e2e": "playwright test -c e2e/playwright.config.ts --project=chromium",
     "e2e:matrix": "playwright test -c e2e/playwright.config.ts",
+    "e2e:engines": "playwright test -c e2e/playwright.config.ts --project=chromium --grep @engines",
     "e2e:install": "playwright install chromium",
     "e2e:install:matrix": "playwright install chromium firefox webkit",
     "pretest": "node scripts/demos/fetch-demos.mjs && node packages/@softn/core/scripts/fetch-zipp-release.mjs --ensure",
