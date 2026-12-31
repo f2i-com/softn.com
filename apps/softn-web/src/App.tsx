@@ -425,7 +425,7 @@ function App(): React.ReactElement {
     }
   }, []);
 
-  const [openTabs, setOpenTabs] = useState<OpenTab[]>(() => {
+  const [openTabs, drawOpenTabs] = useState<OpenTab[]>(() => {
     // Pre-populate tab from URL so it appears in tab bar instantly on reload
     if (urlInit.appName && urlTabId) {
       return [{
@@ -438,7 +438,7 @@ function App(): React.ReactElement {
     }
     return [];
   });
-  const [activeTabId, setActiveTabId] = useState<string | null>(urlTabId); // skeleton tab or Home
+  const [activeTabId, drawActiveTabId] = useState<string | null>(urlTabId); // skeleton tab or Home
   const [apps, setApps] = useState<CachedApp[]>([]);
   /** Whether what is saved here has been looked for: until then, no apps is not yet an answer. */
   const [libraryRead, setLibraryRead] = useState(false);
@@ -471,10 +471,25 @@ function App(): React.ReactElement {
   const shellRef = useRef<HTMLDivElement>(null);
   /** Home's scroller: Home is not the window's scroll but its own. */
   const homeRef = useRef<HTMLDivElement>(null);
+  // The tabs and the one on screen as they were last set, ahead of the draw, for
+  // whatever asks between two draws. Each is written where it is set and never
+  // from a draw: React may draw the page again with the list as it was, before
+  // the draw a new tab is waiting for. An open asks whether its tab is still
+  // there after every step it takes (below, and openBundle). When the list was
+  // the last draw's, a bundle that was in before that tab was drawn found it
+  // missing, took it for closed and was dropped without a word, and the app sat
+  // at "Opening…" for as long as the person waited. In WebKit that was every
+  // first opening of an app at its own address (test/openBeforeDraw.test.tsx).
   const openTabsRef = useRef(openTabs);
-  openTabsRef.current = openTabs;
+  const setOpenTabs = useCallback((update: React.SetStateAction<OpenTab[]>): void => {
+    openTabsRef.current = typeof update === 'function' ? update(openTabsRef.current) : update;
+    drawOpenTabs(openTabsRef.current);
+  }, []);
   const activeTabIdRef = useRef(activeTabId);
-  activeTabIdRef.current = activeTabId;
+  const setActiveTabId = useCallback((update: React.SetStateAction<string | null>): void => {
+    activeTabIdRef.current = typeof update === 'function' ? update(activeTabIdRef.current) : update;
+    drawActiveTabId(activeTabIdRef.current);
+  }, []);
   /** Cached apps whose open from Home is still loading, by record id, each with the navigation its latest press claimed. */
   const openingCachedRef = useRef(new Map<string, { isForeground: () => boolean }>());
   // Selection belongs to the last user navigation, including requests still
@@ -607,7 +622,7 @@ function App(): React.ReactElement {
     // Only send the window Home if the tab going away is the one being looked
     // at; a load that finished elsewhere keeps whatever it selected.
     setActiveTabId((current) => (current === tabId ? null : current));
-  }, []);
+  }, [setActiveTabId, setOpenTabs]);
 
   /**
    * Fetch what an app needs to open without a network, after it has opened
@@ -724,7 +739,7 @@ function App(): React.ReactElement {
       installContainerOffline: beginContainerInstall,
       openInstead: (tabId, app) => openInsteadRef.current?.(tabId, app),
     }),
-    [beginOfflineInstall, beginContainerInstall]
+    [beginOfflineInstall, beginContainerInstall, setActiveTabId, setOpenTabs]
   );
 
   /** Open a bundle's bytes as a tab. Resolves with the app's name, or null if it did not open. */
@@ -810,7 +825,6 @@ function App(): React.ReactElement {
           setUrlOpen(joined.retry);
           if (openTabsRef.current.some((t) => t.id === joined.tabId)) {
             setError(null);
-            activeTabIdRef.current = joined.tabId;
             setActiveTabId(joined.tabId);
           }
         }
@@ -830,21 +844,8 @@ function App(): React.ReactElement {
         // fail: the address as it was given. Forgotten once the app is open.
         if (isForeground()) setUrlOpen(retry);
         const placeholder: OpenTab = { id: skeletonTabId, name: displayName, source: '', directorySlug, backTo: returnPath };
-        // In the list now, ahead of the draw, for the two that ask below whether
-        // this tab is still open (here, after the download, and openBundle after
-        // each of its steps). The list they read was the last draw's, so a
-        // bundle that arrived before the next one (a small file from a near
-        // server, or one answered from a cache) found its own tab missing, took
-        // it for closed and was dropped without a word: the app sat at
-        // "Opening…" for as long as the person waited. Measured in WebKit on a
-        // first visit, 2026-11-13: 13 openings of 60 lost without this, none of
-        // 60 with it (test/openBeforeDraw.test.tsx has the order of events).
-        openTabsRef.current = [...openTabsRef.current, placeholder];
         setOpenTabs((prev) => [...prev, placeholder]);
-        if (isForeground()) {
-          activeTabIdRef.current = skeletonTabId;
-          setActiveTabId(skeletonTabId);
-        }
+        if (isForeground()) setActiveTabId(skeletonTabId);
 
         // The placeholder is the download's lease. Closing the tab aborts it —
         // a large bundle used to keep downloading after its tab was gone, and
@@ -981,7 +982,7 @@ function App(): React.ReactElement {
       inFlightRef.current.set(url.href, { load, tabId: skeletonTabId, claim, retry });
       return load;
     },
-    [processBundleData, discardPlaceholder]
+    [processBundleData, discardPlaceholder, setActiveTabId, setOpenTabs]
   );
 
   /**
@@ -1037,7 +1038,7 @@ function App(): React.ReactElement {
     });
     setActiveTabId(null);
     return false;
-  }, []);
+  }, [setActiveTabId]);
 
   /**
    * Carry one build's records into another, then open it.
@@ -1133,7 +1134,7 @@ function App(): React.ReactElement {
         isForeground: () => load.isForeground(),
       }).finally(() => openingCachedRef.current.delete(app.id));
     },
-    [processBundleData, claimNavigation]
+    [processBundleData, claimNavigation, setActiveTabId]
   );
 
   /**
@@ -1158,7 +1159,7 @@ function App(): React.ReactElement {
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 10_000);
     setNotice({ text: `Exported ${describeSnapshotCounts(snapshotCounts(snapshot))} of "${app.name}" v${app.version}.` });
-  }, []);
+  }, [setActiveTabId]);
 
   /**
    * Records from a file, into a build. The file is checked before anything
@@ -1205,7 +1206,7 @@ function App(): React.ReactElement {
     // The import is whole, so what came in is what the file holds.
     setNotice({ text: `Imported ${held} into "${app.name}" v${app.version} from ${file.name}.` });
     setApps(await getCachedApps());
-  }, [canChangeAppData]);
+  }, [canChangeAppData, setActiveTabId]);
 
   /** Remove a single cached app immediately (no confirm modal) and keep it as the single Undo target. */
   const handleRemove = useCallback(async (id: string) => {
@@ -1341,7 +1342,7 @@ function App(): React.ReactElement {
         return next;
       });
     },
-    [claimNavigation]
+    [claimNavigation, setActiveTabId, setOpenTabs]
   );
 
   /** Close every running app tab and return to Home. */
@@ -1387,7 +1388,7 @@ function App(): React.ReactElement {
     claimNavigation();
     setActiveTabId(id);
     setError(null);
-  }, [claimNavigation]);
+  }, [claimNavigation, setActiveTabId]);
 
   // ── Editing a running app (src/edit/) ─────────────────────────
 
@@ -1448,10 +1449,7 @@ function App(): React.ReactElement {
    */
   const editHost = useMemo<EditHost>(() => {
     const replace = (tabId: string, make: (tab: OpenTab) => OpenTab): void => {
-      const change = (tabs: OpenTab[]) => tabs.map((t) => (t.id === tabId ? make(t) : t));
-      // The tab as it now is, for whatever asks next, ahead of the draw.
-      openTabsRef.current = change(openTabsRef.current);
-      setOpenTabs(change);
+      setOpenTabs((tabs) => tabs.map((t) => (t.id === tabId ? make(t) : t)));
     };
     return {
       tab: (tabId) => openTabsRef.current.find((t) => t.id === tabId),
@@ -1468,19 +1466,9 @@ function App(): React.ReactElement {
         if (!tab || !record) return false;
         installAbortsRef.current.get(tabId)?.abort();
         installAbortsRef.current.delete(tabId);
-        // What this open writes on the tabs is known here as it is written,
-        // ahead of the draw: whoever asked for it reads the tab it opened
-        // the moment it has, and not the empty one it replaced.
-        const eager: OpenBundleHost = {
-          ...bundleHost,
-          setOpenTabs: (update) => {
-            openTabsRef.current = typeof update === 'function' ? update(openTabsRef.current) : update;
-            setOpenTabs(update);
-          },
-        };
         // The same tab, so the editor beside it stays beside it; and the same
         // app: the directory's still, or the link's (lib/reopenTab.ts).
-        return reopenTab(eager, tab, record, {
+        return reopenTab(bundleHost, tab, record, {
           initialPage: tabPagesRef.current[tabId] ?? tab.initialPage,
           isForeground: () => activeTabIdRef.current === tabId,
         });
@@ -1502,7 +1490,7 @@ function App(): React.ReactElement {
         };
       },
     };
-  }, [bundleHost]);
+  }, [bundleHost, setOpenTabs]);
 
   /** File input change handler */
   const openLocalFile = useLocalBundleFile(handleOpenFile, setError, claimNavigation);
@@ -1728,7 +1716,7 @@ function App(): React.ReactElement {
 
     window.addEventListener('popstate', handlePopState);
     return () => window.removeEventListener('popstate', handlePopState);
-  }, [claimNavigation]);
+  }, [claimNavigation, setActiveTabId]);
 
   // Refresh cached apps when returning to Home
   useEffect(() => {

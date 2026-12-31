@@ -11,6 +11,9 @@ import '@softn/brand/picture.css';
 import App from './App';
 
 if (import.meta.env.PROD) cacheUncontrolledZippEngine('softn-full-engine');
+// An offline install reads which scripts this page fetched (lib/keepLoadedScripts.ts). A browser lists
+// 250 requests of a page by itself, which a shelf of pictures and an app with many files can pass.
+performance.setResourceTimingBufferSize?.(2000);
 
 // Keep component declarations out of the entry module. Fast Refresh otherwise
 // imports this module again with a timestamp and the player mounts twice.

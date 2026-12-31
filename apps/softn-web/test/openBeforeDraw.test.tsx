@@ -134,4 +134,21 @@ describe('a bundle that arrives before the page has drawn again', () => {
     expect(opening()).toBe(false);
     expect(container.querySelector('.softn-shell-error')).toBeNull();
   });
+
+  it('opens at the app\u2019s own address, which a link to a running app is', async () => {
+    const fetch = instantNetwork();
+    vi.stubGlobal('fetch', fetch);
+    window.history.replaceState({}, '', '/app/~Quick%20Notes?from=%2Fdemos%2FQuick.softn');
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    root.render(React.createElement(App));
+
+    // The tab that waits already has the app's name, from the address.
+    expect(await until(() => !opening() && running().includes('Quick Notes'))).toBe(true);
+    expect(fetch.mock.calls.filter(([input]) => /Quick\.softn/.test(String(input)))).toHaveLength(1);
+    expect(container.querySelector('.softn-shell-error')).toBeNull();
+    // And the address still says where the app came from: it is good in the next browser too.
+    expect(new URLSearchParams(window.location.search).get('from')).toBe('/demos/Quick.softn');
+  });
 });

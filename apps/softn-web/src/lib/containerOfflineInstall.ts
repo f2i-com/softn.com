@@ -21,6 +21,7 @@
 import type { ContainerRuntimeNeeds, ZippEngineTier } from '@softn/container/runtime-needs';
 import { hostedContainerFiles, hostedContainerOptions, usesHostEngine } from '@softn/runtime-shell/containerHost';
 import { installFullEngine } from './installFullEngine';
+import { keepLoadedScripts } from './keepLoadedScripts';
 import type { OfflineInstallResult } from './offlineInstall';
 import { serviceWorkerControls } from './serviceWorkerControls';
 
@@ -49,6 +50,7 @@ export interface ContainerInstallOptions {
   cacheHolder?: () => Promise<boolean>;
   fetch?: typeof globalThis.fetch;
   installFullEngine?: typeof installFullEngine;
+  keepLoadedScripts?: typeof keepLoadedScripts;
   /** @softn/container, loaded when the first container app is installed. */
   container?: () => Promise<ContainerInstallModule>;
   /** Where the container's files are and which Three.js a scene is drawn with; this build's outside tests. */
@@ -328,6 +330,11 @@ async function performInstall(app: ContainerInstallApp, options: ContainerInstal
   const absent = isPureExtension ? [] : await container.preloadContainerFeatures(needs, host);
   if (signal?.aborted) return cancelled();
   result.missing.push(...absent);
+
+  // An app opened before the worker was there has those already, and nothing was asked for.
+  const lost = await (options.keepLoadedScripts ?? keepLoadedScripts)(signal);
+  if (signal?.aborted) return cancelled();
+  result.missing.push(...lost);
 
   result.ready = result.missing.length === 0;
   return result;

@@ -102,6 +102,20 @@ describe('installing a web container for offline use', () => {
     expect(asked(fetch)).toEqual(expect.arrayContaining(['vendor/three.js','vendor/three-webgpu.js','worker-chunks/studio-webgpu-demo.js']));
     expect(result.ready).toBe(true);
   });
+  it('is not ready while a script the app was opened with is held by nothing', async () => {
+    const order: string[] = [];
+    const module = container({ sqlite: true });
+    const preload = module.preloadContainerFeatures;
+    module.preloadContainerFeatures = async (...given) => { order.push('asked for'); return preload(...given); };
+    const keepLoadedScripts = vi.fn(async (): Promise<string[]> => { order.push('looked for'); return ['local-backend-transport-a.js']; });
+    const setup = options(module, { fetch: serve(), keepLoadedScripts });
+    expect(await installContainerOffline(app('orders'), setup)).toMatchObject({ ready: false, missing: ['local-backend-transport-a.js'] });
+    // Last, when everything the install loads by itself has been loaded.
+    expect(order).toEqual(['asked for', 'looked for']);
+    keepLoadedScripts.mockResolvedValue([]);
+    expect(await installContainerOffline(app('orders'), setup)).toMatchObject({ ready: true, missing: [] });
+  });
+
   it('holds the Worker, and the lite engine with its bindings, for an app of plain script', async () => {
     const fetch = serve();
     const result = await installContainerOffline(app('plain'), options(container({}), { fetch: fetch as unknown as typeof globalThis.fetch }));

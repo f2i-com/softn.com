@@ -99,6 +99,15 @@ describe('requiredFeatures', () => {
 });
 
 describe('installAppOffline', () => {
+  it('is not ready while a script the app was opened with is held by nothing', async () => {
+    const keepLoadedScripts = vi.fn(async (): Promise<string[]> => ['xdb-sync-a.js']);
+    const setup = host(registryWith({}), { keepLoadedScripts, preloadSync: async () => {} });
+    const opened = app({ source: '<Text>hi</Text>', capabilities: ['sync'] });
+    expect(await installAppOffline(opened, setup)).toMatchObject({ ready: false, missing: ['xdb-sync-a.js'] });
+    keepLoadedScripts.mockResolvedValue([]);
+    expect(await installAppOffline(opened, setup)).toMatchObject({ ready: true, missing: [] });
+  });
+
   it('installs the full engine for scripts and linked pages with inline browser handlers', async () => {
     const installFullEngine = vi.fn().mockResolvedValue(undefined);
     const setup = host(registryWith({}), { installFullEngine });

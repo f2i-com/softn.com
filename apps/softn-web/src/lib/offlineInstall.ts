@@ -52,6 +52,7 @@ import {
 import { serviceWorkerControls } from './serviceWorkerControls';
 export { serviceWorkerControls } from './serviceWorkerControls';
 import { installFullEngine } from './installFullEngine';
+import { keepLoadedScripts } from './keepLoadedScripts';
 import { keepClassicAssets } from '@softn/runtime-shell/classicAssets';
 import { hostedContainerFiles, hostedContainerOptions, usesHostEngine } from '@softn/runtime-shell/containerHost';
 
@@ -106,6 +107,7 @@ export interface OfflineInstallHost {
   /** The registry the loads go through; the default registry outside tests. */
   registry?: ComponentRegistry;
   installFullEngine?: typeof installFullEngine;
+  keepLoadedScripts?: typeof keepLoadedScripts;
   /** Fetches the sync runtime's chunk; core's preloadSyncRuntime outside tests. */
   preloadSync?: () => Promise<void>;
   /** Fetches the torch package's loader and module; core's preloadZippTorch outside tests. */
@@ -469,6 +471,11 @@ async function performInstall(
         }
       }
     }
+
+    // What the app had fetched before the worker was there, which none of the loads above asked for again.
+    const lost = await abortable((options.keepLoadedScripts ?? keepLoadedScripts)(signal), signal);
+    if (lost === ABORTED) return cancelled(result);
+    result.missing.push(...lost);
 
     result.ready = result.missing.length === 0 && result.workerAssets !== 'unavailable';
     return result;

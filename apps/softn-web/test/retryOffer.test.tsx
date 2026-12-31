@@ -40,6 +40,10 @@ async function settle(): Promise<void> {
 }
 
 const heading = (): string | null | undefined => container.querySelector('.softn-shell-error h2')?.textContent;
+/** Until the card says something else: what opens a file is loaded when it is first needed, which takes a busy machine a while. */
+async function settledFrom(before: string | null | undefined): Promise<void> {
+  for (const end = Date.now() + 4_000; Date.now() < end && (!heading() || heading() === before); ) await settle();
+}
 const action = (label: string): HTMLElement | undefined =>
   Array.from(container.querySelectorAll<HTMLElement>('.softn-shell-error-actions > *')).find((el) => el.textContent === label);
 
@@ -80,14 +84,14 @@ describe('the error card after another app was asked for', () => {
       root = createRoot(container);
       root.render(React.createElement(App));
     });
-    await settle();
+    await settledFrom(undefined);
     expect(heading()).toBe('The app couldn’t be downloaded');
     expect(action('Try again')).toBeDefined();
 
     // A file of the person's own, which turns out to be damaged.
     const bytes = new TextEncoder().encode('not a zip at all');
     await drop({ name: 'broken.softn', size: bytes.length, arrayBuffer: async () => bytes.slice().buffer } as unknown as File);
-    await settle();
+    await settledFrom('The app couldn’t be downloaded');
     expect(heading()).not.toBe('The app couldn’t be downloaded');
     expect(container.querySelector('.softn-shell-error')).not.toBeNull();
     // Nothing on this card is the download asked for before.
