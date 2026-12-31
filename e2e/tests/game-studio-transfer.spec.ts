@@ -107,7 +107,8 @@ test('Game Studio offers a keyboard-accessible file export if local transfers ar
   await expect(dialog.getByRole('link')).toHaveCount(0);
   const downloaded = page.waitForEvent('download');
   await dialog.getByRole('button', { name: 'Download .softn' }).press('Enter');
-  expect((await downloaded).suggestedFilename()).toBe('Maple Shrine.softn');
+  // WebKit on Ubuntu 26.04 suggests an underscore where the name has a space.
+  expect((await downloaded).suggestedFilename()).toMatch(/^Maple[ _]Shrine\.softn$/);
   await expect(dialog).toHaveCount(0);
   await expect(trigger).toBeFocused();
 });
