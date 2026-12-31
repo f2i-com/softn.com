@@ -10,6 +10,7 @@ section here. Write the section before tagging. Headings are the tag
 
 - **A link to an app opens in Safari.** An app opened by its own address in a browser that had not had it before could stay at "Opening…" for good. The app had been downloaded, and was then taken for one whose tab had been closed. Any browser could do this; WebKit, which Safari is made of, did it every time.
 - **"Works offline" is said once everything is kept.** On a first visit an app could be open before the part of SoftN that keeps files for offline use had started, and what it had loaded by then was not kept. A web app with a database then did not start without a connection. The same could happen to an app's sync, local AI and WebAssembly.
+- **A security update for app streaming.** The WebSocket library its host uses, `ws`, is now 8.23.4. A client could make the version before it run out of memory or stop.
 
 ## v0.0.70
 

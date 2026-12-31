@@ -12,6 +12,6 @@
   "dependencies": {
     "@softn/container": "*",
     "playwright": "^1.63.0",
-    "ws": "^8.23.1"
+    "ws": "^8.23.4"
   }
 }
