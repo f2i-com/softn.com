@@ -2,8 +2,10 @@ import { test, expect } from '@playwright/test';
 import * as THREE from 'three';
 import { createParticles, ParticleSystem, type ParticleCollision } from '../../packages/@softn/game/src/particles';
 import { makeNode } from '../../packages/@softn/game/src/project';
+import { needs3D } from '../helpers/graphics';
 
 test('GPU particles sweep planes, boxes and spheres in WebGL2',async({page})=>{
+  await needs3D(page,'page');
   const floor:ParticleCollision={type:'plane',height:-1,bounce:.5,friction:.25};
   const obstacle:ParticleCollision={type:'object',target:'solid',bounce:.5,friction:.25};
   const source=new THREE.Object3D(),solid=new THREE.Object3D();

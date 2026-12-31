@@ -220,15 +220,29 @@ offlineTest('a work order is saved without a connection', async ({ context, page
   offlineTest.setTimeout(180_000);
   offlineTest.skip(browserName === 'webkit' && process.platform === 'win32', 'Playwright’s WebKit on Windows does not reload a page from its service worker offline');
   await prepare(context);
+  // As on a first visit: the service worker comes after the app is open, so what the app was
+  // opened with was fetched past it. The browser's own cache can hide that offline, so what is
+  // held is looked at below, and not only that the app opens.
+  let workerComes = (): void => {};
+  offlineSite.held.set('/web/sw.js', new Promise<void>((resolve) => { workerComes = resolve; }));
   await page.goto(`${offlineSite.origin}/web/`);
   await expect(page.getByRole('heading', { name: 'Your apps', exact: true })).toBeVisible({ timeout: 60_000 });
   const chooser = page.waitForEvent('filechooser');
   await page.getByRole('button', { name: 'Open a file', exact: true }).click();
   await (await chooser).setFiles({ name: 'WorkOrders.softn', mimeType: 'application/octet-stream', buffer: workOrders() });
   await ready(page);
+  expect(await page.evaluate(() => navigator.serviceWorker.controller)).toBeNull();
+  workerComes();
   // Home, on the page that is fetching what the app needs without a connection.
   await page.locator('.softn-frame-home').first().click();
   await expect(savedApp(page, 'Work orders').offline).toHaveAttribute('data-state', 'ready', { timeout: 120_000 });
+  const [used, lost] = await page.evaluate(async () => {
+    const scripts = performance.getEntriesByType('resource').map(({ name }) => name).filter((name) => /\/assets\/[^/]+\.js$/.test(name));
+    const held = await Promise.all(scripts.map((name) => caches.match(name)));
+    return [scripts.length, scripts.filter((_, index) => !held[index])];
+  });
+  expect(used).toBeGreaterThan(20);
+  expect(lost).toEqual([]);
   offlineSite.disconnect();
   await reopen(page, offlineSite.origin);
   await add(page, 'Written on the train');

@@ -84,9 +84,10 @@ test('an invoice is written to a customer of another app, with the fields that w
   await allow(page, 'customers');
   await allow(page, 'stock');
   await says(page, '#customer', /Ada \(ada@example\.com\)/);
-  // Both other apps are closed. Nothing of this needs a network either. (Playwright's WebKit on Windows
-  // has no answers from a service worker offline, so there it is done with one.)
-  await context.setOffline(!(browserName === 'webkit' && process.platform === 'win32'));
+  // Both other apps are closed. Nothing of this needs a network either. (Told to be offline, Playwright's
+  // WebKit starts no Worker, though the service worker has its file, so there it is done with a network.
+  // With the connection really gone it does: database-durability.spec.ts.)
+  await context.setOffline(browserName !== 'webkit');
   await fill(page, { quantity: '3' });
   await says(page, '#invoices', /1: Ada, 3 × Lamp, 37\.50/);
   await says(page, '#item', /5 in stock/);

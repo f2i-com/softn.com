@@ -136,7 +136,7 @@ function toLine() {
     <span id="faded">{{ faded }}</span>
     <!-- A thing put where the pointer was, as a menu or a tooltip is: fixed, at the click's own coordinates. -->
     <div id="pad" style="height: 60px; background: rgb(238, 238, 238)" @click="at = { x: $event.clientX, y: $event.clientY }">pad</div>
-    <div v-if="at" id="marker" :style="{ position: 'fixed', left: at.x + 'px', top: at.y + 'px', width: '6px', height: '6px', background: 'rgb(255, 0, 0)' }" />
+    <div v-if="at" id="marker" :style="{ position: 'fixed', left: at.x + 'px', top: at.y + 'px', width: '6px', height: '6px', background: 'rgb(255, 0, 0)', pointerEvents: 'none' }" />
     <span id="at">{{ at ? Math.round(at.x) + ',' + Math.round(at.y) : 'none' }}</span>
     <input id="focus-me" ref="field" @focus="focused = true" @blur="focused = false">
     <button id="focus-by-ref" type="button" @click="field.focus()">Focus it</button>

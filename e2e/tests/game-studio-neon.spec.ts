@@ -2,13 +2,13 @@ import { readFile } from 'node:fs/promises';
 import { strFromU8, unzipSync } from 'fflate';
 import { expect, test } from '@playwright/test';
 import { keepShadowRoots, seeIn, textIn } from '../helpers/container';
+import { needs3D } from '../helpers/graphics';
 
 test('race through all six Neon Run gates with imported Godot material maps in ZIPP', async ({ page }) => {
   test.setTimeout(120000);
   await keepShadowRoots(page);
   await page.goto('/game/');
-  test.skip(!await page.evaluate(() => Boolean(document.createElement('canvas').getContext('webgl2') &&
-    typeof OffscreenCanvas !== 'undefined' && new OffscreenCanvas(1,1).getContext('webgl2'))), 'Requires WebGL 2.');
+  await needs3D(page);
   const click = (name: string) => page.getByRole('button', { name, exact: true }).click();
   const message = () => expect.poll(() => textIn(page, '#message'), { timeout: 30000 });
   await click('Project menu');

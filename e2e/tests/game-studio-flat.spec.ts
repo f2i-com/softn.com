@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { expect, test, type Page } from '@playwright/test';
 import { createFlatProject, levelFromText } from '../../packages/@softn/game/src';
 import { keepShadowRoots, openBundle, textIn } from '../helpers/container';
+import { needs3D } from '../helpers/graphics';
 
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
 const screen = (page: Page) => textIn(page, '.hud-screen:not([hidden]) h1');
@@ -14,6 +15,7 @@ test('a gap in a 2D level is painted shut, and the player reaches the flag in Pl
   page.on('pageerror', error => errors.push(String(error)));
   await keepShadowRoots(page);
   await page.goto('/game/');
+  await needs3D(page);
   // Eight squares of nothing is more than a jump, and falling in costs the only life.
   const { nodes, sprites } = levelFromText({ rows: ['..................', '.P..............F.', '#####........#####'] });
   const project = { ...createFlatProject('blank', 'Bridge'), nodes, sprites, code: '', flat: { view: 'side', lives: 1 },
@@ -80,6 +82,7 @@ test('Upgrade the look changes how a game is drawn, and nothing about how it pla
   page.on('pageerror', error => errors.push(String(error)));
   await keepShadowRoots(page);
   await page.goto('/game/');
+  await needs3D(page);
   await button(page, 'Project menu').click();
   await button(page, 'New scene').click();
   await button(page, 'Collect').click();

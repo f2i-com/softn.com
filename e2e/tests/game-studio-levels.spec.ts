@@ -4,6 +4,7 @@ import { strToU8,zipSync } from 'fflate';
 import { readFile } from 'node:fs/promises';
 import { expect, test, type Page } from '@playwright/test';
 import { clickButtonIn, keepShadowRoots, textIn } from '../helpers/container';
+import { needs3D } from '../helpers/graphics';
 
 const click=(page:Page,name:string)=>page.getByRole('button',{name,exact:true}).click();
 const message=(page:Page)=>expect.poll(()=>textIn(page,'#message'),{timeout:45000});
@@ -13,8 +14,7 @@ test.beforeEach(async({page})=>{
   test.setTimeout(210000);
   await keepShadowRoots(page);
   await page.goto('/game/');
-  test.skip(!await page.evaluate(()=>Boolean(document.createElement('canvas').getContext('webgl2') &&
-    typeof OffscreenCanvas!=='undefined' && new OffscreenCanvas(1,1).getContext('webgl2'))),'Requires WebGL 2.');
+  await needs3D(page);
 });
 
 test('two Wildlight scenes transfer progress and restart at their own spawns',async({page})=>{

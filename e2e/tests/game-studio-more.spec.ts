@@ -1,12 +1,12 @@
 import { expect, test, type Page } from '@playwright/test';
 import { resolve } from 'node:path';
 import { keepShadowRoots, textIn } from '../helpers/container';
+import { needs3D } from '../helpers/graphics';
 
 test.beforeEach(async ({ page }) => {
   await keepShadowRoots(page);
   await page.goto('/game/');
-  test.skip(!await page.evaluate(() => Boolean(document.createElement('canvas').getContext('webgl2') &&
-    typeof OffscreenCanvas !== 'undefined' && new OffscreenCanvas(1,1).getContext('webgl2'))), 'Requires WebGL 2.');
+  await needs3D(page);
 });
 
 const click = (page: Page, name: string) => page.getByRole('button', { name, exact: true }).click();

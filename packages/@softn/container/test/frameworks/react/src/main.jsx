@@ -151,7 +151,7 @@ function App() {
         <span id="faded">{faded}</span>
         {/* A thing put where the pointer was, as a menu or a tooltip is: fixed, at the click's own coordinates. */}
         <div id="pad" style={{ height: 60, background: 'rgb(238, 238, 238)' }} onClick={(e) => setAt({ x: e.clientX, y: e.clientY })}>pad</div>
-        {at ? <div id="marker" style={{ position: 'fixed', left: at.x, top: at.y, width: 6, height: 6, background: 'rgb(255, 0, 0)' }} /> : null}
+        {at ? <div id="marker" style={{ position: 'fixed', left: at.x, top: at.y, width: 6, height: 6, background: 'rgb(255, 0, 0)', pointerEvents: 'none' }} /> : null}
         <span id="at">{at ? Math.round(at.x) + ',' + Math.round(at.y) : 'none'}</span>
         <input id="focus-me" ref={field} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)} />
         <button id="focus-by-ref" type="button" onClick={() => field.current.focus()}>Focus it</button>

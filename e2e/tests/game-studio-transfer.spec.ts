@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { BUILDER_OPEN, builderDownload, openCreateDialog } from '../helpers/editors';
 import { keepShadowRoots, textIn } from '../helpers/container';
+import { needs3D } from '../helpers/graphics';
 
 async function sendCopy(scene: Page, tool: 'Continue in Agent' | 'Play in Runtime' | 'Continue in Builder') {
   await scene.getByRole('button', { name: 'Share', exact: true }).click();
@@ -27,8 +28,7 @@ test('a game edited through Agent and Game Studio runs from Builder and returns 
   test.setTimeout(150000);
   await keepShadowRoots(context);
   await page.goto('/#how');
-  test.skip(!await page.evaluate(() => typeof OffscreenCanvas !== 'undefined' &&
-    Boolean(new OffscreenCanvas(1, 1).getContext('webgl2'))), 'Requires 3D acceleration');
+  await needs3D(page);
   await page.locator('#how').getByRole('link', { name: 'Game Studio', exact: true }).click();
   await page.getByRole('button', { name: 'Script', exact: true }).click();
   const script = page.getByLabel('Game script', { exact: true });
@@ -76,8 +76,7 @@ test('Game Studio can send independent playable copies to Builder and Runtime on
   await keepShadowRoots(context);
   await page.setViewportSize({ width: 320, height: 780 });
   await page.goto('/game/');
-  test.skip(!await page.evaluate(() => typeof OffscreenCanvas !== 'undefined' &&
-    Boolean(new OffscreenCanvas(1, 1).getContext('webgl2'))), 'Requires 3D acceleration');
+  await needs3D(page);
   const { page: builder } = await sendCopy(page, 'Continue in Builder');
   await expect(builder).toHaveURL(/\/builder\/$/);
   await expect(builder.getByTitle('Maple Shrine', { exact: true }).first()).toBeVisible({ timeout: 30000 });
@@ -117,8 +116,7 @@ test('Builder creates a game and keeps Game Studio edits across a phone layout a
   test.setTimeout(120000);
   await keepShadowRoots(page);
   await page.goto('/builder/');
-  test.skip(!await page.evaluate(() => typeof OffscreenCanvas !== 'undefined' &&
-    Boolean(new OffscreenCanvas(1, 1).getContext('webgl2'))), 'Requires 3D acceleration');
+  await needs3D(page);
   const button = (name: string) => page.getByRole('button', { name, exact: true });
   await openCreateDialog(page);
   const create = page.getByRole('dialog');
@@ -173,8 +171,7 @@ test('Builder opens a saved .game.json without overwriting the standalone draft'
   test.setTimeout(120000);
   await keepShadowRoots(page);
   await page.goto('/game/');
-  test.skip(!await page.evaluate(() => typeof OffscreenCanvas !== 'undefined' &&
-    Boolean(new OffscreenCanvas(1, 1).getContext('webgl2'))), 'Requires 3D acceleration');
+  await needs3D(page);
   const button = (name: string) => page.getByRole('button', { name, exact: true });
   await button('Script').click();
   const source = page.getByLabel('Game script', { exact: true });

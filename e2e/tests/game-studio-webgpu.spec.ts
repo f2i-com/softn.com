@@ -4,6 +4,7 @@ import { build } from 'esbuild';
 import { butterflySource } from '../../apps/softn-game/src/butterfly';
 import { createProject,makeNode } from '../../packages/@softn/game/src/project';
 import { centreOf,keepShadowRoots,textIn } from '../helpers/container';
+import { needs3D } from '../helpers/graphics';
 
 // Use full Chromium on software CI. The default headless shell may expose the
 // GPU entry point without an adapter. That run checks the WebGL path as well.
@@ -20,8 +21,7 @@ test.beforeEach(async({page})=>{
   await keepShadowRoots(page);
   await page.setViewportSize({width:980,height:660});
   await page.goto('/game/');
-  test.skip(!await page.evaluate(()=>!!document.createElement('canvas').getContext('webgl2') &&
-    typeof OffscreenCanvas!=='undefined'),'Requires a 3D editor canvas and OffscreenCanvas.');
+  await needs3D(page);
 });
 
 test('display the active backend and keep lighting after adaptive resolution and resize',async({page})=>{
@@ -210,13 +210,23 @@ test('reuse a persistent glTF after restarting the ZIPP player',async({page})=>{
     });
     return Promise.all(rows.map(async({key,data,hits})=>({key,hits,magic:await data.slice(0,4).text()})));
   });
-  await play();
-  await expect.poll(entries).toEqual([{key:expect.any(String),hits:0,magic:'glTF'}]);
+  // A game does not wait for the cache: a model that takes longer than 100 ms with it is loaded
+  // without (studio-model-cache.ts), as on a machine that draws with its processor. It is then
+  // played again.
+  async function playUntil(hits:number) {
+    for(let i=0;i<5;i++) {
+      if(i) await click(page,'Stop');
+      await play();
+      if(await expect.poll(async()=>(await entries())[0]?.hits,{timeout:4000}).toBe(hits).then(()=>true,()=>false)) break;
+    }
+    expect(await entries()).toEqual([{key:expect.any(String),hits,magic:'glTF'}]);
+  }
+  await playUntil(0);
   const [{key}]=await entries();
   await click(page,'Stop');
   await page.reload();
-  await play();
-  await expect.poll(entries).toEqual([{key,hits:1,magic:'glTF'}]);
+  await playUntil(1);
+  expect((await entries())[0].key).toBe(key);
 });
 
 test('keep a selected WebGL renderer without fetching the WebGPU vendor',async({page})=>{

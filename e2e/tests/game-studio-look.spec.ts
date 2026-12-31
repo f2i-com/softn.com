@@ -1,6 +1,7 @@
 import { fileURLToPath } from 'node:url';
 import { expect, test, type Page } from '@playwright/test';
 import { build } from 'esbuild';
+import { needs3D } from '../helpers/graphics';
 
 type Probe=typeof import('../helpers/look-probe');
 type Result=NonNullable<Awaited<ReturnType<Probe['lookPixels']>>>;
@@ -29,7 +30,7 @@ async function probe(page:Page,webgpu:boolean):Promise<Result|null> {
 let webgl:Result|undefined;
 for(const webgpu of [false,true])test('sunlight, edges and sky on '+(webgpu?'WebGPU':'WebGL 2'),async({page})=>{
   test.setTimeout(180000);
-  if(!webgpu)test.skip(!await page.evaluate(()=>!!document.createElement('canvas').getContext('webgl2')),'Requires WebGL 2.');
+  if(!webgpu)await needs3D(page, 'page');
   const result=await probe(page,webgpu);
   test.skip(!result && !force,'Requires WebGPU. Set SOFTN_TEST_WEBGPU=1 to use a software adapter.');
   const {shadow,edges,sun,step,mirror,clouds,pictures,error}=result!;

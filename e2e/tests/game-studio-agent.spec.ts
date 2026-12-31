@@ -3,13 +3,13 @@ import { test, expect, type Page } from '@playwright/test';
 import { openBriefFold } from '../helpers/agentStart';
 import { keepShadowRoots, openBundle, textIn } from '../helpers/container';
 import { connectScriptedModel } from '../helpers/scriptedModel';
+import { needs3D } from '../helpers/graphics';
 
 test('Agent can edit, preview and export a Game Studio project for the Runtime', async ({ page }) => {
   test.setTimeout(120000);
   await keepShadowRoots(page);
   await page.goto('/studio/');
-  test.skip(!await page.evaluate(() => typeof OffscreenCanvas !== 'undefined' &&
-    Boolean(new OffscreenCanvas(1, 1).getContext('webgl2'))), 'Requires 3D acceleration');
+  await needs3D(page);
   const click = (name: string) => page.getByRole('button', { name, exact: true }).click();
   await page.getByRole('textbox', { name: 'What do you want to make?', exact: true }).fill('A fox collects three coins.');
   await page.getByRole('radio', { name: 'Game', exact: true }).check({ force: true });

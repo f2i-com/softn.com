@@ -18,6 +18,8 @@ interface OfflineSite {
   disconnect: () => void;
   /** Files of the test's own, by path, which a service worker is given as the page is. */
   files: Map<string, Buffer>;
+  /** Answers held back, by path, until their promise is done: a file that is slow to come. */
+  held: Map<string, Promise<unknown>>;
   /** Includes service-worker requests which some browsers omit from page events. */
   requestedPaths: Set<string>;
 }
@@ -34,9 +36,11 @@ export const test = base.extend<{ offlineSite: OfflineSite }>({
       : new http.Agent({ keepAlive: true, maxSockets: 8 });
     const requestedPaths = new Set<string>();
     const files = new Map<string, Buffer>();
-    const server = http.createServer((req, res) => {
+    const held = new Map<string, Promise<unknown>>();
+    const server = http.createServer(async (req, res) => {
       const { pathname } = new URL(req.url ?? '/', upstream);
       if (req.url) requestedPaths.add(pathname);
+      await held.get(pathname);
       const file = files.get(pathname);
       if (file) {
         res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-length': file.length });
@@ -63,7 +67,7 @@ export const test = base.extend<{ offlineSite: OfflineSite }>({
       agent.destroy();
     };
     try {
-      await use({ origin: 'http://127.0.0.1:' + (server.address() as AddressInfo).port, disconnect, files, requestedPaths });
+      await use({ origin: 'http://127.0.0.1:' + (server.address() as AddressInfo).port, disconnect, files, held, requestedPaths });
     } finally {
       disconnect();
     }

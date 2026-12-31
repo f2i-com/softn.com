@@ -16,6 +16,7 @@ import { readFileSync } from 'node:fs';
 import { tinyQwen3 } from '../../packages/@softn/core/test/helpers/tiny-gguf';
 import { watchConsole } from '../helpers/console';
 import { savedApp } from '../helpers/library';
+import { draws3D } from '../helpers/graphics';
 
 const NAME = 'Offline Everything';
 
@@ -109,7 +110,7 @@ async function usesEverything(page: Page): Promise<void> {
   await expect(page.getByText(/^Model: answered (stop|length)$/)).toBeVisible({ timeout: 90_000 });
   const app = page.locator('.softn-app').first();
   await expect(app.locator('svg path').first()).toBeAttached({ timeout: 30_000 });
-  await expect(app.locator('canvas').first()).toBeAttached({ timeout: 30_000 });
+  if (await draws3D(page, 'page')) await expect(app.locator('canvas').first()).toBeAttached({ timeout: 30_000 });
 }
 
 test('an app opened once online opens from Home and works with the network gone', async ({ page, offlineSite }, testInfo) => {

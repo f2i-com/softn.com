@@ -4,14 +4,14 @@ import { createProject, makeNode, type GameProject } from '../../packages/@softn
 import { keepShadowRoots, seeIn, textIn } from '../helpers/container';
 import { test } from '../helpers/offlineSite';
 import { savedApp } from '../helpers/library';
+import { needs3D } from '../helpers/graphics';
 
 test('the runtime opens a Game Studio project and restores its XDB score offline', { tag: '@engines', annotation: { type: 'covers', description: "a game's save" } }, async ({ page, offlineSite }) => {
   test.setTimeout(150_000);
   const scope = offlineSite.origin + '/web/';
   await keepShadowRoots(page);
   await page.goto(scope);
-  test.skip(!await page.evaluate(() => Boolean(navigator.serviceWorker &&
-    typeof OffscreenCanvas !== 'undefined' && new OffscreenCanvas(1, 1).getContext('webgl2'))), 'Requires offline workers and WebGL 2.');
+  await needs3D(page);
   await page.waitForFunction(() => Boolean(navigator.serviceWorker.controller), null, { timeout: 60_000 });
 
   const project = {
@@ -68,6 +68,7 @@ test('the runtime answers a game\'s screens by keyboard without a click in it fi
     hud: { items: [], title: { title: 'Quick Loss' }, lose: { title: 'Too slow' } },
     graph: { nodes: [{ id: 'soon', kind: 'timer', seconds: 1, next: 'lose', x: 0, y: 0 }, { id: 'lose', kind: 'end', result: 'lose', x: 200, y: 0 },
       { id: 'begin', kind: 'start', next: 'say', x: 0, y: 200 }, { id: 'say', kind: 'message', text: 'Be quick', x: 200, y: 200 }] } });
+  await needs3D(page);
   const screen = () => textIn(page, '.hud-screen:not([hidden]) h1');
   await expect.poll(async () => (await seeIn(page, '#loading'))?.text ?? 'gone', { timeout: 60_000, intervals: [50] }).toContain('Quick Loss');
   await expect.poll(async () => (await seeIn(page, '#loading'))?.text ?? 'gone', { timeout: 60_000 }).toBe('gone');

@@ -1,4 +1,5 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, type Page } from '@playwright/test';
+import { needs3D } from './graphics';
 
 /** One turn of the model: what it says, and the tool it calls. */
 export type ModelTurn = readonly [tool: string, input: object, says?: string];
@@ -35,8 +36,7 @@ export async function connectScriptedModel(page: Page, turns: readonly ModelTurn
 
   const click = (name: string) => page.getByRole('button', { name, exact: true }).first().click();
   await page.goto('/studio/');
-  test.skip(!await page.evaluate(() => typeof OffscreenCanvas !== 'undefined' &&
-    Boolean(new OffscreenCanvas(1, 1).getContext('webgl2'))), 'Requires 3D acceleration');
+  await needs3D(page);
   await click('Connect');
   await page.getByText('Local model', { exact: true }).first().click();
   await page.getByText('LM Studio', { exact: true }).first().click();

@@ -2,12 +2,12 @@ import { readFile } from 'node:fs/promises';
 import { strToU8, zipSync } from 'fflate';
 import { expect, test } from '@playwright/test';
 import { keepShadowRoots, textIn } from '../helpers/container';
+import { needs3D } from '../helpers/graphics';
 
 test.beforeEach(async ({ page }) => {
   await keepShadowRoots(page);
   await page.goto('/game/');
-  test.skip(!await page.evaluate(() => Boolean(document.createElement('canvas').getContext('webgl2') &&
-    typeof OffscreenCanvas !== 'undefined' && new OffscreenCanvas(1,1).getContext('webgl2'))), 'Requires WebGL 2.');
+  await needs3D(page);
 });
 
 test('a ZIPP game and the API tester share XDB while a newly opened copy starts fresh', async ({ page }) => {

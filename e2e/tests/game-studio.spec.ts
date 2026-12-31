@@ -2,12 +2,12 @@ import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { expect, test } from '@playwright/test';
 import { centreOf, keepShadowRoots, openBundle, seeIn, textIn } from '../helpers/container';
+import { needs3D } from '../helpers/graphics';
 
 test('convert a compressed Blender file and a multi-scene Godot archive through the project picker', async ({ page }) => {
   await keepShadowRoots(page);
   await page.goto('/game/');
-  test.skip(!await page.evaluate(() => Boolean(document.createElement('canvas').getContext('webgl2') &&
-    typeof OffscreenCanvas !== 'undefined' && new OffscreenCanvas(1,1).getContext('webgl2'))), 'Requires WebGL 2.');
+  await needs3D(page);
   const click = async (name: string) => page.getByRole('button', { name, exact: true }).click();
   const pick = async (type: string, button: string, path: string) => {
     await click('Project menu');
@@ -42,8 +42,7 @@ test('convert a compressed Blender file and a multi-scene Godot archive through 
 test('convert a Blender armature and play a binary Godot script and shader through export', async ({ page }) => {
   await keepShadowRoots(page);
   await page.goto('/game/');
-  test.skip(!await page.evaluate(() => Boolean(document.createElement('canvas').getContext('webgl2') &&
-    typeof OffscreenCanvas !== 'undefined' && new OffscreenCanvas(1,1).getContext('webgl2'))), 'Requires WebGL 2.');
+  await needs3D(page);
   const click = async (name: string) => page.getByRole('button', { name, exact: true }).click();
   await click('Project menu');
   await click('Import Blender');
@@ -87,8 +86,7 @@ test('convert a Blender armature and play a binary Godot script and shader throu
 test('edit an imported stack and node graph, reopen the source and run the evaluated result in ZIPP', async ({ page }) => {
   await keepShadowRoots(page);
   await page.goto('/game/');
-  test.skip(!await page.evaluate(() => Boolean(document.createElement('canvas').getContext('webgl2') &&
-    typeof OffscreenCanvas !== 'undefined' && new OffscreenCanvas(1,1).getContext('webgl2'))), 'Requires WebGL 2.');
+  await needs3D(page);
   const click = (name: string) => page.getByRole('button', { name, exact: true }).click();
   const deck = () => page.locator('button.node').filter({ hasText: 'Deck' }).click();
   await click('Project menu');
@@ -151,8 +149,7 @@ test.describe('linked assets and physics', () => {
   test.beforeEach(async ({ page }) => {
     await keepShadowRoots(page);
     await page.goto('/game/');
-    test.skip(!await page.evaluate(() => Boolean(document.createElement('canvas').getContext('webgl2') &&
-      typeof OffscreenCanvas !== 'undefined' && new OffscreenCanvas(1,1).getContext('webgl2'))), 'Requires WebGL 2.');
+    await needs3D(page);
   });
 
   test('change the surface scatter seed in Mosslight Hollow and play the generated spots in ZIPP',async({page})=>{
@@ -441,8 +438,7 @@ test.describe('linked assets and physics', () => {
 test('carry the capsule player of the ferry crossing over a ferry and a motorized slider', async ({ page }) => {
   await keepShadowRoots(page);
   await page.goto('/game/');
-  test.skip(!await page.evaluate(() => Boolean(document.createElement('canvas').getContext('webgl2') &&
-    typeof OffscreenCanvas !== 'undefined' && new OffscreenCanvas(1,1).getContext('webgl2'))), 'Requires WebGL 2.');
+  await needs3D(page);
   const click = (name: string) => page.getByRole('button', { name, exact: true }).click();
   await click('Project menu');
   const chooser = page.waitForEvent('filechooser');
@@ -464,8 +460,7 @@ test('carry the capsule player of the ferry crossing over a ferry and a motorize
 test('exercise motorized flippers with the controls of the hinge table in ZIPP', async ({ page }) => {
   await keepShadowRoots(page);
   await page.goto('/game/');
-  test.skip(!await page.evaluate(() => Boolean(document.createElement('canvas').getContext('webgl2') &&
-    typeof OffscreenCanvas !== 'undefined' && new OffscreenCanvas(1,1).getContext('webgl2'))), 'Requires WebGL 2.');
+  await needs3D(page);
   const click = async (name: string) => page.getByRole('button', { name, exact: true }).click();
   await click('Project menu');
   const chooser = page.waitForEvent('filechooser');
@@ -497,8 +492,7 @@ export function update(game, dt) {
 test('bind a new rig, key a joint and compile a full GLSL shader for ZIPP', async ({ page }) => {
   await keepShadowRoots(page);
   await page.goto('/game/');
-  test.skip(!await page.evaluate(() => Boolean(document.createElement('canvas').getContext('webgl2') &&
-    typeof OffscreenCanvas !== 'undefined' && new OffscreenCanvas(1,1).getContext('webgl2'))), 'Requires WebGL 2.');
+  await needs3D(page);
   const click = async (name: string) => page.getByRole('button', { name, exact: true }).click();
   await click('Project menu');
   await click('New scene');
@@ -551,9 +545,7 @@ test('bind a new rig, key a joint and compile a full GLSL shader for ZIPP', asyn
 test('edit a mesh, play through ZIPP and reopen the exported game in SoftN Web', async ({ page }) => {
   await keepShadowRoots(page);
   await page.goto('/game/');
-  test.skip(!await page.evaluate(() => Boolean(document.createElement('canvas').getContext('webgl2') &&
-    typeof OffscreenCanvas !== 'undefined' && new OffscreenCanvas(1, 1).getContext('webgl2'))),
-    'The game editor requires WebGL 2 and the worker renderer needs OffscreenCanvas.');
+  await needs3D(page);
 
   const button = (name: string) => page.getByRole('button', { name, exact: true });
   await button('Primitives').click();
@@ -591,9 +583,7 @@ test('edit a mesh, play through ZIPP and reopen the exported game in SoftN Web',
 test('animate a textured model, edit GLSL, launch a body from Logic and replay the archive', async ({ page }) => {
   await keepShadowRoots(page);
   await page.goto('/game/');
-  test.skip(!await page.evaluate(() => Boolean(document.createElement('canvas').getContext('webgl2') &&
-    typeof OffscreenCanvas !== 'undefined' && new OffscreenCanvas(1, 1).getContext('webgl2'))),
-    'WebGL 2 and worker OffscreenCanvas are required.');
+  await needs3D(page);
   const button = (name: string) => page.getByRole('button', { name, exact: true });
   const choose = async (id: string) => page.locator('button.node[title="' + id + '"]').click();
   await button('Project menu').click();

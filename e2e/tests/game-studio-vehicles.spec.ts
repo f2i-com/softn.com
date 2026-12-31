@@ -1,13 +1,13 @@
 import { expect, test, type Page } from '@playwright/test';
 import { build } from 'esbuild';
 import { keepShadowRoots, textIn } from '../helpers/container';
+import { needs3D } from '../helpers/graphics';
 
 /** Opens an example from the menu, or a scene that is not in it as a file. */
 async function openExample(page: Page, name: string, scene?: object) {
   await keepShadowRoots(page);
   await page.goto('/game/');
-  test.skip(!await page.evaluate(() => Boolean(document.createElement('canvas').getContext('webgl2') &&
-    typeof OffscreenCanvas !== 'undefined' && new OffscreenCanvas(1,1).getContext('webgl2'))), 'Requires WebGL 2.');
+  await needs3D(page);
   const click = (label: string) => page.getByRole('button', { name: label, exact: true }).click();
   await click('Project menu');
   if (scene) {

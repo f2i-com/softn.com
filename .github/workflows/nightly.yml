@@ -133,10 +133,23 @@ jobs:
         run: tar -xf site.tar && rm site.tar
       - name: Install the browser
         run: npx playwright install --with-deps ${{ matrix.name == 'phone-and-zoom' && 'chromium' || matrix.name }}
+      # Without a screen Firefox has no WebGL, and without a sound output it starts no
+      # AudioContext: it is given both, and plays the games and the sounds.
+      - name: Give Firefox a screen and a sound output
+        if: matrix.name == 'firefox'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xvfb libgl1-mesa-dri libegl1 pulseaudio pulseaudio-utils
+          pulseaudio --start --exit-idle-time=-1
+          pactl load-module module-null-sink sink_name=nowhere
+          pactl set-default-sink nowhere
       - name: Run the journeys
         env:
           CI: 'true'
-        run: npm run e2e:matrix -- ${{ matrix.name == 'phone-and-zoom' && '--project=mobile-chromium --project=mobile-chromium-360 --project=zoom-200' || format('--project={0}', matrix.name) }} --shard=${{ matrix.shard }}
+          # WebKit's Linux build draws no 3D in a worker, so it leaves the games out
+          # (e2e/helpers/graphics.ts). The others have to play them.
+          SOFTN_E2E_3D: ${{ matrix.name != 'webkit' && 'required' || '' }}
+        run: ${{ matrix.name == 'firefox' && 'xvfb-run -a -s "-screen 0 1920x1200x24"' || '' }} npm run e2e:matrix -- ${{ matrix.name == 'phone-and-zoom' && '--project=mobile-chromium --project=mobile-chromium-360 --project=zoom-200' || format('--project={0}', matrix.name) }} --shard=${{ matrix.shard }}
       - name: Name the report
         if: always()
         id: report

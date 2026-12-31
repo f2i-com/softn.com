@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { keepShadowRoots, textIn } from '../helpers/container';
+import { needs3D } from '../helpers/graphics';
 
 test('author soft bodies and attach a rope point to a scene object', async ({page}) => {
   await page.goto('/game/');
@@ -58,8 +59,7 @@ async function sunPixels(page: Page, side: number) {
 test('Silk Sky deforms cloth and steers a pressurized mesh into three bells in ZIPP', async ({page}) => {
   await keepShadowRoots(page);
   await page.goto('/game/');
-  test.skip(!await page.evaluate(() => Boolean(document.createElement('canvas').getContext('webgl2') &&
-    typeof OffscreenCanvas !== 'undefined' && new OffscreenCanvas(1,1).getContext('webgl2'))), 'Requires WebGL 2.');
+  await needs3D(page);
   const click = (name: string) => page.getByRole('button',{name,exact:true}).click();
   await click('Project menu');
   await click('Load Silk Sky');

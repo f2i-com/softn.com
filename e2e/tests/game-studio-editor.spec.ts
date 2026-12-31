@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { centreOf, keepShadowRoots, seeIn, textIn } from '../helpers/container';
+import { needs3D } from '../helpers/graphics';
 
 type Stored = { name: string; radius: number; nodes: { id: string; name: string; position: number[]; group?: string }[] };
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
@@ -10,8 +11,7 @@ const row = (page: Page, name: string) => page.locator('.tree-list .node').filte
 
 async function open(page: Page) {
   await page.goto('/game/');
-  test.skip(!await page.evaluate(() => typeof OffscreenCanvas !== 'undefined' &&
-    Boolean(new OffscreenCanvas(1, 1).getContext('webgl2'))), 'Requires 3D acceleration');
+  await needs3D(page);
   await expect(page.locator('canvas.viewport')).toBeVisible();
 }
 async function start(page: Page, starter: string) {

@@ -22,8 +22,10 @@ for (const [width, height] of [[1440, 1000], [390, 760], [568, 320]]) {
     });
     const initial = await frame();
     await expect(dialog).toBeInViewport({ ratio: 1 });
-    for (const name of ['Web layout', 'Classic SoftN', 'Game Studio', 'Web starter']) {
-      await page.keyboard.press('ArrowRight');
+    // There and back: from the last, one browser's own radio buttons go round to the first and WebKit's stay.
+    for (const [key, name] of [['ArrowRight', 'Web layout'], ['ArrowRight', 'Classic SoftN'], ['ArrowRight', 'Game Studio'],
+      ['ArrowLeft', 'Classic SoftN'], ['ArrowLeft', 'Web layout'], ['ArrowLeft', 'Web starter']]) {
+      await page.keyboard.press(key);
       await expect(dialog.getByRole('radio', { name, exact: true })).toBeChecked();
       expect(await frame()).toEqual(initial);
     }

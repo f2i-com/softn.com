@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { needs3D } from '../helpers/graphics';
 
 test.beforeEach(async ({ page }) => {
   await page.goto('/game/');
@@ -211,6 +212,7 @@ test('the bar of the site is over the studio, and leaves a phone on its side to 
 });
 
 test('the studio is in the theme of the site, and its scene is dark in both', async ({ page, context }) => {
+  await needs3D(page);
   const ground = (selector: string) => page.locator(selector).first().evaluate(el => {
     const [r, g, b] = getComputedStyle(el).backgroundColor.match(/[\d.]+/g)!.map(Number);
     return (r + g + b) / 3 > 128 ? 'light' : 'dark';

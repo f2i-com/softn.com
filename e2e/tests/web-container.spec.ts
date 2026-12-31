@@ -30,6 +30,7 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { savedApp } from '../helpers/library';
+import { needs3D } from '../helpers/graphics';
 
 const SHARED_FOLDER = /^\/shared\/container-runtime\/[0-9a-f]{12}\//;
 
@@ -282,6 +283,7 @@ test('a 3D scene is drawn using the runtime’s shared Three.js assets (host chu
   });
   try {
     await openBundle(page, 'Orbit.softn', containerBundle({ 'index.html': ORBIT_HTML, 'scene.js': ORBIT_JS }));
+    await needs3D(page);
     await expect.poll(() => shown(page), { timeout: 60_000 }).toContain('Scene drawn');
     // Three.js is served from the site's shared assets (main-thread vendor-three chunk and/or
     // container-runtime vendor/three.js for the OffscreenCanvas native ThreeWorkerHost).
@@ -1290,9 +1292,11 @@ test('a list reads where the person scrolled it, the window hears its own scroll
     await page.mouse.move(list.x, list.y);
     await page.mouse.wheel(0, 2000);
     await expect.poll(() => textIn(page, '#seen'), { timeout: 15_000 }).toMatch(/^first [1-9]\d*$/);
-    // The rows drawn are the ones in view.
-    const first = Number((await textIn(page, '#seen'))?.split(' ')[1]);
-    expect(await textIn(page, '#rows')).toContain(`row ${first}`);
+    // The rows drawn are the ones in view, once the wheel has come to rest: one browser rolls on for a while.
+    await expect.poll(async () => {
+      const first = (await textIn(page, '#seen'))?.split(' ')[1];
+      return (await textIn(page, '#rows'))?.startsWith(`row ${first}row`);
+    }, { timeout: 15_000 }).toBe(true);
     // The app's page itself, scrolled from below the list.
     const below = await centreOf(page, '#win');
     await page.mouse.move(below.x, below.y);

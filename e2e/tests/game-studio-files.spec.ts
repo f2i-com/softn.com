@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { createProject, makeNode } from '../../packages/@softn/game/src/project';
 import { keepShadowRoots, textIn } from '../helpers/container';
+import { needs3D } from '../helpers/graphics';
 
 /** One triangle as a .glb: a header, the description and three corners. */
 function triangle() {
@@ -19,6 +20,7 @@ function triangle() {
 test('a game made of its own scripts opens on its settings, and changes to them and to a script are kept and played', async ({ page }) => {
   await keepShadowRoots(page);
   await page.goto('/game/');
+  await needs3D(page);
   const button = (name: string) => page.getByRole('button', { name, exact: true });
   await expect(button('Project menu')).toBeVisible();
   const game = { ...createProject('Isles'), nodes: [makeNode('box', 'land', { name: 'Land', role: 'scenery' })],

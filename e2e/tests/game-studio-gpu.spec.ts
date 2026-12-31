@@ -1,6 +1,7 @@
 import { fileURLToPath } from 'node:url';
 import { expect, test } from '@playwright/test';
 import { build } from 'esbuild';
+import { needs3D } from '../helpers/graphics';
 
 test('GPU batches preserve pixels after edits and a full particle emitter replays from its seed', async ({ page }) => {
   const script=await build({
@@ -8,7 +9,7 @@ test('GPU batches preserve pixels after edits and a full particle emitter replay
     bundle:true,write:false,platform:'browser',format:'iife',globalName:'probe',
   });
   await page.setContent('<!doctype html><canvas width="256" height="128"></canvas>');
-  test.skip(!await page.evaluate(()=>!!document.createElement('canvas').getContext('webgl2')),'Requires WebGL 2.');
+  await needs3D(page, 'page');
   await page.addScriptTag({content:script.outputFiles[0].text});
   const result=await page.evaluate(()=>(window as unknown as { probe:typeof import('../helpers/instance-probe') }).probe.measureGPU());
   expect(result.error).toBe(0);

@@ -8,6 +8,7 @@ import { openFileInAgent } from '../helpers/agentStart';
 import { keepShadowRoots, openBundle, textIn } from '../helpers/container';
 import { add, listed, prepare, ready, workOrders } from '../helpers/databases';
 import { BUILDER_OPEN } from '../helpers/editors';
+import { needs3D } from '../helpers/graphics';
 
 const panel = (page: Page) => page.getByRole('region', { name: 'Developer tools' });
 const tab = (page: Page, name: string) => panel(page).getByRole('tab', { name, exact: true });
@@ -122,8 +123,7 @@ test('the same panel is beside the Agent’s preview', async ({ page }, info) =>
 test('Game Studio has it under the running game, beside its own console', async ({ page }, info) => {
   await keepShadowRoots(page);
   await page.goto('/game/');
-  test.skip(!await page.evaluate(() => Boolean(document.createElement('canvas').getContext('webgl2') &&
-    typeof OffscreenCanvas !== 'undefined' && new OffscreenCanvas(1, 1).getContext('webgl2'))), 'Requires WebGL 2.');
+  await needs3D(page);
   const click = (name: string) => page.getByRole('button', { name, exact: true }).click();
   await click('Project menu');
   const picker = page.waitForEvent('filechooser');

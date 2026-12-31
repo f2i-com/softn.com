@@ -1,12 +1,12 @@
 import { resolve } from 'node:path';
 import { expect, test } from '@playwright/test';
 import { keepShadowRoots, textIn } from '../helpers/container';
+import { needs3D } from '../helpers/graphics';
 
 test('reverse the Split Conveyor and route four parcels into matching chutes in ZIPP', async ({ page }) => {
   await keepShadowRoots(page);
   await page.goto('/game/');
-  test.skip(!await page.evaluate(() => Boolean(document.createElement('canvas').getContext('webgl2') &&
-    typeof OffscreenCanvas !== 'undefined' && new OffscreenCanvas(1,1).getContext('webgl2'))), 'Requires WebGL 2.');
+  await needs3D(page);
   const click = (name: string) => page.getByRole('button', { name, exact: true }).click();
   const message = () => expect.poll(() => textIn(page, '#message'), { timeout: 30000 });
   const score = () => expect.poll(() => textIn(page, '#score'), { timeout: 20000 });

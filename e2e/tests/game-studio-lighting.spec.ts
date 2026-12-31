@@ -4,11 +4,13 @@ import { build } from 'esbuild';
 import { expect, test } from '@playwright/test';
 import { strFromU8, unzipSync } from 'fflate';
 import { keepShadowRoots, openBundle, textIn } from '../helpers/container';
+import { needs3D } from '../helpers/graphics';
 
 test('measure depth of field and exposure on orthographic and perspective cameras',async({page})=>{
   const code=await build({entryPoints:[fileURLToPath(new URL('../helpers/lens-probe.ts',import.meta.url))],
     bundle:true,write:false,platform:'browser',format:'iife',globalName:'lensProbe'});
   await page.setContent('<!doctype html><canvas></canvas>');
+  await needs3D(page, 'page');
   await page.addScriptTag({content:code.outputFiles[0].text});
   const samples=await page.evaluate(()=>
     (window as unknown as {lensProbe:typeof import('../helpers/lens-probe')}).lensProbe.lensPixels());
@@ -26,7 +28,7 @@ test('edit a fluid and lens, rescue the three Duckling Bay swimmers and restart 
   test.setTimeout(140000);
   await keepShadowRoots(page);
   await page.goto('/game/');
-  test.skip(!await page.evaluate(()=>!!document.createElement('canvas').getContext('webgl2')),'Requires WebGL 2.');
+  await needs3D(page);
   const click=(name:string)=>page.getByRole('button',{name,exact:true}).click();
   const message=()=>expect.poll(()=>textIn(page,'#message'),{timeout:65000});
   await click('Project menu');
@@ -61,7 +63,7 @@ test('edit the harbour lights, fog, bloom and orthographic framing and run the e
   test.setTimeout(90000);
   await keepShadowRoots(page);
   await page.goto('/game/');
-  test.skip(!await page.evaluate(() => !!document.createElement('canvas').getContext('webgl2')), 'Requires WebGL 2.');
+  await needs3D(page);
   const click = (name: string) => page.getByRole('button',{name,exact:true}).click();
   const errors: string[] = [];
   page.on('console',msg => { if (msg.type() === 'error') errors.push(msg.text()); });

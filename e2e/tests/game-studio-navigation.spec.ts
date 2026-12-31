@@ -4,11 +4,13 @@ import { build } from 'esbuild';
 import { expect, test } from '@playwright/test';
 import { strFromU8, unzipSync } from 'fflate';
 import { keepShadowRoots, textIn } from '../helpers/container';
+import { needs3D } from '../helpers/graphics';
 
 test('Cloud Post streams a canal route while LOD, visibility and fountain collisions run in ZIPP',async({page})=>{
   test.setTimeout(150000);
   await keepShadowRoots(page);
   await page.goto('/game/');
+  await needs3D(page);
   const click=(name:string)=>page.getByRole('button',{name,exact:true}).click();
   const hud=(id:string)=>expect.poll(()=>textIn(page,'#'+id),{timeout:35000,intervals:[80]});
   await click('Project menu');
@@ -63,6 +65,7 @@ test('measure reflection, floor mask, contact shading, mist and light scattering
   const code=await build({entryPoints:[fileURLToPath(new URL('../helpers/atmosphere-probe.ts',import.meta.url))],
     bundle:true,write:false,platform:'browser',format:'iife',globalName:'probe'});
   await page.setContent('<!doctype html><canvas></canvas>');
+  await needs3D(page, 'page');
   await page.addScriptTag({content:code.outputFiles[0].text});
   const samples=await page.evaluate(()=>
     (window as unknown as {probe:typeof import('../helpers/atmosphere-probe')}).probe.atmospherePixels());
@@ -81,6 +84,7 @@ test('cross stacked decks and inspect play performance in Prism Port on ZIPP',as
   test.setTimeout(165000);
   await keepShadowRoots(page);
   await page.goto('/game/');
+  await needs3D(page);
   const click=(name:string)=>page.getByRole('button',{name,exact:true}).click();
   const hud=(id:string)=>expect.poll(()=>textIn(page,'#'+id),{timeout:44000});
   await click('Project menu');
@@ -122,6 +126,7 @@ test('bake Lantern Vale, avoid a moving screen and reach three goals in ZIPP',as
   test.setTimeout(195000);
   await keepShadowRoots(page);
   await page.goto('/game/');
+  await needs3D(page);
   const click=(name:string)=>page.getByRole('button',{name,exact:true}).click();
   const message=()=>expect.poll(()=>textIn(page,'#message'),{timeout:65000});
   await click('Project menu');

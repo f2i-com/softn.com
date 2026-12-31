@@ -2,6 +2,7 @@ import { fileURLToPath } from 'node:url';
 import { expect, test } from '@playwright/test';
 import { build } from 'esbuild';
 import { keepShadowRoots, textIn } from '../helpers/container';
+import { needs3D } from '../helpers/graphics';
 
 test('measure glass absorption, Fresnel, displacement, roughness and capture fallback on WebGL 2', async ({ page }) => {
   // Bundle the production shader and capture pass without assuming a live Vite
@@ -11,7 +12,7 @@ test('measure glass absorption, Fresnel, displacement, roughness and capture fal
     bundle: true, write: false, platform: 'browser', format: 'iife', globalName: 'probe',
   });
   await page.setContent('<!doctype html><canvas width="128" height="128"></canvas>');
-  test.skip(!await page.evaluate(() => !!document.createElement('canvas').getContext('webgl2')), 'Requires WebGL 2.');
+  await needs3D(page, 'page');
   await page.addScriptTag({ content: script.outputFiles[0].text });
   const pixels = await page.evaluate(() => {
     const w = window as unknown as { probe: typeof import('../helpers/glass-probe') };
@@ -40,8 +41,7 @@ test('measure glass absorption, Fresnel, displacement, roughness and capture fal
 test('edit an imported glass material, preview its reflectance and run the three lenses on ZIPP', async ({ page }) => {
   await keepShadowRoots(page);
   await page.goto('/game/');
-  test.skip(!await page.evaluate(() => Boolean(document.createElement('canvas').getContext('webgl2') &&
-    typeof OffscreenCanvas !== 'undefined' && new OffscreenCanvas(1,1).getContext('webgl2'))), 'Requires WebGL 2.');
+  await needs3D(page);
   const click = (name: string) => page.getByRole('button', { name, exact: true }).click();
   await click('Project menu');
   await click('Import Blender');

@@ -1,12 +1,12 @@
 import { expect, test } from '@playwright/test';
 import { keepShadowRoots, textIn } from '../helpers/container';
+import { needs3D } from '../helpers/graphics';
 
 test.beforeEach(async ({ page }) => {
   test.setTimeout(120000);
   await keepShadowRoots(page);
   await page.goto('/game/');
-  test.skip(!await page.evaluate(() => Boolean(document.createElement('canvas').getContext('webgl2') &&
-    typeof OffscreenCanvas !== 'undefined' && new OffscreenCanvas(1,1).getContext('webgl2'))), 'Requires WebGL 2.');
+  await needs3D(page);
 });
 
 test('fly a round trip with a binary Godot AnimationPlayer and pause and resume via GDScript in ZIPP', async ({ page }) => {

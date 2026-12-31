@@ -4,6 +4,7 @@ import { build } from 'esbuild';
 import { expect, test } from '@playwright/test';
 import { strFromU8, unzipSync } from 'fflate';
 import { keepShadowRoots, openBundle, textIn } from '../helpers/container';
+import { needs3D } from '../helpers/graphics';
 
 test('read back independently reflected markers on two water levels in WebGL',async({page})=>{
   const script=await build({
@@ -32,7 +33,7 @@ test.beforeEach(async ({page})=>{
   test.setTimeout(120000);
   await keepShadowRoots(page);
   await page.goto('/game/');
-  test.skip(!await page.evaluate(()=>!!document.createElement('canvas').getContext('webgl2')), 'Requires WebGL 2.');
+  await needs3D(page);
 });
 
 test('guide a pearl through three independently reflected Lotus Falls pools in ZIPP',async({page})=>{

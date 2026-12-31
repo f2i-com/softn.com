@@ -29,6 +29,13 @@ SOFTN_E2E_JSON=run.json npm run e2e:engines
 node scripts/checks/playwright-report.mjs run.json --projects chromium --covers engines
 ```
 
+A test that plays a game, or draws a 3D scene, asks `needs3D` (`e2e/helpers/graphics.ts`)
+whether this browser can, and is left out with the reason where it cannot. Playwright's
+WebKit draws no 3D in a worker, so it plays no games. Firefox needs a screen for WebGL, and
+a sound output for Web Audio; on a server, `xvfb-run` and a PulseAudio null sink are enough,
+as the nightly run has them. `SOFTN_E2E_3D=required` makes a browser without 3D a failure
+instead, so that a machine without graphics does not pass by playing nothing.
+
 To run it on a release's own website, unpack `softn-website-<tag>.zip` and set
 `SOFTN_TOPOLOGY_ROOT=<folder>` and `SOFTN_TOPOLOGY_WITHOUT_DEMOS=1`.
 

@@ -1,9 +1,18 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type Page } from '@playwright/test';
 import { unzipSync } from 'fflate';
 import { keepShadowRoots, textIn } from '../helpers/container';
 import { readFileSync } from 'node:fs';
+import { needs3D } from '../helpers/graphics';
 
 const games: { id: string; file: string }[] = JSON.parse(readFileSync(new URL('../../examples/game-studio/starters.json', import.meta.url), 'utf8'));
+
+/** The page glides to the games. A card pressed on the way has moved on by the time the button is let go. */
+const atRest = (page: Page) => expect.poll(async () => {
+  const at = () => page.evaluate(() => scrollY);
+  const before = await at();
+  await page.waitForTimeout(300);
+  return (await at()) - before;
+}).toBe(0);
 
 test('the landing page moves the footage of the game pointed at, without starting it', async ({ page, request }) => {
   const fetched: string[] = [];
@@ -14,6 +23,7 @@ test('the landing page moves the footage of the game pointed at, without startin
   await page.goto('/');
   expect(fetched).toEqual([]);
   await page.goto('/#games');
+  await atRest(page);
   await expect(page.locator('#games')).toBeInViewport();
   const cards = page.locator('#games article');
   await expect(cards).toHaveCount(games.length);
@@ -68,6 +78,7 @@ test('reduced motion leaves previews and demos still until requested', async ({ 
     if (request.url().endsWith('.softn')) bundles.push(request.url());
   });
   await page.goto('/#games');
+  await atRest(page);
   await expect(page.locator('#games')).toBeInViewport();
   await page.getByRole('link', { name: 'Play Offshore', exact: true }).focus();
   await expect(page.locator('#games video[src]')).toHaveCount(0);
@@ -87,6 +98,7 @@ test('a game starter reopens its own edits and leaves the main workspace intact'
   await button('Script').click();
   await source.fill('// original workspace');
   await page.goto('/#games');
+  await atRest(page);
   await page.locator('#game-parcel-express').getByText('Change it', { exact: true }).click();
   await page.locator('#game-parcel-express').getByRole('link', { name: /^In 3D/ }).click();
   // Its models and sounds are made here, which takes a few seconds.
@@ -111,8 +123,8 @@ test('play a game, return to its card and open the same game in Agent', async ({
   test.setTimeout(180000);
   await keepShadowRoots(page);
   await page.goto('/#games');
-  test.skip(!await page.evaluate(() => typeof OffscreenCanvas !== 'undefined' &&
-    Boolean(new OffscreenCanvas(1, 1).getContext('webgl2'))), 'Requires 3D acceleration');
+  await atRest(page);
+  await needs3D(page);
   await page.getByRole('link', { name: 'Play Parcel Express', exact: true }).click();
   await expect.poll(() => textIn(page, '#parcels'), { timeout: 60000 }).toContain('Parcel Express');
   await page.locator('.softn-frame-close').first().click();
@@ -138,8 +150,7 @@ test('links to a game that the front page had still lead to the games and open i
 test('a saved Game Studio project opens from the homepage file picker without uploading', async ({ page }) => {
   await keepShadowRoots(page);
   await page.goto('/game/?example=maple-shrine');
-  test.skip(!await page.evaluate(() => typeof OffscreenCanvas !== 'undefined' &&
-    Boolean(new OffscreenCanvas(1, 1).getContext('webgl2'))), 'Requires 3D acceleration');
+  await needs3D(page);
   const menu = page.getByRole('button', { name: 'Project menu' });
   await menu.click();
   const download = page.waitForEvent('download');

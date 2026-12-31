@@ -1,6 +1,7 @@
 import { fileURLToPath } from 'node:url';
 import { expect, test } from '@playwright/test';
 import { build } from 'esbuild';
+import { needs3D } from '../helpers/graphics';
 
 const helper = (name: string) => fileURLToPath(new URL('../helpers/' + name, import.meta.url));
 const bundle = async (name: string, footer = '') => (await build({ entryPoints: [helper(name)], bundle: true, write: false,
@@ -8,6 +9,7 @@ const bundle = async (name: string, footer = '') => (await build({ entryPoints: 
 
 test('mipmaps made by hand are the ones the driver makes, on a chip that cannot be asked', async ({ page }) => {
   await page.goto('/robots.txt');
+  await needs3D(page, 'page');
   await page.addScriptTag({ content: await bundle('mipmap-probe.ts') });
   const seen = await page.evaluate(() =>
     (window as unknown as { probe: typeof import('../helpers/mipmap-probe') }).probe.mipmapPixels());
@@ -42,6 +44,7 @@ test('a game plays on a phone whose driver loses its graphics over mipmaps', asy
     };
   }, chip);
   await page.goto('/web/?open=/examples/Tilt-Garden.softn');
+  await needs3D(page);
   const shown = () => page.evaluate(() => (window as unknown as { shown: number[] }).shown);
   await expect.poll(async () => (await shown()).length, { timeout: 90_000 }).toBeGreaterThan(5);
   // Lost graphics hand over a picture with nothing in it.

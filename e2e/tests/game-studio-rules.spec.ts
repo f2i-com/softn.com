@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { createProject, makeNode } from '../../packages/@softn/game/src/project';
 import { keepShadowRoots, seeIn, textIn } from '../helpers/container';
+import { needs3D } from '../helpers/graphics';
 
 // A second of silence: a WAV header and eight thousand middle samples.
 const clip = Buffer.alloc(8044, 128);
@@ -23,6 +24,7 @@ test('a game with a camera, rules, sounds, a display and controls is made and wo
   });
   await keepShadowRoots(page);
   await page.goto('/game/');
+  await needs3D(page);
   const click = (name: string) => page.getByRole('button', { name, exact: true }).click();
   const project = { ...createProject('Gate Run'), radius: 60, nodes: [
     makeNode('box', 'ground', { position: [0, -0.1, 0], scale: [60, 0.2, 60] }),

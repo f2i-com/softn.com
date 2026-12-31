@@ -2,11 +2,12 @@ import { expect, test } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import { strFromU8, unzipSync } from 'fflate';
 import { keepShadowRoots, textIn } from '../helpers/container';
+import { needs3D } from '../helpers/graphics';
 
 test('edit a binary Godot blend space and run its imported state in ZIPP',async({page})=>{
   await keepShadowRoots(page);
   await page.goto('/game/');
-  test.skip(!await page.evaluate(()=>!!document.createElement('canvas').getContext('webgl2')), 'Requires WebGL 2.');
+  await needs3D(page);
   const click=(name:string)=>page.getByRole('button',{name,exact:true}).click();
   await click('Project menu');
   await click('Import Godot');
@@ -32,7 +33,7 @@ test('edit a binary Godot blend space and run its imported state in ZIPP',async(
 
 test('export a skinned ragdoll from an imported Blender NLA armature',async({page})=>{
   await page.goto('/game/');
-  test.skip(!await page.evaluate(()=>!!document.createElement('canvas').getContext('webgl2')), 'Requires WebGL 2.');
+  await needs3D(page);
   const click=(name:string)=>page.getByRole('button',{name,exact:true}).click();
   await click('Project menu');
   await click('Import Blender');
@@ -60,7 +61,7 @@ test('export a skinned ragdoll from an imported Blender NLA armature',async({pag
 
 test('select the two sides of a Blender visibility step independently',async({page})=>{
   await page.goto('/game/');
-  test.skip(!await page.evaluate(()=>!!document.createElement('canvas').getContext('webgl2')), 'Requires WebGL 2.');
+  await needs3D(page);
   const click=(name:string)=>page.getByRole('button',{name,exact:true}).click();
   await click('Project menu');
   await click('Import Blender');
@@ -87,8 +88,7 @@ test('select the two sides of a Blender visibility step independently',async({pa
 test('edit a locomotion tree then use root motion to finish Trailrunner in ZIPP', async ({ page }) => {
   await keepShadowRoots(page);
   await page.goto('/game/');
-  test.skip(!await page.evaluate(() => Boolean(document.createElement('canvas').getContext('webgl2') &&
-    typeof OffscreenCanvas !== 'undefined' && new OffscreenCanvas(1,1).getContext('webgl2'))), 'Requires WebGL 2.');
+  await needs3D(page);
   const click = (name:string) => page.getByRole('button',{ name,exact:true }).click();
   const message = () => expect.poll(() => textIn(page,'#message'),{timeout:30000});
   await click('Project menu');
@@ -128,8 +128,7 @@ test('edit a locomotion tree then use root motion to finish Trailrunner in ZIPP'
 test('edit 2D clip weights and steer the Compass Run star across all four bearings',async({page})=>{
   await keepShadowRoots(page);
   await page.goto('/game/');
-  test.skip(!await page.evaluate(() => Boolean(document.createElement('canvas').getContext('webgl2') &&
-    typeof OffscreenCanvas !== 'undefined' && new OffscreenCanvas(1,1).getContext('webgl2'))), 'Requires WebGL 2.');
+  await needs3D(page);
   const click = (name:string) => page.getByRole('button',{name,exact:true}).click();
   const message = () => expect.poll(() => textIn(page,'#message'),{timeout:30000});
   await click('Project menu');
