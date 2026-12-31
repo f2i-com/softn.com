@@ -6,13 +6,13 @@ import { needs3D } from '../helpers/graphics';
 
 const games: { id: string; file: string }[] = JSON.parse(readFileSync(new URL('../../examples/game-studio/starters.json', import.meta.url), 'utf8'));
 
-/** The page glides to the games. A card pressed on the way has moved on by the time the button is let go. */
+/** The page opens at its top and then glides to the games. A card pressed on the way has moved on by the time the button is let go. */
 const atRest = (page: Page) => expect.poll(async () => {
   const at = () => page.evaluate(() => scrollY);
   const before = await at();
   await page.waitForTimeout(300);
-  return (await at()) - before;
-}).toBe(0);
+  return before > 0 && (await at()) === before;
+}).toBe(true);
 
 test('the landing page moves the footage of the game pointed at, without starting it', async ({ page, request }) => {
   const fetched: string[] = [];
