@@ -1,6 +1,6 @@
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
-import { vi } from 'vitest';
+import { afterEach, vi } from 'vitest';
 import { createProject, makeNode, type GameNode, type GameProject } from '@softn/game';
 import type { App } from '../src/App';
 import { Editor } from '../src/Editor';
@@ -30,6 +30,13 @@ export const stored = (key = draftKey) => JSON.parse(localStorage.getItem(key)!)
 /** Longer than the editor waits before it writes a draft. */
 export const autosave = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 300)); });
 
+const open = new Set<() => Promise<void>>();
+/** What a test leaves open is closed: a draft still to be saved would be after the last one, in a window that has gone. */
+afterEach(async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  try { for (const close of open) await close(); } finally { vi.unstubAllGlobals(); }
+});
+
 /** Mount one editor. Two of them share this window's storage, like two tabs. */
 export async function openEditor(props: Parameters<typeof App>[0] = {}) {
   // As in a page that has been open for a moment. What is seen before that is in laterPart.test.tsx.
@@ -37,6 +44,8 @@ export async function openEditor(props: Parameters<typeof App>[0] = {}) {
   const host = document.createElement('div');
   document.body.append(host);
   const root = createRoot(host);
+  const close = () => { open.delete(close); return act(async () => root.unmount()); };
+  open.add(close);
   await act(async () => root.render(<Editor {...props}/>));
   const button = (name: string) => [...(host.querySelector('dialog[open]') ?? host).querySelectorAll('button'),
     ...host.querySelectorAll('button')].find(b => b.textContent!.trim().startsWith(name) || b.title.startsWith(name));
@@ -60,7 +69,7 @@ export async function openEditor(props: Parameters<typeof App>[0] = {}) {
         field.dispatchEvent(new Event('input', { bubbles: true }));
       });
     },
-    close: () => act(async () => root.unmount()),
+    close,
   };
 }
 
