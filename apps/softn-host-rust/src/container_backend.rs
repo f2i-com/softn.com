@@ -34,6 +34,10 @@ use zipp_vm::frontend::{
 use crate::bridges::sql::{reject_symlink, LIKE_PATTERN_LIMIT};
 use crate::bundle::{ContainerBackendConfig, ContainerDatabaseConfig, ServerManifest};
 use crate::client_files::{self, ClientFiles, Place};
+use crate::php_text::{
+    answer_for_php, params_from_php, php_bytes, php_string_text, php_text, schema_number, settle_text, sql_from_php, write_text_mark,
+    TextState,
+};
 
 const REQUEST_STEP_BUDGET: u64 = 200_000_000;
 const BOOT_STEP_BUDGET: u64 = 2_000_000_000;
@@ -1504,6 +1508,8 @@ struct SqlStorageConfig {
     db_fs_lock: Arc<Mutex<()>>,
     /// The databases the bundle carries, by their paths in it (`bundled_databases`).
     bundled: Arc<HashMap<String, Vec<u8>>>,
+    /// The app's statements come from ZIPP's PHP, whose strings are bytes (`php_text.rs`).
+    php_strings: bool,
 }
 
 impl SqlStorageConfig {
@@ -1697,7 +1703,8 @@ impl SqlStorageConfig {
     }
 
     /// As `open_configured_connection`, with the flag that lets this host's own statements at the
-    /// ledger of declared migrations while it is set. Never set it around the app's SQL.
+    /// ledger of declared migrations, and at `others_number`, while it is set. Never set it around the
+    /// app's SQL.
     fn open_connection_with_ledger(path: Option<&Path>) -> Result<(Connection, Arc<AtomicBool>, Arc<AtomicBool>), String> {
         let mut conn = match path {
             Some(p) => Connection::open(p).map_err(|e| format!("Cannot open SQLite DB: {e}"))?,
@@ -1741,6 +1748,9 @@ impl SqlStorageConfig {
                         return Authorization::Allow;
                     }
                 }
+            }
+            if let AuthAction::Pragma { pragma_name: "data_version", pragma_value: None } = ctx.action {
+                return if ledger.load(Ordering::Acquire) { Authorization::Allow } else { Authorization::Deny };
             }
             // Check `AlterTable` BEFORE `ctx.database_name`: SQLite passes the dropped column
             // name in `ctx.database_name` for `ALTER TABLE ... DROP COLUMN`.
@@ -1873,7 +1883,21 @@ impl SqlStorageConfig {
         }
         self.preseed_all(vfs)?;
         for (cfg, path, existed_before) in upgrades {
+            let bundled = cfg.file.as_deref().is_some_and(|file| vfs.contains_key(&normalize_vfs_key(file)));
+            // Before the migrations, which name and compare what is stored by its text. In a
+            // database this host has just made no PHP has written yet.
+            let text = if self.php_strings && (existed_before || bundled) {
+                settle_text(&path, Duration::from_secs(120))
+                    .map_err(|e| format!("Cannot read the text of DB '{}': {e}", cfg.name))?
+            } else {
+                TextState { packed: false, schema: Some(0) }
+            };
             apply_declared_migrations(cfg, &path, vfs, existed_before)?;
+            if self.php_strings && text.schema.is_some() {
+                let (conn, _) = Self::open_configured_connection(Some(&path))?;
+                let schema = schema_number(&conn).map_err(|e| format!("Cannot read DB '{}': {e}", cfg.name))?;
+                write_text_mark(&path, schema, text.packed);
+            }
         }
         Ok(())
     }
@@ -2860,11 +2884,24 @@ fn copy_database(from: &Path, to: &Path) -> rusqlite::Result<i64> {
     copied
 }
 
+/// Another number once any other connection, of this process or not, has changed the database. Asked
+/// by the host, with the flag of `open_connection_with_ledger`.
+fn others_number(conn: &Connection, as_host: &AtomicBool) -> Option<i64> {
+    as_host.store(true, Ordering::Release);
+    let number = conn.query_row("PRAGMA data_version", [], |row| row.get(0)).ok();
+    as_host.store(false, Ordering::Release);
+    number
+}
+
 struct RequestSqlBridge {
     config: SqlStorageConfig,
     handles: HashMap<u64, (Connection, Arc<AtomicBool>, Option<PathBuf>)>,
     /// The copies this request took: each is a database of its own, an empty one's too.
     copies: HashSet<PathBuf>,
+    /// How PHP's text is kept in each database this request opened.
+    texts: HashMap<PathBuf, TextState>,
+    /// By handle, `others_number` as it was opened, and the flag to ask for it again.
+    others: HashMap<u64, (i64, Arc<AtomicBool>)>,
     next_id: u64,
     abort: Arc<AtomicBool>,
 }
@@ -2875,6 +2912,8 @@ impl RequestSqlBridge {
             config,
             handles: HashMap::new(),
             copies: HashSet::new(),
+            texts: HashMap::new(),
+            others: HashMap::new(),
             next_id: 1,
             abort,
         }
@@ -2910,6 +2949,42 @@ impl RequestSqlBridge {
             || lower.ends_with("-shm")
             || lower.ends_with("-journal")
             || lower.ends_with(".softn_seeded")
+            || lower.ends_with(".softn_text")
+    }
+
+    /// Whether the text of the database behind a handle was left packed; `None` for an app whose
+    /// strings are characters, as SQLite's are.
+    fn packed(&self, id: u64) -> Option<bool> {
+        self.config.php_strings.then(|| {
+            let path = self.handles.get(&id).and_then(|(_, _, path)| path.as_ref());
+            path.and_then(|path| self.texts.get(path)).is_some_and(|text| text.packed)
+        })
+    }
+
+    /// An answer as the app's language takes it.
+    fn answer(&self, id: u64, answer: Value) -> String {
+        match self.packed(id) {
+            Some(packed) => answer_for_php(answer, packed).to_string(),
+            None => answer.to_string(),
+        }
+    }
+
+    /// The app may have changed its tables: what was said of the text of this database goes for the
+    /// new version too. Not when somebody else has written in it meanwhile: that may be a backup put
+    /// back, which the next request is to look through.
+    fn keep_text_mark(&self, id: u64, conn: &Connection, path: Option<&Path>) {
+        let Some((path, text)) = path.and_then(|path| Some((path, self.texts.get(path)?))) else {
+            return;
+        };
+        if !conn.is_autocommit() {
+            let _ = conn.execute_batch("ROLLBACK");
+        }
+        if let (Some(settled), Ok(now)) = (text.schema, schema_number(conn)) {
+            let alone = self.others.get(&id).is_some_and(|(number, as_host)| others_number(conn, as_host) == Some(*number));
+            if now != settled && alone {
+                write_text_mark(path, now, text.packed);
+            }
+        }
     }
 
     fn call(&mut self, kind: &str, args: &[String]) -> String {
@@ -2937,8 +3012,22 @@ impl RequestSqlBridge {
                                 return classify_sqlite_error(&e).to_string();
                             }
                         }
-                        match SqlStorageConfig::open_configured_connection(path.as_deref()) {
-                            Ok((mut conn, in_host_savepoint)) => {
+                        match SqlStorageConfig::open_connection_with_ledger(path.as_deref()) {
+                            Ok((mut conn, in_host_savepoint, as_host)) => {
+                                if let Some(path) = path.as_ref().filter(|_| self.config.php_strings) {
+                                    let known = self.texts.get(path).is_some_and(|text| text.schema == schema_number(&conn).ok());
+                                    if !known {
+                                        match settle_text(path, Duration::from_secs(10)) {
+                                            Ok(text) => self.texts.insert(path.clone(), text),
+                                            Err(e) => return classify_sqlite_error(&e).to_string(),
+                                        };
+                                    }
+                                    let number = others_number(&conn, &as_host);
+                                    let settled = self.texts.get(path).is_some_and(|text| text.schema == schema_number(&conn).ok());
+                                    if let Some(number) = number.filter(|_| settled) {
+                                        self.others.insert(self.next_id, (number, as_host));
+                                    }
+                                }
                                 let abort = self.abort.clone();
                                 let _ = conn.progress_handler(
                                     1000,
@@ -2957,37 +3046,46 @@ impl RequestSqlBridge {
             }
             "execute" => {
                 let id = arg(0).parse::<u64>().unwrap_or(0);
-                let sql = arg(1);
-                let params_raw = arg(2).trim();
+                // PHP's strings as the text they are, but for a database that keeps them as they come.
+                let (sql, params_raw) = match self.packed(id) {
+                    Some(false) => (sql_from_php(arg(1)), params_from_php(arg(2).trim())),
+                    _ => (arg(1).to_owned(), arg(2).trim().to_owned()),
+                };
                 let Some((conn, in_host_savepoint, _)) = self.handles.get(&id) else {
                     return json!({ "error": format!("invalid sqlite connection handle {id}"), "code": 21, "unique": false }).to_string();
                 };
-                match Self::run_execute(conn, in_host_savepoint, sql, params_raw) {
-                    Ok(v) => v.to_string(),
-                    Err(e) => classify_sqlite_error(&e).to_string(),
+                match Self::run_execute(conn, in_host_savepoint, &sql, &params_raw) {
+                    Ok(v) => self.answer(id, v),
+                    Err(e) => self.answer(id, classify_sqlite_error(&e)),
                 }
             }
             "query" => {
                 let id = arg(0).parse::<u64>().unwrap_or(0);
-                let sql = arg(1);
-                let params_raw = arg(2).trim();
+                // PHP's strings as the text they are, but for a database that keeps them as they come.
+                let (sql, params_raw) = match self.packed(id) {
+                    Some(false) => (sql_from_php(arg(1)), params_from_php(arg(2).trim())),
+                    _ => (arg(1).to_owned(), arg(2).trim().to_owned()),
+                };
                 let Some((conn, _, _)) = self.handles.get(&id) else {
                     return json!({ "error": format!("invalid sqlite connection handle {id}"), "code": 21, "unique": false }).to_string();
                 };
-                match Self::run_query(conn, sql, params_raw) {
-                    Ok(v) => v.to_string(),
-                    Err(e) => classify_sqlite_error(&e).to_string(),
+                match Self::run_query(conn, &sql, &params_raw) {
+                    Ok(v) => self.answer(id, v),
+                    Err(e) => self.answer(id, classify_sqlite_error(&e)),
                 }
             }
             "seed_json" => {
                 let id = arg(0).parse::<u64>().unwrap_or(0);
-                let payload = arg(1);
+                let payload = match self.packed(id) {
+                    Some(false) => params_from_php(arg(1)),
+                    _ => arg(1).to_owned(),
+                };
                 let Some((conn, _, _)) = self.handles.get(&id) else {
                     return json!({ "error": format!("invalid sqlite connection handle {id}"), "code": 21, "unique": false }).to_string();
                 };
-                match apply_seed_json(conn, payload, Some(&self.abort)) {
+                match apply_seed_json(conn, &payload, Some(&self.abort)) {
                     Ok(v) => v.to_string(),
-                    Err(e) => classify_sqlite_error(&e).to_string(),
+                    Err(e) => self.answer(id, classify_sqlite_error(&e)),
                 }
             }
             "copy" => {
@@ -3040,6 +3138,7 @@ impl RequestSqlBridge {
                     || lower_key.ends_with("-shm")
                     || lower_key.ends_with("-journal")
                     || lower_key.ends_with(".softn_seeded")
+                    || lower_key.ends_with(".softn_text")
                 {
                     return json!({ "ok": true, "removed": true }).to_string();
                 }
@@ -3058,9 +3157,10 @@ impl RequestSqlBridge {
                             false
                         };
                         let p_str = path.to_string_lossy();
-                        for suffix in ["-wal", "-shm", "-journal"] {
+                        for suffix in ["-wal", "-shm", "-journal", ".softn_text"] {
                             let _ = fs::remove_file(format!("{p_str}{suffix}"));
                         }
+                        self.texts.remove(&path);
                         json!({ "ok": true, "removed": removed }).to_string()
                     }
                     _ => json!({ "ok": true, "removed": false }).to_string(),
@@ -3068,7 +3168,9 @@ impl RequestSqlBridge {
             }
             "close" => {
                 let id = arg(0).parse::<u64>().unwrap_or(0);
-                self.handles.remove(&id);
+                if let Some((conn, _, path)) = self.handles.remove(&id) {
+                    self.keep_text_mark(id, &conn, path.as_deref());
+                }
                 json!({ "ok": true }).to_string()
             }
             other => json!({ "error": format!("unknown sql operation: {other}"), "code": 1, "unique": false }).to_string(),
@@ -3276,6 +3378,14 @@ impl RequestSqlBridge {
             "columns": columns,
             "rows": out_rows,
         }))
+    }
+}
+
+impl Drop for RequestSqlBridge {
+    fn drop(&mut self) {
+        for (id, (conn, _, path)) in &self.handles {
+            self.keep_text_mark(*id, conn, path.as_deref());
+        }
     }
 }
 
@@ -3689,34 +3799,6 @@ fn harden_script_state(st: &mut ScriptState, steps: u64, abort: Arc<AtomicBool>)
     st.set_output_limit(VM_OUTPUT_LIMIT);
     st.set_dynamic_code_limits(256 * 1024, 1024 * 1024, 64, 512, 256);
     st.disable_vm_jit();
-}
-
-/// `bytes` as ZIPP's PHP takes a string: each character it is handed is one byte of the PHP
-/// string (Latin-1), as the browser's container hands it one (`latin1Packed` in
-/// @softn/container's backend-runtime.ts). Handed as text, a character past ASCII lost its high
-/// bits: "é" became the byte 0xE9, which is no UTF-8, and U+672C a comma.
-fn php_bytes(bytes: &[u8]) -> String {
-    bytes.iter().map(|&b| char::from(b)).collect()
-}
-
-/// Text for ZIPP's PHP as its UTF-8 bytes (`php_bytes`); ASCII is the same either way.
-fn php_text(text: &str) -> String {
-    if text.is_ascii() {
-        text.to_owned()
-    } else {
-        php_bytes(text.as_bytes())
-    }
-}
-
-/// A string ZIPP's PHP hands back (a header it set) as the text of its bytes: the reverse of
-/// [`php_text`]. Sent as the characters it came as, `Zoë` went out as `ZoÃ«`. One whose bytes
-/// are not UTF-8, or that holds a character no byte is, is left as it came.
-fn php_string_text(text: &str) -> String {
-    if text.is_ascii() || text.chars().any(|c| u32::from(c) > 0xFF) {
-        return text.to_owned();
-    }
-    let bytes: Vec<u8> = text.chars().map(|c| u32::from(c) as u8).collect();
-    String::from_utf8(bytes).unwrap_or_else(|_| text.to_owned())
 }
 
 fn parse_cookie_header(raw: &str) -> HashMap<String, String> {
@@ -4141,7 +4223,7 @@ fn execute_php_request(
     let env_pairs: Vec<(String, String)> = backend
         .env
         .as_ref()
-        .map(|m| m.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
+        .map(|m| m.iter().map(|(k, v)| (php_text(k), php_text(v))).collect())
         .unwrap_or_default();
 
     let config = PhpProgramConfig {
@@ -4955,6 +5037,7 @@ impl ContainerBackendRuntime {
             databases: manifest.databases.clone().unwrap_or_default(),
             db_fs_lock: Arc::new(Mutex::new(())),
             bundled: SqlStorageConfig::bundled_databases(&vfs),
+            php_strings: runtime_kind == BackendRuntimeKind::Php,
         };
         sql_cfg.prepare_databases(&vfs)?;
 
@@ -6065,6 +6148,7 @@ def handle_request(req):
             databases: vec![],
             db_fs_lock: Arc::new(Mutex::new(())),
             bundled: Arc::default(),
+            php_strings: false,
         };
         let mut bridge = RequestSqlBridge::new(sql_cfg, Arc::new(AtomicBool::new(false)));
         let open_res: Value = serde_json::from_str(&bridge.call("open", &[":memory:".into()])).unwrap();
@@ -6414,6 +6498,7 @@ def handle_request(req):
             databases: vec![serde_json::from_value(json!({ "name": "shop", "file": "shop.db" })).unwrap()],
             db_fs_lock: Arc::new(Mutex::new(())),
             bundled: SqlStorageConfig::bundled_databases(&bundle),
+            php_strings: false,
         };
         let request = |steps: &[(&str, &str, &str)]| -> Vec<Value> {
             let mut bridge = RequestSqlBridge::new(sql_cfg.clone(), Arc::new(AtomicBool::new(false)));
@@ -6467,7 +6552,7 @@ def handle_request(req):
     fn a_query_that_writes_answers_its_rows() {
         let dir = crate::test_dirs::temp_path("softn-sql-returning", "");
         fs::create_dir_all(&dir).unwrap();
-        let sql_cfg = SqlStorageConfig { db_dir: dir.clone(), databases: vec![], db_fs_lock: Arc::new(Mutex::new(())), bundled: Arc::default() };
+        let sql_cfg = SqlStorageConfig { db_dir: dir.clone(), databases: vec![], db_fs_lock: Arc::new(Mutex::new(())), bundled: Arc::default(), php_strings: false };
         let mut bridge = RequestSqlBridge::new(sql_cfg, Arc::new(AtomicBool::new(false)));
         let mut call = |op: &str, args: &[&str]| -> Value {
             serde_json::from_str(&bridge.call(op, &args.iter().map(|arg| arg.to_string()).collect::<Vec<_>>())).unwrap()
@@ -7325,6 +7410,122 @@ echo json_encode([
         assert_eq!(header("content-disposition").as_deref(), Some("attachment; filename=\"caf\u{e9}.txt\""));
         assert_eq!(header("location").as_deref(), Some("/caf\u{e9}"));
         assert_eq!((resp.status, resp.body.as_slice()), (302, b"ok".as_slice()));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// PHP's text is text in the database, what others stored there and what the manifest puts in
+    /// its environment come to it whole, and what an older SoftN's PHP saved is put right before a
+    /// migration names it. The PHP host is held to the same (`tests/php-text.test.mjs`).
+    #[tokio::test]
+    async fn a_php_scripts_text_is_text_in_its_database() {
+        const NAME: &str = "Zoë O’Brien — 日本";
+        let root = crate::test_dirs::temp_path("php-text", "");
+        let (bundle, data) = (root.join("bundle"), root.join("data"));
+        let file = data.join("databases/app.db");
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let manifest = json!({
+            "id": "com.test.text", "name": "Text", "version": "1.0.0", "engine": 2, "main": "index.html",
+            "backend": { "runtime": "php", "entry": "backend/index.php", "mode": "api", "routes": ["/api/"], "env": { "WHO": NAME } },
+            "databases": [{ "name": "app", "engine": "sqlite", "file": "app.db", "persist": true, "schemaVersion": 2,
+                "migrations": [{ "version": 2, "sql": format!("UPDATE people SET note = 'found' WHERE name = '{NAME}'") }] }],
+        });
+        write_file(&bundle, "manifest.json", &manifest.to_string());
+        write_file(&bundle, "index.html", "<!doctype html><p>probe</p>");
+        write_file(
+            &bundle,
+            "backend/index.php",
+            r#"<?php
+header('Content-Type: application/json');
+$db = new PDO('sqlite:app.db');
+$in = json_decode(file_get_contents('php://input'), true) ?? [];
+if (isset($in['name'])) $db->prepare('INSERT INTO people (name, photo) VALUES (:name, :photo)')->execute([':name' => $in['name'], ':photo' => "\x00\xff"]);
+$found = $db->prepare('SELECT count(*) FROM people WHERE name LIKE ?');
+$found->execute(['%O’Brien — 日_']);
+try { $db->query('SELECT * FROM "été"'); $error = null; } catch (PDOException $e) { $error = $e->getMessage(); }
+echo json_encode([
+  'rows' => $db->query('SELECT name, note, unit, length(name) FROM people ORDER BY id')->fetchAll(PDO::FETCH_NUM),
+  'photo' => bin2hex((string) $db->query('SELECT photo FROM people ORDER BY id DESC LIMIT 1')->fetchColumn()),
+  'found' => (int) $found->fetchColumn(),
+  'who' => getenv('WHO'),
+  'error' => $error,
+]);
+"#,
+        );
+        let conn = Connection::open(&file).unwrap();
+        conn.execute_batch("CREATE TABLE people (id INTEGER PRIMARY KEY, name TEXT, note TEXT, unit TEXT DEFAULT '$4.80/kg · each', photo BLOB)").unwrap();
+        conn.execute("INSERT INTO people (name) VALUES (?)", [php_text(NAME)]).unwrap();
+        // As another program at the same database writes it.
+        conn.execute("INSERT INTO people (name) VALUES ('José Peña')", []).unwrap();
+        drop(conn);
+
+        let manifest = crate::bundle::load_manifest(&bundle).unwrap();
+        let rt = ContainerBackendRuntime::load(&manifest, &bundle, &data, Some(1)).unwrap().unwrap();
+        let mut req = get_request("/api/people", "localhost", false, &[]);
+        req.method = "POST".into();
+        req.body = json!({ "name": NAME }).to_string().into_bytes();
+        let resp = rt.dispatch(req).await;
+        let unit = "$4.80/kg · each";
+        assert_eq!(
+            serde_json::from_slice::<Value>(&resp.body).unwrap_or_else(|_| panic!("{:?}", String::from_utf8_lossy(&resp.body))),
+            json!({
+                "rows": [[NAME, "found", unit, 16], ["José Peña", null, unit, 9], [NAME, null, unit, 16]],
+                "photo": "00ff", "found": 2, "who": NAME, "error": "no such table: été",
+            })
+        );
+        let conn = Connection::open(&file).unwrap();
+        let stored: (String, i64) =
+            conn.query_row("SELECT min(name), count(DISTINCT name) FROM people WHERE id <> 2", [], |row| Ok((row.get(0)?, row.get(1)?))).unwrap();
+        assert_eq!(stored, (NAME.to_owned(), 1));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// What a request says of the text in a database holds for the tables it makes itself, not for a
+    /// backup somebody puts back while it runs.
+    #[test]
+    fn a_backup_put_back_during_a_request_is_looked_through_by_the_next() {
+        let root = crate::test_dirs::temp_path("php-text-restore", "");
+        fs::create_dir_all(&root).unwrap();
+        let (file, before) = (root.join("app.db"), root.join("before.db"));
+        let old = Connection::open(&before).unwrap();
+        old.execute_batch("CREATE TABLE people (name TEXT)").unwrap();
+        old.execute("INSERT INTO people VALUES (?)", [php_text("José")]).unwrap();
+        fs::copy(&before, &file).unwrap();
+        let config = SqlStorageConfig {
+            db_dir: root.clone(),
+            databases: Vec::new(),
+            db_fs_lock: Arc::new(Mutex::new(())),
+            bundled: Arc::default(),
+            php_strings: true,
+        };
+        let request = |act: &dyn Fn(&mut dyn FnMut(&str) -> Value)| {
+            let mut bridge = RequestSqlBridge::new(config.clone(), Arc::new(AtomicBool::new(false)));
+            let opened: Value = serde_json::from_str(&bridge.call("open", &["app.db".into()])).unwrap();
+            let id = opened["id"].to_string();
+            act(&mut |sql| {
+                let op = if sql.starts_with("SELECT") { "query" } else { "execute" };
+                serde_json::from_str(&bridge.call(op, &[id.clone(), php_text(sql), String::new()])).unwrap()
+            });
+        };
+        let stored = || -> String {
+            Connection::open(&file).unwrap().query_row("SELECT name FROM people", [], |row| row.get(0)).unwrap()
+        };
+        let marked = || {
+            let schema = schema_number(&Connection::open(&file).unwrap()).unwrap();
+            crate::php_text::read_text_mark(&file, schema)
+        };
+        request(&|sql| {
+            sql("CREATE TABLE more (a)");
+        });
+        assert_eq!((stored().as_str(), marked()), ("José", Some(false)));
+        request(&|_| {
+            let mut live = Connection::open(&file).unwrap();
+            rusqlite::backup::Backup::new(&old, &mut live).unwrap().run_to_completion(100, Duration::ZERO, None).unwrap();
+        });
+        assert_eq!((stored(), marked()), (php_text("José"), None));
+        request(&|sql| {
+            assert_eq!(sql("SELECT count(*) FROM people WHERE name = 'José'")["rows"], json!([[1]]));
+        });
+        assert_eq!((stored().as_str(), marked()), ("José", Some(false)));
         let _ = fs::remove_dir_all(&root);
     }
 

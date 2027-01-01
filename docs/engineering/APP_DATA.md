@@ -46,7 +46,11 @@ A PHP string is bytes. ZIPP hands each byte to the page as one character, and th
 
 A database saved the old way is put right the first time a PHP app opens it: once, in one transaction, on a copy that is checked with `PRAGMA integrity_check` before it is taken. The record then says `phpText: 'utf-8'` and is not looked at again. The app's triggers do not see it. When it cannot be done (two rows that must differ would no longer, or the name of a table or a default in it was written that way) the database is left as it is, PHP reads and writes it as before, and the console says why. An older SoftN that opens a database after this reads its accented letters wrongly.
 
-The PHP and Rust hosts (`apps/softn-host-php`, `apps/softn-host-rust`) store PHP's text the old way still. A database taken from one to the other needs its accented letters put right.
+The PHP and Rust hosts stored it the old way through v0.0.71, and now do as the browser does (`apps/softn-host-php/runtime/php-text.mjs`, `apps/softn-host-rust/src/php_text.rs`). There other programs use the same file, such as FormLogic writing a linked form's answers, and one accented name from them was enough to stop an app's `json_encode`.
+
+A host puts an old database right the first time a request opens it, before the app's migrations, in one transaction on the file itself. What it found is kept beside the file, in `<database>.softn_text`: `utf-8` or `packed`, with the file's identity and its `PRAGMA schema_version`. SQLite's backup raises that number and another file has another identity, so a backup from before that is put back is looked through again. Deleting the `.softn_text` file has the same effect, and is safe. A database that cannot be put right, or not within ten seconds, is marked `packed`: PHP's statements reach it as they came, and its own text and everybody else's are told apart as they are read.
+
+The names and values in a backend's `env`, and the member's details FormLogic hands over, reach PHP as UTF-8 too.
 
 ## Which database a name opens
 

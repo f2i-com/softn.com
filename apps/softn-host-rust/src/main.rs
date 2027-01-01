@@ -7,6 +7,7 @@ mod container_backend;
 mod host;
 mod http;
 mod limiter;
+mod php_text;
 mod pool;
 mod private_backend;
 mod runtime;

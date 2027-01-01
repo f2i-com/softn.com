@@ -1280,7 +1280,8 @@ export class BackendWorkerSession {
     app.setSyncHostCapabilities([...ZIPP_SQL_CAPABILITIES]);
     app.addAppBridge('sql', sqlBridge);
     if (backend.env) {
-      app.setEnv(backend.env);
+      // As its bytes, like every string a PHP script is given (`php-text.ts`).
+      app.setEnv(Object.fromEntries(Object.entries(backend.env).map(([name, value]) => [phpText(name), phpText(String(value))])));
     }
     app.mountFiles(vfsObj);
     if (initialOverlay && initialOverlay.length <= MAX_OVERLAY_TOTAL_BYTES) {

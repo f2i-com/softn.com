@@ -76,7 +76,7 @@ describe('what PHP saves', () => {
       runtimeUrl: '/runtime/',
       isolation: 'inline',
       binaryFiles: {},
-      backend: { runtime: 'php', entry: 'index.php', mode: 'ssr' },
+      backend: { runtime: 'php', entry: 'index.php', mode: 'ssr', env: { WHO: NAME } },
       databases: [{ name: 'app', engine: 'sqlite', file: 'app.db', persist: false, ...(seedSql ? { seedSql } : {}) }],
       textFiles: { 'index.php': `<?php\n$db = new PDO('sqlite:app.db');\n$in = json_decode(file_get_contents('php://input'), true);\n${script}` },
     } as never);
@@ -134,6 +134,11 @@ describe('what PHP saves', () => {
     `);
     expect(answer).toEqual(['00ffe2', '6974277320ff', 1]);
     expect(read(file, 'SELECT hex(body) AS h FROM files')).toEqual([{ h: '00FFE2' }, { h: '6974277320FF' }]);
+  });
+
+  it('what the manifest puts in the environment comes to PHP whole', async () => {
+    const { answer } = await run(`echo json_encode(getenv('WHO'));`);
+    expect(answer).toBe(NAME);
   });
 });
 

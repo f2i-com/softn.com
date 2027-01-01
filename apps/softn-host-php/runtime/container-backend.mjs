@@ -27,6 +27,7 @@ import {join, dirname, basename, relative, isAbsolute, resolve} from 'node:path'
 import {fileURLToPath, pathToFileURL} from 'node:url';
 import {createHash} from 'node:crypto';
 import {SQL_LIMITS} from './sql.mjs';
+import {answerForPhp, convertPackedText, isLasting, paramsFromPhp, phpBytes, phpStringText, phpText, readTextMark, sqlFromPhp, writeTextMark} from './php-text.mjs';
 
 const MAX_VFS_FILES = 4000;
 const MAX_VFS_TOTAL_BYTES = 64 * 1024 * 1024;
@@ -302,7 +303,7 @@ function normalizeDbKey(rawUrl) {
 }
 
 /** What SQLite and this host keep beside a database: never a database of the app's own. */
-const DB_SIDECAR_RE = /(?:-wal|-shm|-journal|\.softn_seeded|\.softn_new)$/i;
+const DB_SIDECAR_RE = /(?:-wal|-shm|-journal|\.softn_seeded|\.softn_new|\.softn_text)$/i;
 const WINDOWS_RESERVED_DB_STEM_RE = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
 
 function safeDbFilename(key) {
@@ -522,7 +523,7 @@ function isHostReservedTable(name) {
 
 function containerSqlAuthorizer(action, a, b, database, state) {
   const C = SQLITE_CONST;
-  // The host's own statements on its migration ledger (`asHost`), which no app may touch.
+  // The host's own statements (`asHost`), as on its migration ledger, which no app may touch.
   if (state && state.host) return C.SQLITE_OK;
   if (state && state.inHostSavepoint && (action === C.SQLITE_TRANSACTION || action === C.SQLITE_SAVEPOINT)) {
     return C.SQLITE_DENY;
@@ -1046,6 +1047,10 @@ function withSetupLock(lockDir, dbFile, waitMs, fn) {
   }
 }
 
+const schemaNumber = db => Number(db.prepare('PRAGMA schema_version').get().schema_version);
+/** Another number once any other connection, of this process or not, has changed the database. */
+const othersNumber = db => asHost(db, () => Number(db.prepare('PRAGMA data_version').get().data_version));
+
 function removeDatabaseFiles(file) {
   for (const suffix of ['', '-wal', '-shm', '-journal']) rmSync(file + suffix, {force: true});
 }
@@ -1117,7 +1122,9 @@ function declaredMigrations(cfg) {
 const MAX_USER_VERSION = 0x7fffffff;
 
 class NodeSqlManager {
-  constructor({dbDir, databases, vfs, bundleDir = null, primaryDbFile = null, migrationWatch = null, lockWaitMs = SETUP_LOCK_WAIT_MS}) {
+  /** `phpStrings`: the app's statements come from ZIPP's PHP, whose strings are bytes (`php-text.mjs`). */
+  constructor({dbDir, databases, vfs, bundleDir = null, primaryDbFile = null, migrationWatch = null, lockWaitMs = SETUP_LOCK_WAIT_MS, phpStrings = false}) {
+    this.phpStrings = phpStrings;
     this.dbDir = dbDir;
     this.lockDir = join(dirname(dbDir), 'container-locks');
     this.lockWaitMs = lockWaitMs;
@@ -1314,16 +1321,49 @@ class NodeSqlManager {
     }
   }
 
+  /**
+   * Have PHP's text in this database be text (`convertPackedText`), once: what its handle then goes by
+   * is whether it is, or was left `packed`, and for which version of the schema that was written down.
+   */
+  settleText(path, db, locked = false) {
+    const settled = schema => {
+      const mark = readTextMark(path, schema);
+      return mark && {packed: mark.packed, schema};
+    };
+    const settle = () => {
+      const done = settled(schemaNumber(db));
+      if (done) return done;
+      let packed = false;
+      try {
+        convertPackedText(path);
+      } catch (err) {
+        if ((err?.errcode & 255) === 5) throw err;
+        packed = true;
+        console.error(`softn: the accented letters PHP saved in "${basename(path)}" stay as an older version wrote them: ${err.message}`);
+        // No room, or a disk that fails, may be over by the next request.
+        if (!isLasting(err)) return {packed};
+      }
+      const schema = schemaNumber(db);
+      writeTextMark(path, schema, packed);
+      return {packed, schema};
+    };
+    return settled(schemaNumber(db)) ?? (locked ? settle() : withSetupLock(this.lockDir, path, this.lockWaitMs, settle));
+  }
+
   /** Under the database's setup lock, and only there. */
   prepareDatabase(setup) {
     const {cfg, path} = setup;
     const marker = `${path}.softn_seeded`;
     if (!existsSync(path)) {
       const bundled = typeof cfg.file === 'string' ? this.vfs.get(normalizeVfsKey(cfg.file)) : undefined;
+      let schema;
       this.publishDatabase(path, bundled, db => {
         this.seed(db, cfg);
         this.migrate(db, setup, false);
+        schema = schemaNumber(db);
       });
+      // No PHP has written in it yet. One the bundle carries may be from an older SoftN's.
+      if (this.phpStrings && !bundled) writeTextMark(path, schema, false);
     } else {
       const db = this.openConfigured(path);
       try {
@@ -1331,6 +1371,8 @@ class NodeSqlManager {
         // and holds the app's tables is not seeded again: its records are the app's now.
         const persisted = existsSync(marker) || holdsAppTables(db);
         if (!persisted) this.seed(db, cfg);
+        // Before the migrations, which name and compare what is stored by its text.
+        else if (this.phpStrings) this.settleText(path, db, true);
         this.migrate(db, setup, persisted);
       } finally {
         db.close();
@@ -1574,6 +1616,11 @@ class NodeSqlManager {
         this.placeBundled(canonical, filePath);
         shared = {key: canonical, db: this.openConfigured(filePath), ephemeral: false};
         this.byKey.set(canonical, shared);
+      }
+      if (this.phpStrings && !shared.text) {
+        shared.text = this.settleText(this.dbPathFor(canonical), shared.db);
+        const others = othersNumber(shared.db);
+        if (schemaNumber(shared.db) === shared.text.schema) shared.others = others;
       }
       const id = this.nextId++;
       this.handles.set(id, shared);
@@ -1830,7 +1877,7 @@ class NodeSqlManager {
         removed = true;
       }
     } catch {}
-    for (const suffix of ['-wal', '-shm', '-journal']) {
+    for (const suffix of ['-wal', '-shm', '-journal', '.softn_text']) {
       try { rmSync(file + suffix, {force: true}); } catch {}
     }
     return {ok: true, removed};
@@ -1847,7 +1894,42 @@ class NodeSqlManager {
     return {ok: true};
   }
 
+  /**
+   * The app changed its tables: what was said of the text of this database goes for the new version
+   * too. Not when somebody else has written in it meanwhile: that may be a backup put back, which the
+   * next request is to look through.
+   */
+  keepTextMark({key, db, text, others}) {
+    if (others === undefined) return;
+    try {
+      if (db.isTransaction) db.exec('ROLLBACK');
+      const schema = schemaNumber(db);
+      if (schema !== text.schema && othersNumber(db) === others) writeTextMark(this.dbPathFor(key), schema, text.packed);
+    } catch {}
+  }
+
   createZippBridge() {
+    const bridge = this.createTextBridge();
+    if (!this.phpStrings) return bridge;
+    return {
+      call: (kindRaw, argsRaw) => {
+        const kind = String(kindRaw ?? '');
+        const args = Array.isArray(argsRaw) ? argsRaw : [];
+        if (!/^sql\.(?:execute|query|seed_json)$/.test(kind)) return bridge.call(kind, args);
+        const packed = this.handles.get(Number(args[0]))?.text?.packed === true;
+        if (packed) return answerForPhp(bridge.call(kind, args), true);
+        const [handle, text, params] = args;
+        try {
+          return answerForPhp(bridge.call(kind, [handle, kind === 'sql.seed_json' ? paramsFromPhp(text) : sqlFromPhp(String(text ?? '')), paramsFromPhp(params)]));
+        } catch (err) {
+          return answerForPhp(classifySqlError(err));
+        }
+      },
+    };
+  }
+
+  /** The bridge for a language whose strings are characters, as SQLite's are. */
+  createTextBridge() {
     return {
       call: (kindRaw, argsRaw) => {
         const kind = String(kindRaw ?? '');
@@ -1879,6 +1961,7 @@ class NodeSqlManager {
     for (const m of this.byKey.values()) {
       if (!closed.has(m.db)) {
         closed.add(m.db);
+        this.keepTextMark(m);
         try { m.db.close(); } catch {}
       }
     }
@@ -2087,38 +2170,6 @@ function parseCookieHeader(cookieStr) {
     if (k && k !== '__proto__' && k !== 'constructor' && k !== 'prototype') out[k] = v;
   }
   return out;
-}
-
-/**
- * `bytes` as ZIPP's PHP takes a string: each character it is handed is one byte of the PHP string
- * (Latin-1), as the Rust host (`php_bytes`) and the browser's container (`latin1Packed`) hand one.
- * Handed as text, a character past ASCII lost its high bits: "é" became the byte 0xE9, which is no
- * UTF-8, and U+672C a comma.
- */
-function phpBytes(bytes) {
-  return Buffer.from(bytes).toString('latin1');
-}
-
-/** Text for ZIPP's PHP as its UTF-8 bytes (`phpBytes`); ASCII is the same either way. */
-function phpText(text) {
-  const value = String(text);
-  return /[^\u0000-\u007f]/.test(value) ? Buffer.from(value, 'utf8').toString('latin1') : value;
-}
-
-const UTF8_STRICT = new TextDecoder('utf-8', {fatal: true});
-
-/**
- * A string ZIPP's PHP hands back (a header it set) as the text of its bytes: the reverse of
- * `phpText`, as the Rust host's `php_string_text`. One whose bytes are not UTF-8, or that holds a
- * character no byte is, is left as it came.
- */
-function phpStringText(text) {
-  if (!/[^\x00-\x7f]/.test(text) || /[^\x00-\xff]/.test(text)) return text;
-  try {
-    return UTF8_STRICT.decode(Buffer.from(text, 'latin1'));
-  } catch {
-    return text;
-  }
 }
 
 function atomicWriteJson(filePath, content) {
@@ -2952,9 +3003,12 @@ export async function handleContainerRequest({root, bundle, data, manifest, conf
       primaryDbFile,
       migrationWatch,
       lockWaitMs,
+      phpStrings: runtime === 'php',
     });
     try {
       sqlManager.preseedAll();
+      // What setup and an update ask for first, before any visitor: the time to have old text put right.
+      if (runtime === 'php') for (const cfg of sqlManager.databases) sqlManager.open(cfg.file || `${cfg.name}.db`);
     } finally {
       sqlManager.dispose();
     }
@@ -2988,6 +3042,7 @@ export async function handleContainerRequest({root, bundle, data, manifest, conf
     primaryDbFile,
     migrationWatch,
     lockWaitMs,
+    phpStrings: runtime === 'php',
   });
 
   try {
@@ -3203,7 +3258,8 @@ export async function handleContainerRequest({root, bundle, data, manifest, conf
         app.setSyncHostCapabilities([...ZIPP_SQL_CAPABILITIES]);
         app.addAppBridge('sql', sqlBridge);
         const mergedPhpEnv = {...safeBackendEnv, ...hostEnv};
-        if (Object.keys(mergedPhpEnv).length > 0) app.setEnv(mergedPhpEnv);
+        // As its bytes, like all the rest: a member's name in FORMLOGIC_CONTEXT came without its accents.
+        if (Object.keys(mergedPhpEnv).length > 0) app.setEnv(Object.fromEntries(Object.entries(mergedPhpEnv).map(([k, v]) => [phpText(k), phpText(v)])));
         app.mountFiles(vfsObj);
         let startOverlay = initialOverlay;
         if (initialOverlay) {
