@@ -6,7 +6,7 @@ notes, above the downloads table; it refuses to package a tag that has no
 section here. Write the section before tagging. Headings are the tag
 (`## v1.2.3`); anything after the tag on the heading line is ignored.
 
-## Unreleased
+## v0.0.72
 
 - **Accented names in PHP apps on a server.** An app's PHP saved "José" in its database in a form only PHP could read, and a name saved there by anything else, such as a form linked in FormLogic, came back broken: some apps then did not open. Text now goes in and comes out as it is, on the PHP host and the Rust host, as it has in the browser since v0.0.68. What an app saved before is put right by itself the first time the app is used.
 - **Names and settings handed to PHP** in its environment, such as the signed-in member's name, keep their accents and curly quotes, on a server and in the browser.
